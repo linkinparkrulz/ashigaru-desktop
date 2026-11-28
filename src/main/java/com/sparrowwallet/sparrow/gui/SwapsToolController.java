@@ -243,7 +243,8 @@ public class SwapsToolController implements Initializable {
                 : swapSats > 0 ? "No maker can take this coin right now." : "No usable offers right now.";
         offersPane.show(new SwapOffersPane.State(attention, coin != null, coin == null ? 0 : coin.outpoint().getValue(), coin == null ? "" : coin.walletName(),
                 swapSats, lockFee, coinProblem, offers.shown(), offers.footer(market != null, swapSats > 0 ? btc(swapSats) : null), marketText, market, running,
-                empty, this::offerProblem, working, requesting, quotesUpdated));
+                empty, this::offerProblem, working, requesting, quotesUpdated,
+                coin == null ? com.sparrowwallet.sparrow.swap.SwapSource.BADBANK : coin.source()));
     }
 
     /**
@@ -475,7 +476,7 @@ public class SwapsToolController implements Initializable {
     /** Why this offer cannot be reviewed now, or null. Shown as the reason on the disabled button. */
     private String offerProblem(Quote quote) {
         if(SwapService.get().coinProperty().get() == null || swapSats == 0) {
-            return "Choose a Badbank coin first";
+            return "Choose a coin first, from Badbank or Postmix change";
         }
         if(SwapService.get().getRefusals().rulesOut(quote.peerId(), swapSats, java.time.Instant.now())) {
             return "This maker already turned this coin down. Choose another maker.";

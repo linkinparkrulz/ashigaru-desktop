@@ -16,12 +16,12 @@ class SwapReviewFeeTest {
     void theMinimumIsRecognised() {
         assertTrue(review(1_000).minimumFee());
         assertFalse(review(1_450).minimumFee());
-        assertEquals(SwapReview.MIN_LOCK_FEE_SATS, BadbankSwapHost.MIN_LOCK_FEE_SATS);
+        assertEquals(SwapReview.MIN_LOCK_FEE_SATS, WalletSwapHost.MIN_LOCK_FEE_SATS);
     }
 
     @Test
     void theLockFeeIsNeverBelowTheMinimum() {
-        assertEquals(1_000, BadbankSwapHost.lockFee(726));
-        assertEquals(1_450, BadbankSwapHost.lockFee(1_450));
+        assertEquals(1_000, WalletSwapHost.lockFee(726));
+        assertEquals(1_450, WalletSwapHost.lockFee(1_450));
     }
 }

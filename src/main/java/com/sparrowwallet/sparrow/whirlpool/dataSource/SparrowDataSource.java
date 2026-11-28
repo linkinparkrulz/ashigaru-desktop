@@ -106,6 +106,10 @@ public class SparrowDataSource extends WalletResponseDataSource {
             addresses.add(address);
 
             for(Map.Entry<BlockTransactionHashIndex, WalletNode> utxo : wallet.getSpendableUtxos().entrySet()) {
+                //A swap refund came back to Postmix change from a failed swap: it is never offered to Whirlpool
+                if(!eligibleForWhirlpool(utxo.getValue())) {
+                    continue;
+                }
                 BlockTransaction blockTransaction = wallet.getWalletTransaction(utxo.getKey().getHash());
                 if(blockTransaction != null) {
                     unspentOutputs.add(Whirlpool.getUnspentOutput(utxo.getValue(), blockTransaction, (int)utxo.getKey().getIndex()));
@@ -279,5 +283,10 @@ public class SparrowDataSource extends WalletResponseDataSource {
         } catch (Exception e) {
             log.error("Error refreshing wallet", e);
         }
+    }
+
+    /** Whether a coin may be handed to Whirlpool at all: never a swap refund, whatever its amount */
+    public static boolean eligibleForWhirlpool(WalletNode node) {
+        return !com.sparrowwallet.sparrow.swap.SwapRefunds.isRefundNode(node);
     }
 }

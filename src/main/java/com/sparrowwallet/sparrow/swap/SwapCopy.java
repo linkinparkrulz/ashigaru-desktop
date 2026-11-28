@@ -51,9 +51,33 @@ public final class SwapCopy {
 
     /** What happens to the BTC if the maker does not complete the swap, for the approval and the dashboard */
     public static String refundTerms(String refundBtc) {
-        return "If the maker does not complete the swap, Ashigaru cancels it " + cancelAfter() + " after your lock confirms and refunds up to "
-                + refundBtc + " BTC to Badbank, minus network fees. Ashigaru does this by itself while it is running.";
+        return refundTerms(refundBtc, SwapSource.BADBANK);
     }
+
+    /** As {@link #refundTerms(String)}, saying where this swap's refund goes: Badbank, or a new Postmix change address */
+    public static String refundTerms(String refundBtc, SwapSource source) {
+        return "If the maker does not complete the swap, Ashigaru cancels it " + cancelAfter() + " after your lock confirms and refunds up to "
+                + refundBtc + " BTC to " + refundPlace(source) + ", minus network fees. Ashigaru does this by itself while it is running.";
+    }
+
+    /** Where a refund goes, as a phrase: "Badbank", or "a new Postmix change address" */
+    public static String refundPlace(SwapSource source) {
+        return source == SwapSource.POSTMIX_CHANGE ? "a new Postmix change address" : "Badbank";
+    }
+
+    /**
+     * The swap screens' words for a swap from this source. They were written for Badbank coins; a swap of Postmix change came from
+     * Postmix change and is refunded to a new Postmix change address, so it says that wherever they name Badbank.
+     */
+    public static String forSource(String text, SwapSource source) {
+        if(text == null || source != SwapSource.POSTMIX_CHANGE) {
+            return text;
+        }
+        return text.replace("Badbank", SwapSource.POSTMIX_CHANGE.getRefundDestination());
+    }
+
+    /** What the Swaps screen says about a chosen Postmix change coin */
+    public static final String POSTMIX_CHANGE_COIN = "One whole coin. If the swap fails, the refund returns to Postmix change.";
 
     /** The consequence a user is most likely to miss: the maker's anti-spam deposit */
     public static String depositTerms(String depositBtc, String percent) {
@@ -78,8 +102,12 @@ public final class SwapCopy {
 
     /** The same recovery story as {@link #refundTerms}, for a section already titled "If the maker does not complete" */
     public static String cancelAndRefundSteps(String refundBtc) {
+        return cancelAndRefundSteps(refundBtc, SwapSource.BADBANK);
+    }
+
+    public static String cancelAndRefundSteps(String refundBtc, SwapSource source) {
         return "You can cancel " + cancelAfter() + " after the lock confirms. Ashigaru then publishes the cancel and the refund for you, "
-                + "returning up to " + refundBtc + " BTC to Badbank, minus network fees.";
+                + "returning up to " + refundBtc + " BTC to " + refundPlace(source) + ", minus network fees.";
     }
 
     /** Why Ashigaru has to stay open until a swap finishes */
@@ -125,11 +153,14 @@ public final class SwapCopy {
         };
     }
 
-    private static final String SAFE = " Nothing was locked, and the coin is still in Badbank.";
-
     /** The notice shown when Ashigaru refuses a swap without asking */
     public static String priceRefusal(SwapTermsCheck.Reason reason, double percentLess) {
-        return "Swap not started: " + refusalClause(reason, percentLess) + "." + SAFE + " Choose another maker.";
+        return priceRefusal(reason, percentLess, SwapSource.BADBANK);
+    }
+
+    public static String priceRefusal(SwapTermsCheck.Reason reason, double percentLess, SwapSource source) {
+        return "Swap not started: " + refusalClause(reason, percentLess) + ". Nothing was locked, and the coin is still in "
+                + (source == null ? SwapSource.BADBANK : source).getRefundDestination() + ". Choose another maker.";
     }
 
     /** The same reason as a sentence for the stopped swap's record, which adds on its own that nothing was locked */

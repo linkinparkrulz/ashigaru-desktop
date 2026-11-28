@@ -348,10 +348,10 @@ public final class SwapProgress {
     private static String refundDetail(String type, JsonObject content) {
         long lock = content.has("btc_lock_amount") ? content.get("btc_lock_amount").getAsLong() : 0;
         long amnesty = content.has("btc_amnesty_amount") ? content.get("btc_amnesty_amount").getAsLong() : 0;
-        String amounts = String.format(Locale.ROOT, "%s BTC refunded", BadbankSwapHost.btc(lock - amnesty));
+        String amounts = String.format(Locale.ROOT, "%s BTC refunded", WalletSwapHost.btc(lock - amnesty));
         return switch(type) {
-            case "BtcPartiallyRefunded" -> amounts + "; the maker holds " + BadbankSwapHost.btc(amnesty) + " BTC as its deposit for now";
-            case "BtcWithheld" -> amounts + "; the maker kept its " + BadbankSwapHost.btc(amnesty) + " BTC deposit";
+            case "BtcPartiallyRefunded" -> amounts + "; the maker holds " + WalletSwapHost.btc(amnesty) + " BTC as its deposit for now";
+            case "BtcWithheld" -> amounts + "; the maker kept its " + WalletSwapHost.btc(amnesty) + " BTC deposit";
             default -> "All of the deposit came back too";
         };
     }

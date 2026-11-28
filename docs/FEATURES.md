@@ -69,7 +69,7 @@ correctly later. Neither the passphrase nor the fingerprint is stored anywhere.
 
 ![Two coins selected, with Preview Tx0 ready](images/utxos-selected.png)
 
-Tick coins to act on them: **Preview Tx0** on Deposit, **Remix selected** on Postmix, **Swap to XMR** on Badbank when swaps are on.
+Tick coins to act on them: **Preview Tx0** on Deposit, **Remix selected** on Postmix, **Swap to XMR** on Badbank, and on Postmix change, when swaps are on.
 
 ### Receive
 
@@ -131,6 +131,10 @@ Turn swaps on in **Settings → Swaps**. They are off by default, mainnet only, 
 ![Offers for a Badbank coin, compared on the XMR each would give](images/swap-offers.png)
 
 1. **Choose a coin.** On Badbank, tick one coin and press **Swap to XMR**. The whole coin is swapped, with no change.
+   Postmix change can be swapped the same way: a coin on Postmix's change chain left over from your own spend. Mixed coins never
+   are; with one ticked the button is greyed out and says why. A Postmix change swap is the same one-coin swap, but a refund goes to a
+   new Postmix change address kept for that swap alone (labelled "Swap refund"), never to Badbank. The coin is frozen while the swap is
+   open, so nothing else can spend it, and a refunded coin is never offered to Whirlpool.
 2. **Enter your receiving XMR address.** It is checked as you type and shown again before you approve.
 3. **Compare the offers.** Each shows the estimated XMR for your coin, the refund if the swap is cancelled ("98% refund" means the maker may keep 2% as an
    anti-spam deposit), the maker and its rate, and how far it is from the market price (a reference taken over Tor, not an offer). Sort by most XMR, best refund (the smallest deduction if a swap is cancelled) or maker.
@@ -155,7 +159,7 @@ Turn swaps on in **Settings → Swaps**. They are off by default, mainnet only, 
    can close Ashigaru (the swap pauses while it is closed and resumes when it starts, with swaps on), and what happens if the swap stalls. A swap needs **one**
    Bitcoin confirmation on your lock before the maker locks its XMR; once the lock has one, the screen says it is waiting for the maker.
 
-**If something goes wrong.** A running swap is cancelled and refunded to Badbank by Ashigaru itself once the cancel timelock (30 blocks, about 5 hours after your lock confirms)
+**If something goes wrong.** A running swap is cancelled and refunded (to Badbank, or for Postmix change to a new Postmix change address) by Ashigaru itself once the cancel timelock (30 blocks, about 5 hours after your lock confirms)
 allows, minus network fees; the refund must be published within about 24 hours of the cancel. A swap that is not running has a **Cancel and refund** button once the timelock has
 expired. A maker that refuses is left out of the offers for that coin.
 

@@ -39,9 +39,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
- * Answers the swap engine for one swap of one Badbank coin. The lock transaction spends exactly that
- * coin and pays it all into the lock, less the network fee: no change, so nothing of the coin stays
- * behind.
+ * Answers the swap engine for one swap of one coin, from Badbank or from Postmix change ({@link SwapSource}). The
+ * lock transaction spends exactly that coin and pays it all into the lock, less the network fee: no change, so
+ * nothing of the coin stays behind. The two sources are swapped the same way; they differ only in where a refund
+ * goes: a fresh Badbank address for a Badbank coin, a fresh Postmix change address kept for this swap alone for
+ * Postmix change.
  *
  * <p>The wallet password is asked once, when the swap is started ({@link #unlock}). From eigenwallet 5
  * the maker wants proof, during the setup, that the taker controls the coin, so the keys are needed
@@ -53,7 +55,7 @@ import java.util.function.Supplier;
  *
  * <p>All wallet work happens on the JavaFX thread, where the rest of Ashigaru touches the wallet.
  */
-public class BadbankSwapHost {
+public class WalletSwapHost {
     /**
      * Seconds the engine waits for the lock approval (PRE_BTC_LOCK_APPROVAL_TIMEOUT_SECS, 90 in eigenwallet 5);
      * the review closes, as a rejection, a little before so the answer is never late
@@ -66,9 +68,12 @@ public class BadbankSwapHost {
     /** eigenwallet's dust limit: the lock must be worth more than this */
     private static final long DUST_SATS = 546;
 
-    private final Wallet badbank;
+    private final Wallet account;
     private final BlockTransactionHashIndex coin;
+    private final SwapSource source;
     private final Window owner;
+    //Where a refund of this swap goes: for Postmix change, the address kept for it; null until asked for Badbank
+    private String refundAddress;
     //The wallet with its keys decrypted, from the password at the start until the lock is signed
     private Wallet signer;
     //Whether signer is a copy this host made, and so must be wiped
@@ -94,13 +99,41 @@ public class BadbankSwapHost {
     private volatile boolean setupOver;
     private Runnable setupOverListener = () -> {};
 
-    public BadbankSwapHost(Wallet badbank, BlockTransactionHashIndex coin, Window owner) {
-        if(badbank.getStandardAccountType() != StandardAccount.WHIRLPOOL_BADBANK) {
-            throw new IllegalArgumentException("Swaps are funded from Badbank only");
+    public WalletSwapHost(Wallet badbank, BlockTransactionHashIndex coin, Window owner) {
+        this(badbank, coin, SwapSource.BADBANK, owner);
+    }
+
+    /**
+     * A swap of one coin of this account. A Postmix coin must be change from the user's own spend
+     * ({@link PostmixChangeRule}), and its wallet must hold its keys: swaps are signed by software wallets only.
+     */
+    public WalletSwapHost(Wallet account, BlockTransactionHashIndex coin, SwapSource source, Window owner) {
+        if(source == null || account.getStandardAccountType() != source.getAccount()) {
+            throw new IllegalArgumentException(source == SwapSource.POSTMIX_CHANGE ? "This swap must be funded from Postmix"
+                    : "Swaps are funded from Badbank or Postmix change only");
         }
-        this.badbank = badbank;
+        if(source == SwapSource.POSTMIX_CHANGE) {
+            PostmixChangeRule.Refusal refusal = PostmixChangeRule.check(account, coin);
+            if(refusal != null) {
+                throw new IllegalArgumentException(refusal.getMessage());
+            }
+            if(!isSoftwareWallet(account)) {
+                throw new IllegalArgumentException("Swaps are signed by software wallets only.");
+            }
+        }
+        this.account = account;
         this.coin = coin;
+        this.source = source;
         this.owner = owner;
+    }
+
+    /** Whether the wallet holds its own keys (a seed or an extended private key), as signing a swap needs */
+    static boolean isSoftwareWallet(Wallet wallet) {
+        return !wallet.getKeystores().isEmpty() && wallet.getKeystores().stream().allMatch(keystore -> keystore.hasSeed() || keystore.hasMasterPrivateExtendedKey());
+    }
+
+    public SwapSource getSource() {
+        return source;
     }
 
     /** Reviews go to the presenter this supplies while it is showing, and to dialogs otherwise */
@@ -162,8 +195,9 @@ public class BadbankSwapHost {
         }
     }
 
-    public Wallet getBadbank() {
-        return badbank;
+    /** The account the coin is spent from */
+    public Wallet getAccount() {
+        return account;
     }
 
     public BlockTransactionHashIndex getCoin() {
@@ -195,8 +229,26 @@ public class BadbankSwapHost {
         return answer;
     }
 
-    public String getFreshAddress() {
-        return badbank.getFreshNode(KeyPurpose.RECEIVE).getAddress().toString();
+    /**
+     * Where a refund of this swap goes, the same answer every time it is asked. For a Badbank coin, a fresh Badbank address, as before.
+     * For Postmix change, an address on Postmix's change chain kept for this swap by {@link #useRefundAddress}: never a Badbank one.
+     */
+    public String getRefundAddress() {
+        if(refundAddress == null) {
+            if(source == SwapSource.POSTMIX_CHANGE) {
+                throw new IllegalStateException("No refund address has been kept for this swap");
+            }
+            refundAddress = account.getFreshNode(KeyPurpose.RECEIVE).getAddress().toString();
+        }
+        return refundAddress;
+    }
+
+    /** The Postmix change address kept for this swap's refund ({@link SwapRefunds#reserve}) */
+    public void useRefundAddress(String address) {
+        if(source != SwapSource.POSTMIX_CHANGE) {
+            throw new IllegalStateException("A Badbank swap is refunded to Badbank");
+        }
+        this.refundAddress = address;
     }
 
     /**
@@ -204,7 +256,7 @@ public class BadbankSwapHost {
      * the coin's value less this, and it is agreed with the maker up front.
      */
     public long estimateLockFee() {
-        long max = badbank.getMaxSpendable(List.of(placeholderLockAddress()), currentSwapFeeRate(), coinTxo());
+        long max = account.getMaxSpendable(List.of(placeholderLockAddress()), currentSwapFeeRate(), coinTxo());
         long fee = lockFee(coin.getValue() - max);
         if(max <= 0 || coin.getValue() - fee <= DUST_SATS) {
             throw new IllegalStateException("This coin is too small to pay the network fee");
@@ -249,7 +301,7 @@ public class BadbankSwapHost {
                 .filter(entry -> sameOutpoint(entry.getKey(), coin))
                 .findFirst()
                 .map(entry -> Map.of(entry.getKey(), entry.getValue()))
-                .orElseThrow(() -> new IllegalStateException("The coin is no longer spendable in Badbank"));
+                .orElseThrow(() -> new IllegalStateException("The coin is no longer spendable in " + source.getRefundDestination()));
     }
 
     private static boolean sameOutpoint(BlockTransactionHashIndex a, BlockTransactionHashIndex b) {
@@ -260,7 +312,8 @@ public class BadbankSwapHost {
     private JsonObject walletInfo() {
         JsonObject info = new JsonObject();
         info.addProperty("balanceSats", coin.getValue());
-        info.addProperty("freshAddress", getFreshAddress());
+        //The engine asks for an address of the wallet only for its own records of the refund: give it the same one
+        info.addProperty("freshAddress", getRefundAddress());
         return info;
     }
 
@@ -316,7 +369,7 @@ public class BadbankSwapHost {
         coinTxo();
         //drongo wants the minimum rate when the fee is fixed, so selection does not underestimate values
         List<Payment> payments = List.of(new Payment(lockAddress, "Swap lock", amount, false));
-        return badbank.createWalletTransaction(List.of(new PresetUtxoSelector(List.of(coin), true, true)), txoFilters(), payments,
+        return account.createWalletTransaction(List.of(new PresetUtxoSelector(List.of(coin), true, true)), txoFilters(), payments,
                 Collections.emptyList(), Collections.emptySet(), Transaction.DEFAULT_MIN_RELAY_FEE,
                 AppServices.getMinimumRelayFeeRate(), fee, AppServices.getCurrentBlockHeight(), false, true);
     }
@@ -368,25 +421,25 @@ public class BadbankSwapHost {
                 unlocked.complete(null);
                 return;
             }
-            if(!badbank.isEncrypted()) {
-                hold(badbank, false);
+            if(!account.isEncrypted()) {
+                hold(account, false);
                 unlocked.complete(null);
                 return;
             }
 
-            Optional<SecureString> password = WalletPasswordPrompt.ask(owner, badbank.getMasterName(), "SWAP");
+            Optional<SecureString> password = WalletPasswordPrompt.ask(owner, account.getMasterName(), "SWAP");
             if(password.isEmpty()) {
                 unlocked.completeExceptionally(new SwapSetupStopped(SwapSetupStopped.Reason.CANCELLED, null));
                 return;
             }
-            Storage.DecryptWalletService decrypt = new Storage.DecryptWalletService(badbank.copy(), password.get());
+            Storage.DecryptWalletService decrypt = new Storage.DecryptWalletService(account.copy(), password.get());
             decrypt.setOnSucceeded(event -> {
                 hold(decrypt.getValue(), true);
                 unlocked.complete(null);
             });
             decrypt.setOnFailed(event -> {
                 //Not the cipher's own words: they say nothing a person can use. The swap screen adds no second message for this.
-                WalletPasswordPrompt.showWrongPassword(badbank.getMasterName());
+                WalletPasswordPrompt.showWrongPassword(account.getMasterName());
                 unlocked.completeExceptionally(new SwapSetupStopped(SwapSetupStopped.Reason.WRONG_PASSWORD, decrypt.getException()));
             });
             decrypt.start();
@@ -454,7 +507,7 @@ public class BadbankSwapHost {
             WalletNode node = txos.entrySet().stream()
                     .filter(entry -> entry.getKey().getHash().equals(input.getOutpoint().getHash()) && entry.getKey().getIndex() == input.getOutpoint().getIndex())
                     .map(Map.Entry::getValue).findFirst()
-                    .orElseThrow(() -> new IllegalStateException("A lock input is not a coin of Badbank"));
+                    .orElseThrow(() -> new IllegalStateException("A lock input is not a coin of " + source.getRefundDestination()));
             ECKey key = signer.getKeystores().get(0).getKey(node);
             proofs.add(ownershipProof(key, challenge, node.getOutputScript().getProgram()));
         }
@@ -555,7 +608,7 @@ public class BadbankSwapHost {
         //they are far worse or the refund policy changed, a warning to confirm when they are somewhat worse
         SwapTermsCheck.Result check = SwapTermsCheck.check(quote, lockAmount, piconero, amnesty, fullRefund);
         if(check.verdict() == SwapTermsCheck.Verdict.STOP) {
-            refuse(SwapCopy.priceRefusalRecord(check.reason(), check.percentLess()), SwapCopy.priceRefusal(check.reason(), check.percentLess()), answer);
+            refuse(SwapCopy.priceRefusalRecord(check.reason(), check.percentLess()), SwapCopy.priceRefusal(check.reason(), check.percentLess(), source), answer);
             return;
         }
         double acceptedWorse = 0;
@@ -609,7 +662,7 @@ public class BadbankSwapHost {
         };
         expiry.play();
         presenter.present(SwapReview.commit(coin.getValue(), lockAmount, networkFee, piconero, amnesty, fullRefund, xmrAddress, maker, expiresAt, decision,
-                acceptedWorsePercent));
+                acceptedWorsePercent, source));
     }
 
     /** Whole seconds until the engine's approval deadline, never less than one */
@@ -635,11 +688,11 @@ public class BadbankSwapHost {
         ButtonType approveButton = new ButtonType("Approve", ButtonBar.ButtonData.OK_DONE);
         ButtonType rejectButton = new ButtonType("Reject", ButtonBar.ButtonData.CANCEL_CLOSE);
         Alert alert = alert(Alert.AlertType.CONFIRMATION, "Approve the swap?",
-                "Lock: " + btc(lockAmount) + " BTC from Badbank\n"
+                "Lock: " + btc(lockAmount) + " BTC from " + source.getRefundDestination() + "\n"
                         + "Network fee: " + networkFee + " sats\n"
                         + "You receive: " + xmr(piconero) + " XMR\n\n"
                         + (acceptedWorsePercent > 0 ? SwapCopy.priceAccepted(acceptedWorsePercent) + "\n\n" : "")
-                        + recoveryTerms(lockAmount, amnesty, fullRefund) + "\n\n"
+                        + recoveryTerms(lockAmount, amnesty, fullRefund, source) + "\n\n"
                         + "This closes as a rejection in " + seconds + " seconds.",
                 approveButton, rejectButton);
         PauseTransition expiry = new PauseTransition(Duration.seconds(seconds));
@@ -670,11 +723,18 @@ public class BadbankSwapHost {
     }
 
     private Map<BlockTransactionHashIndex, WalletNode> spendableTxos() {
-        return badbank.getWalletTxos(txoFilters());
+        return account.getWalletTxos(txoFilters());
     }
 
+    /**
+     * The coins this host may see. A Postmix change coin is frozen for its swap, so that nothing else (Whirlpool, a send, coin
+     * control) can spend it; the host itself still has to, so for it the frozen filter is left out. Every use here is narrowed
+     * to the one chosen coin, by outpoint, so no other frozen coin can be reached.
+     */
     private List<TxoFilter> txoFilters() {
-        return List.of(new SpentTxoFilter(), new FrozenTxoFilter(), new CoinbaseTxoFilter(badbank));
+        return source == SwapSource.POSTMIX_CHANGE
+                ? List.of(new SpentTxoFilter(), new CoinbaseTxoFilter(account))
+                : List.of(new SpentTxoFilter(), new FrozenTxoFilter(), new CoinbaseTxoFilter(account));
     }
 
     /** Same output size as the real lock, a P2WSH 2-of-2, for fee estimates before it exists */
@@ -696,8 +756,12 @@ public class BadbankSwapHost {
      * keep is stated first, in its own paragraph, because it is the consequence most easily missed.
      */
     static String recoveryTerms(long lockAmount, long amnesty, boolean fullRefund) {
+        return recoveryTerms(lockAmount, amnesty, fullRefund, SwapSource.BADBANK);
+    }
+
+    static String recoveryTerms(long lockAmount, long amnesty, boolean fullRefund, SwapSource source) {
         boolean deposit = !fullRefund && amnesty > 0;
-        String refund = SwapCopy.refundTerms(btc(deposit ? lockAmount - amnesty : lockAmount));
+        String refund = SwapCopy.refundTerms(btc(deposit ? lockAmount - amnesty : lockAmount), source);
         String terms = deposit ? SwapCopy.depositTerms(btc(amnesty), percent(amnesty, lockAmount)) + "\n\n" + refund : refund;
         return terms + "\n\n" + SwapCopy.keepRunning();
     }

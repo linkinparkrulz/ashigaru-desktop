@@ -65,8 +65,12 @@ public class SwapService implements SwapHost {
 
     private static SwapService instance;
 
-    /** A Badbank coin chosen in the wallet view, waiting for an offer to be taken */
-    public record Coin(String walletName, Wallet badbank, BlockTransactionHashIndex outpoint) {}
+    /** A coin chosen in the wallet view, from Badbank or Postmix change, waiting for an offer to be taken */
+    public record Coin(String walletName, Wallet account, BlockTransactionHashIndex outpoint, SwapSource source) {
+        public Coin(String walletName, Wallet account, BlockTransactionHashIndex outpoint) {
+            this(walletName, account, outpoint, SwapSource.BADBANK);
+        }
+    }
 
     private Boolean available;
     //The loaded library; it runs one engine at a time
@@ -88,7 +92,7 @@ public class SwapService implements SwapHost {
     private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper("Off.");
     private final ReadOnlyObjectWrapper<Coin> coin = new ReadOnlyObjectWrapper<>();
     //The swap being set up: the only one Ashigaru answers wallet requests for
-    private BadbankSwapHost activeHost;
+    private WalletSwapHost activeHost;
     private final Set<String> runningSwaps = ConcurrentHashMap.newKeySet();
     //Who each swap of this run is with and for how much, so a maker's refusal is remembered against the right maker
     private record Started(String peerId, long sats) {}
@@ -190,7 +194,7 @@ public class SwapService implements SwapHost {
     public void clearReviewPresenter(ReviewPresenter presenter) {
         if(reviewPresenter == presenter) {
             reviewPresenter = null;
-            BadbankSwapHost host = activeHost;
+            WalletSwapHost host = activeHost;
             if(host != null) {
                 host.reviewPresenterGone();
             }
@@ -285,15 +289,150 @@ public class SwapService implements SwapHost {
         swapListeners.remove(listener);
     }
 
-    /** Chooses the Badbank coin to swap next, from the wallet view */
-    public void chooseCoin(String walletName, Wallet badbank, BlockTransactionHashIndex outpoint) {
-        coin.set(new Coin(walletName, badbank, outpoint));
+    /**
+     * Chooses the coin to swap next, from the wallet view. A Postmix coin must be change from the user's own spend
+     * ({@link PostmixChangeRule}); anything else from Postmix is refused here, whatever the screen offered.
+     */
+    public void chooseCoin(String walletName, Wallet account, BlockTransactionHashIndex outpoint) {
+        SwapSource source = sourceOf(account);
+        if(source == SwapSource.POSTMIX_CHANGE) {
+            PostmixChangeRule.Refusal refusal = PostmixChangeRule.check(account, outpoint);
+            if(refusal != null) {
+                throw new IllegalArgumentException(refusal.getMessage());
+            }
+        }
+        coin.set(new Coin(walletName, account, outpoint, source));
+    }
+
+    /** A coin as the swap record keeps it: txid:index */
+    static String outpoint(BlockTransactionHashIndex coin) {
+        return coin.getHashAsString() + ":" + coin.getIndex();
+    }
+
+    /**
+     * Freezes or releases a Postmix change coin for its swap, and saves that with the wallet. A frozen coin is left out of
+     * Whirlpool's coins, of coin control and of every send, so nothing but this swap's lock can spend it.
+     */
+    static void setFrozen(Wallet account, BlockTransactionHashIndex coin, boolean frozen) {
+        for(BlockTransactionHashIndex txo : account.getWalletTxos().keySet()) {
+            if(txo.getHash().equals(coin.getHash()) && txo.getIndex() == coin.getIndex()) {
+                com.sparrowwallet.drongo.wallet.Status wanted = frozen ? com.sparrowwallet.drongo.wallet.Status.FROZEN : null;
+                if(txo.getStatus() != wanted) {
+                    txo.setStatus(wanted);
+                    EventManager.get().post(new com.sparrowwallet.sparrow.event.WalletUtxoStatusChangedEvent(account, List.of(txo)));
+                }
+                return;
+            }
+        }
+    }
+
+    /** A setup that failed before a swap existed: the Postmix coin it froze is free again (its refund address stays kept) */
+    private static void releaseIfPostmix(Coin chosen) {
+        if(chosen.source() == SwapSource.POSTMIX_CHANGE) {
+            setFrozen(chosen.account(), chosen.outpoint(), false);
+        }
+    }
+
+    /**
+     * Whether a swap is over as far as its coin goes, so a frozen Postmix change coin can be released: it completed, its BTC
+     * was refunded, or it stopped before anything was locked. A swap that stopped after its lock went out keeps it frozen
+     * until it is refunded; by then the lock has spent it anyway.
+     */
+    static boolean releasesCoin(SwapProgress.Status status) {
+        if(status == null) {
+            return false;
+        }
+        SwapProgress.Step step = status.step();
+        if(step == SwapProgress.Step.DONE || step == SwapProgress.Step.REFUNDED) {
+            return true;
+        }
+        if(step == SwapProgress.Step.STOPPED) {
+            SwapProgress.Step reached = status.stoppedAfter();
+            return reached == null || reached.ordinal() <= SwapProgress.Step.APPROVAL.ordinal();
+        }
+        return false;
+    }
+
+    /**
+     * Brings the freezes of open wallets in line with the swaps on record: a Postmix change coin whose swap is still open is
+     * frozen (a Refresh, which rebuilds the wallet's coins, would otherwise lose that), and one whose swap is over is released.
+     * Run when a wallet opens, after its history is fetched, and as swaps move on.
+     */
+    void reconcileFrozenCoins() {
+        SwapDetails.Store store = detailsStore;
+        if(store == null || AshigaruGui.get() == null) {
+            return;
+        }
+        Map<String, SwapDetails> swaps = store.all();
+        for(com.sparrowwallet.sparrow.wallet.WalletForm form : AshigaruGui.get().getWalletForms().values()) {
+            for(Wallet account : accountsOf(form.getWallet())) {
+                if(account.getStandardAccountType() != com.sparrowwallet.drongo.wallet.StandardAccount.WHIRLPOOL_POSTMIX) {
+                    continue;
+                }
+                for(Map.Entry<String, SwapDetails> swap : swaps.entrySet()) {
+                    SwapDetails details = swap.getValue();
+                    if(details.source() != SwapSource.POSTMIX_CHANGE || details.fundingOutpoint() == null) {
+                        continue;
+                    }
+                    BlockTransactionHashIndex coin = findCoin(account, details.fundingOutpoint());
+                    Boolean open = stillOpen(progress.get(swap.getKey()), unfinished.count() == UnfinishedSwaps.UNKNOWN ? null : unfinished.ids(), swap.getKey());
+                    if(coin != null && open != null) {
+                        setFrozen(account, coin, open);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether a swap still holds its coin: from its progress in this run when there is any, else from the engine's list of
+     * unfinished swaps. Null when neither is known yet, and then the coin is left as it is rather than released on a guess.
+     */
+    static Boolean stillOpen(SwapProgress.Status status, Set<String> unfinishedIds, String swapId) {
+        if(status != null) {
+            return !releasesCoin(status);
+        }
+        if(unfinishedIds == null) {
+            return null;
+        }
+        return unfinishedIds.contains(swapId);
+    }
+
+    /** Runs {@link #reconcileFrozenCoins} on the JavaFX thread, where the wallets are changed; nothing to do while there is no toolkit */
+    private void scheduleReconcile() {
+        try {
+            Platform.runLater(this::reconcileFrozenCoins);
+        } catch(IllegalStateException e) {
+            //No JavaFX toolkit (a test, or Ashigaru shutting down): no wallets are open to reconcile
+        }
+    }
+
+    private static List<Wallet> accountsOf(Wallet master) {
+        List<Wallet> accounts = new ArrayList<>();
+        accounts.add(master);
+        accounts.addAll(master.getChildWallets());
+        return accounts;
+    }
+
+    private static BlockTransactionHashIndex findCoin(Wallet account, String outpoint) {
+        for(BlockTransactionHashIndex txo : account.getWalletTxos().keySet()) {
+            if(outpoint.equals(outpoint(txo))) {
+                return txo;
+            }
+        }
+        return null;
+    }
+
+    /** Postmix is swapped as Postmix change; every other account as Badbank, as before */
+    static SwapSource sourceOf(Wallet account) {
+        return account != null && account.getStandardAccountType() == com.sparrowwallet.drongo.wallet.StandardAccount.WHIRLPOOL_POSTMIX
+                ? SwapSource.POSTMIX_CHANGE : SwapSource.BADBANK;
     }
 
     /** Called when a wallet is locked or removed: a coin chosen from it is forgotten */
     public void walletUnloaded(Wallet wallet) {
         Coin chosen = coin.get();
-        if(chosen != null && chosen.badbank().getMasterWallet() == wallet) {
+        if(chosen != null && chosen.account().getMasterWallet() == wallet) {
             coin.set(null);
         }
     }
@@ -535,6 +674,9 @@ public class SwapService implements SwapHost {
             }
             detailsStore = new SwapDetails.Store(identity.getDataDir());
             pastDetailsStores = SwapIdentity.pastDataDirs(swapsDir, identity.getDataDir()).stream().map(SwapDetails.Store::new).toList();
+            //Every refund address any identity kept, so none is handed out again and no refund is offered to Whirlpool
+            SwapRefunds.record(detailsStore.refundAddresses());
+            pastDetailsStores.forEach(past -> SwapRefunds.record(past.refundAddresses()));
             return resumed;
         }, resumed -> {
             starting = false;
@@ -657,12 +799,20 @@ public class SwapService implements SwapHost {
 
     /** Why this amount cannot be swapped with this maker, or null. The same limits the offers screen shows. */
     static String amountProblem(SwapEngine.Quote maker, long sats, long maxSats) {
+        return amountProblem(maker, sats, maxSats, SwapSource.BADBANK);
+    }
+
+    static String amountProblem(SwapEngine.Quote maker, long sats, long maxSats, SwapSource source) {
+        if(source == SwapSource.POSTMIX_CHANGE && sats < maker.minSats()) {
+            return "This change coin is too small to swap: after the network fee it is " + WalletSwapHost.btc(sats) + " BTC, below this maker's minimum of "
+                    + WalletSwapHost.btc(maker.minSats()) + " BTC.";
+        }
         if(sats < maker.minSats() || sats > maker.maxSats()) {
-            return "This maker takes " + BadbankSwapHost.btc(maker.minSats()) + " to " + BadbankSwapHost.btc(maker.maxSats()) + " BTC; this coin swaps "
-                    + BadbankSwapHost.btc(sats) + " BTC now, at the current fee rate.";
+            return "This maker takes " + WalletSwapHost.btc(maker.minSats()) + " to " + WalletSwapHost.btc(maker.maxSats()) + " BTC; this coin swaps "
+                    + WalletSwapHost.btc(sats) + " BTC now, at the current fee rate.";
         }
         if(sats > maxSats) {
-            return "Swaps are limited to " + BadbankSwapHost.btc(maxSats) + " BTC. Change the maximum in Settings → Swaps.";
+            return "Swaps are limited to " + WalletSwapHost.btc(maxSats) + " BTC. Change the maximum in Settings → Swaps.";
         }
         return null;
     }
@@ -1037,7 +1187,7 @@ public class SwapService implements SwapHost {
      * Whether a swap is in its setup: from the moment it is started until the lock is signed or the keys held for it are wiped. The host stays
      * active after that (a refusal or a stop still belongs to it), but the exchange with the maker is over and a restart only resumes the swap.
      */
-    static boolean isSettingUp(BadbankSwapHost host) {
+    static boolean isSettingUp(WalletSwapHost host) {
         return host != null && !host.isSetupOver();
     }
 
@@ -1112,7 +1262,7 @@ public class SwapService implements SwapHost {
     /** The fee and swap amount for the chosen coin at the current fee rate */
     public long[] lockFeeAndAmount() {
         Coin chosen = coin.get();
-        BadbankSwapHost host = new BadbankSwapHost(chosen.badbank(), chosen.outpoint(), null);
+        WalletSwapHost host = new WalletSwapHost(chosen.account(), chosen.outpoint(), chosen.source(), null);
         long fee = host.estimateLockFee();
         return new long[] {fee, chosen.outpoint().getValue() - fee};
     }
@@ -1121,7 +1271,7 @@ public class SwapService implements SwapHost {
     public void startSwap(SwapEngine.Quote maker, String xmrAddress, Consumer<String> onSuccess, Consumer<Throwable> onFailure) {
         Coin chosen = coin.get();
         if(chosen == null) {
-            onFailure.accept(new IllegalStateException("Choose a Badbank coin first."));
+            onFailure.accept(new IllegalStateException("Choose a coin first, from Badbank or Postmix change."));
             return;
         }
         if(isSwapActive()) {
@@ -1133,7 +1283,14 @@ public class SwapService implements SwapHost {
         before.addAll(startedSwaps.keySet());
         before.addAll(listedSwapIds);
         swapsBeforeSetup = before;
-        BadbankSwapHost host = new BadbankSwapHost(chosen.badbank(), chosen.outpoint(), AshigaruGui.get().getMainStage());
+        WalletSwapHost host;
+        try {
+            //Checked again here, not only when the coin was chosen: the host refuses a Postmix coin that is not change
+            host = new WalletSwapHost(chosen.account(), chosen.outpoint(), chosen.source(), AshigaruGui.get().getMainStage());
+        } catch(IllegalArgumentException e) {
+            onFailure.accept(e);
+            return;
+        }
         host.setPresenterSource(this::getReviewPresenter);
         host.setSwapContext(xmrAddress, SwapReview.shortId(maker.peerId()));
         //The final terms are checked against this offer before the user is asked to approve anything
@@ -1158,13 +1315,25 @@ public class SwapService implements SwapHost {
         }
         long sats = chosen.outpoint().getValue() - fee;
         //The fee, and so the amount, moves with the fee rate: what is swapped is what is checked here, not what the offers screen last drew
-        String amountProblem = amountProblem(maker, sats, Config.get().getSwapMaxSats());
+        String amountProblem = amountProblem(maker, sats, Config.get().getSwapMaxSats(), chosen.source());
         if(amountProblem != null) {
             onFailure.accept(new IllegalStateException(amountProblem));
             return;
         }
         host.setAgreedAmounts(sats, fee);
-        String refundAddress = host.getFreshAddress();
+        //A Postmix change coin is refunded to a Postmix change address kept for this attempt alone, never reused and never Badbank.
+        //It is kept, labelled and recorded before the engine sees it, since the maker may learn it during the setup even if the swap
+        //goes no further. The coin itself is frozen from here, so nothing else can spend it while the swap is open.
+        String fundingOutpoint = outpoint(chosen.outpoint());
+        if(chosen.source() == SwapSource.POSTMIX_CHANGE) {
+            com.sparrowwallet.drongo.wallet.WalletNode refundNode = SwapRefunds.reserve(chosen.account());
+            String reserved = refundNode.getAddress().toString();
+            host.useRefundAddress(reserved);
+            EventManager.get().post(new com.sparrowwallet.sparrow.event.WalletEntryLabelsChangedEvent(chosen.account(),
+                    new com.sparrowwallet.sparrow.wallet.NodeEntry(chosen.account(), refundNode)));
+            setFrozen(chosen.account(), chosen.outpoint(), true);
+        }
+        String refundAddress = host.getRefundAddress();
         //A Tor move that waited for the setup is followed as soon as the setup is over, not when the whole swap ends
         host.setSetupOverListener(() -> Platform.runLater(this::followTor));
         activeHost = host;
@@ -1173,6 +1342,7 @@ public class SwapService implements SwapHost {
         host.unlock().whenComplete((ignored, unlockFailure) -> Platform.runLater(() -> {
             if(unlockFailure != null) {
                 activeHost = null;
+                releaseIfPostmix(chosen);
                 Platform.runLater(this::followTor);  //Tor may have moved while this was being set up
                 onFailure.accept(unlockFailure instanceof CompletionException && unlockFailure.getCause() != null ? unlockFailure.getCause() : unlockFailure);
                 return;
@@ -1182,7 +1352,8 @@ public class SwapService implements SwapHost {
                 unfinished.add(swapId);
                 startedSwaps.put(swapId, new Started(maker.peerId(), sats));
                 currentSwapId = swapId;
-                saveDetails(swapId, SwapDetails.started(sats, fee, xmrAddress, SwapReview.shortId(maker.peerId())));
+                saveDetails(swapId, SwapDetails.started(sats, fee, xmrAddress, SwapReview.shortId(maker.peerId()), chosen.source(), fundingOutpoint,
+                        chosen.source() == SwapSource.POSTMIX_CHANGE ? refundAddress : null));
                 progress.putIfAbsent(swapId, new SwapProgress.Status(SwapProgress.Step.NODES, null, java.time.Instant.now(), false));
                 coin.set(null);
                 //Addresses are shortened: a shared log must not tie an XMR address to the exact amount of a lock that can be found on chain
@@ -1194,6 +1365,7 @@ public class SwapService implements SwapHost {
             }, e -> {
                 host.release();
                 activeHost = null;
+                releaseIfPostmix(chosen);
                 Platform.runLater(this::followTor);  //Tor may have moved while this was being set up
                 onFailure.accept(e);
             });
@@ -1284,13 +1456,29 @@ public class SwapService implements SwapHost {
         }
         unfinished.replaceAll(notFinishedIds(swaps));
         olderUnfinished = olderIdentityUnfinished(swaps);
+        scheduleReconcile();
+    }
+
+    /** A wallet opened: a Postmix change coin of a swap still open is frozen again, and one of a swap that ended is released */
+    @Subscribe
+    public void walletOpened(com.sparrowwallet.sparrow.event.WalletOpenedEvent event) {
+        scheduleReconcile();
+    }
+
+    /** A Refresh rebuilds a wallet's coins, and with them their freezes: put back those of open swaps */
+    @Subscribe
+    public void walletHistoryFinished(com.sparrowwallet.sparrow.event.WalletHistoryFinishedEvent event) {
+        scheduleReconcile();
     }
 
     public void refund(String swapId, Consumer<String> onSuccess, Consumer<Throwable> onFailure) {
         runInBackground(() -> engine.cancelAndRefund(swapId), state -> {
             appendLog("Swap " + swapId + " refunded: " + state);
             //A manual refund sends no progress events, so the screens are told it is done
-            progress.put(swapId, new SwapProgress.Status(SwapProgress.Step.REFUNDED, "Refund published to Badbank.", java.time.Instant.now(), true));
+            SwapDetails details = getDetails(swapId);
+            String place = details == null ? "Badbank" : details.source().getRefundDestination();
+            progress.put(swapId, new SwapProgress.Status(SwapProgress.Step.REFUNDED, "Refund published to " + place + ".", java.time.Instant.now(), true));
+            scheduleReconcile();
             timelocks.remove(swapId);
             swapListeners.forEach(Runnable::run);
             onSuccess.accept(state);
@@ -1299,7 +1487,7 @@ public class SwapService implements SwapHost {
 
     @Override
     public CompletableFuture<JsonElement> handle(String kind, JsonObject payload) {
-        BadbankSwapHost host = activeHost;
+        WalletSwapHost host = activeHost;
         if(host == null) {
             return CompletableFuture.failedFuture(new IllegalStateException("No swap is being set up"));
         }
@@ -1417,6 +1605,7 @@ public class SwapService implements SwapHost {
                 MakerRefusals.parse(payload.get("error").getAsString(), started.sats(), java.time.Instant.now())
                         .ifPresent(refusal -> refusals.record(started.peerId(), refusal));
             }
+            scheduleReconcile();
             appendLog("Swap " + swapId + " stopped" + (payload.has("error") ? ": " + payload.get("error").getAsString()
                     : payload.has("state") ? " at " + payload.get("state").getAsString() : "") + ".");
             swapListeners.forEach(Runnable::run);
@@ -1458,6 +1647,9 @@ public class SwapService implements SwapHost {
                 progress.put(swapId, status);
                 if(status.finished()) {
                     unfinished.remove(swapId);
+                }
+                if(releasesCoin(status)) {
+                    scheduleReconcile();
                 }
                 //The swap log gets a readable line per step; the raw event stays in the log file
                 log.info(forLogFile(raw));

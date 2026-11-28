@@ -9,7 +9,7 @@ import java.time.Instant;
  * swap is started, so the clock here is only for reading and deciding.) The screen only draws it and
  * reports the decision; the host decides what a decision means.
  *
- * @param coinSats       the Badbank coin the lock spends, in sats
+ * @param coinSats       the coin the lock spends, in sats
  * @param lockSats       what is locked in the swap, in sats
  * @param feeSats        the network fee, taken from the coin, in sats
  * @param piconero       the XMR the user receives, in piconero
@@ -20,14 +20,20 @@ import java.time.Instant;
  * @param expiresAt      when an unanswered approval is rejected, which is a real deadline
  * @param acceptedWorsePercent how far below the offer the user chose the maker's final terms are, when they accepted that in the
  *                       price warning; 0 when there was nothing to accept
+ * @param source         where the coin comes from, and so where a refund goes
  */
 public record SwapReview(long coinSats, long lockSats, long feeSats, long piconero, long amnestySats,
                          boolean fullRefund, String xmrAddress, String maker, Instant expiresAt, Decision decision,
-                         double acceptedWorsePercent) {
+                         double acceptedWorsePercent, SwapSource source) {
 
     public SwapReview(long coinSats, long lockSats, long feeSats, long piconero, long amnestySats,
                       boolean fullRefund, String xmrAddress, String maker, Instant expiresAt, Decision decision) {
-        this(coinSats, lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker, expiresAt, decision, 0);
+        this(coinSats, lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker, expiresAt, decision, 0, SwapSource.BADBANK);
+    }
+
+    public SwapReview(long coinSats, long lockSats, long feeSats, long piconero, long amnestySats,
+                      boolean fullRefund, String xmrAddress, String maker, Instant expiresAt, Decision decision, double acceptedWorsePercent) {
+        this(coinSats, lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker, expiresAt, decision, acceptedWorsePercent, SwapSource.BADBANK);
     }
 
     /** What the user chose; the host answers the engine accordingly. Either is safe to call more than once. */
@@ -48,6 +54,13 @@ public record SwapReview(long coinSats, long lockSats, long feeSats, long picone
     public static SwapReview commit(long coinSats, long lockSats, long feeSats, long piconero, long amnestySats, boolean fullRefund,
                                     String xmrAddress, String maker, Instant expiresAt, Decision decision, double acceptedWorsePercent) {
         return new SwapReview(coinSats, lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker, expiresAt, decision, acceptedWorsePercent);
+    }
+
+    /** A review of a swap from this source, which says where a refund goes */
+    public static SwapReview commit(long coinSats, long lockSats, long feeSats, long piconero, long amnestySats, boolean fullRefund,
+                                    String xmrAddress, String maker, Instant expiresAt, Decision decision, double acceptedWorsePercent, SwapSource source) {
+        return new SwapReview(coinSats, lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker, expiresAt, decision, acceptedWorsePercent,
+                source == null ? SwapSource.BADBANK : source);
     }
 
     /**
@@ -71,38 +84,38 @@ public record SwapReview(long coinSats, long lockSats, long feeSats, long picone
         return !fullRefund && amnestySats > 0;
     }
 
-    /** The most that can come back to Badbank if the swap fails, in sats: the lock less any deposit */
+    /** The most that can come back if the swap fails, in sats: the lock less any deposit */
     public long refundSats() {
         return hasDeposit() ? lockSats - amnestySats : lockSats;
     }
 
     public String lockBtc() {
-        return BadbankSwapHost.btc(lockSats);
+        return WalletSwapHost.btc(lockSats);
     }
 
     public String feeBtc() {
-        return BadbankSwapHost.btc(feeSats);
+        return WalletSwapHost.btc(feeSats);
     }
 
     public String coinBtc() {
-        return BadbankSwapHost.btc(coinSats);
+        return WalletSwapHost.btc(coinSats);
     }
 
     public String refundBtc() {
-        return BadbankSwapHost.btc(refundSats());
+        return WalletSwapHost.btc(refundSats());
     }
 
     public String depositBtc() {
-        return BadbankSwapHost.btc(amnestySats);
+        return WalletSwapHost.btc(amnestySats);
     }
 
     public String depositPercent() {
-        return BadbankSwapHost.percent(amnestySats, lockSats);
+        return WalletSwapHost.percent(amnestySats, lockSats);
     }
 
     /** The XMR amount to full precision, twelve decimals */
     public String xmr() {
-        return BadbankSwapHost.xmr(piconero);
+        return WalletSwapHost.xmr(piconero);
     }
 
     /** The XMR price of one BTC at these terms */

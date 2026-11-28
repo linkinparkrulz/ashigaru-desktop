@@ -56,6 +56,20 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
 
     public static final List<String> MAIN = List.of("Review and authorize", "Lock BTC", "Verify the maker’s XMR", "Claim XMR", "Complete");
     public static final List<String> RECOVERY = List.of("Swap stalled", "Cancel", "Refund to Badbank");
+
+    /** The recovery milestones, naming where this swap's refund goes */
+    static List<String> recovery(Input in) {
+        return RECOVERY.stream().map(step -> forSource(in, step)).toList();
+    }
+
+    /**
+     * The words of every swap screen were written for Badbank coins. A swap of Postmix change says Postmix change wherever they
+     * name Badbank: its coin came from there, and a refund goes back to a new Postmix change address.
+     */
+    static String forSource(Input in, String text) {
+        SwapSource source = in == null || in.details() == null ? SwapSource.BADBANK : in.details().source();
+        return SwapCopy.forSource(text, source);
+    }
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
 
     /** Whether the swap's BTC is, or was, locked on chain */
@@ -98,7 +112,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
 
         List<String> steps = new ArrayList<>();
         for(SwapProgress.Step main : SwapProgress.MAIN_STEPS) {
-            steps.add(main.getTitle());
+            steps.add(forSource(in, main.getTitle()));
         }
         SwapProgress.Step shown = reached == null ? step : reached;
         int protocolCurrent = SwapProgress.MAIN_STEPS.indexOf(shown);
@@ -119,13 +133,13 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
                     new Cta(Action.BACK_TO_OFFERS, "Back to offers", true, null));
         }
         if(refunded) {
-            return new Banner(Tone.GOOD, "Refunded to Badbank", in.status().detail() == null || in.status().detail().isEmpty()
-                    ? "Your BTC came back to Badbank, minus network fees." : in.status().detail(),
+            return new Banner(Tone.GOOD, forSource(in, "Refunded to Badbank"), in.status().detail() == null || in.status().detail().isEmpty()
+                    ? forSource(in, "Your BTC came back to Badbank, minus network fees.") : forSource(in, in.status().detail()),
                     new Cta(Action.BACK_TO_OFFERS, "Back to offers", true, null));
         }
         if(automatic) {
             return new Banner(Tone.WARN, "This swap has stalled. Ashigaru is cancelling it for you.",
-                    "The cancel timelock has expired. Ashigaru cancels and then refunds to Badbank by itself.", null);
+                    forSource(in, "The cancel timelock has expired. Ashigaru cancels and then refunds to Badbank by itself."), null);
         }
         if(step == SwapProgress.Step.REFUND_WAIT) {
             String when = timelock(in) == null ? SwapCopy.cancelAfter() + " after your lock confirms" : SwapCopy.about(timelock(in).remaining());
@@ -139,7 +153,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
         if(stoppedPublishing(step, in)) {
             return new Banner(Tone.WARN, "The lock may not have been published",
                     "This swap stopped while publishing the BTC lock, usually because the Bitcoin server could not be reached. Ashigaru cannot tell whether the lock got out. "
-                            + "Check Badbank: if the coin is still there, nothing was locked.",
+                            + forSource(in, "Check Badbank: if the coin is still there, nothing was locked."),
                     new Cta(Action.BACK_TO_OFFERS, "Back to offers", true, null));
         }
         if(stopped && locked) {
@@ -151,7 +165,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
             return new Banner(Tone.WARN, "This swap has stopped, and cancelling is not open yet.", text, cta);
         }
         if(stopped) {
-            return new Banner(Tone.WARN, "This swap stopped", "Nothing was locked: your coin is still in Badbank and can be swapped again.",
+            return new Banner(Tone.WARN, "This swap stopped", forSource(in, "Nothing was locked: your coin is still in Badbank and can be swapped again."),
                     new Cta(Action.BACK_TO_OFFERS, "Back to offers", true, null));
         }
         return switch(step) {
@@ -174,7 +188,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
             int current = refunded ? RECOVERY.size() : 1;
             List<String> notes = List.of(refunded ? "Cancelled" : stopped ? "Swap stopped" : "Cancel time reached",
                     refunded ? "Done" : needsYou ? "Ready to publish" : "Publishing", refunded ? "Refunded" : "Not started");
-            return new Milestones(RECOVERY, current, true, true, stoppedAt(reached), notes);
+            return new Milestones(recovery(in), current, true, true, stoppedAt(reached), notes);
         }
         //A swap that stopped, or is waiting to cancel, is shown at the stage it reached; if that is not known, while it waited on the maker
         SwapProgress.Step shown = step;
@@ -223,7 +237,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
         if(complete) {
             List<Fact> facts = new ArrayList<>();
             if(details != null && details.piconero() > 0) {
-                facts.add(new Fact("XMR sent", BadbankSwapHost.xmr(details.piconero()) + " XMR"));
+                facts.add(new Fact("XMR sent", WalletSwapHost.xmr(details.piconero()) + " XMR"));
             }
             if(details != null && details.xmrAddress() != null) {
                 facts.add(new Fact("To", shortAddress(details.xmrAddress())));
@@ -239,17 +253,17 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
         if(refunded) {
             List<Fact> facts = new ArrayList<>();
             if(in.status().detail() != null && !in.status().detail().isEmpty()) {
-                facts.add(new Fact("Refund", in.status().detail()));
+                facts.add(new Fact("Refund", forSource(in, in.status().detail())));
             }
             facts.add(new Fact("Completed", WHEN.format(in.status().since())));
-            return new Now("Refunded to Badbank", "The swap did not complete, and your BTC came back to Badbank.", facts, null, null, null, null, null);
+            return new Now(forSource(in, "Refunded to Badbank"), forSource(in, "The swap did not complete, and your BTC came back to Badbank."), facts, null, null, null, null, null);
         }
         if(needsYou || (stopped && locked) || automatic || step == SwapProgress.Step.REFUND_WAIT) {
             return recoveryNow(in, step, cancelOpen, needsYou, automatic, stopped);
         }
         if(stopped) {
             //The banner already says it stopped; this says why
-            return new Now("Why it stopped", in.status().detail(), List.of(), null, null, null, null, null);
+            return new Now("Why it stopped", forSource(in, in.status().detail()), List.of(), null, null, null, null, null);
         }
         Duration waited = minutes(Duration.between(in.status().since(), in.now()));
         boolean network = step != SwapProgress.Step.APPROVAL && step != SwapProgress.Step.WORKING && !in.status().finished();
@@ -259,30 +273,30 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
                     ? "This is taking longer than usual: a Monero node may be unreachable through Tor. Tools → Logs → Swap engine says which; if one keeps failing, untick it in Settings → Swaps. Nothing is locked yet."
                     : "This is taking longer than usual (normally under " + step.getUsual().toMinutes() + " minutes). Tools → Logs → Swap engine shows what it is waiting for.";
         }
-        return new Now(step.getTitle(), step.getDoing(), facts(step, in.status().detail(), in.status().lockTxid()), network ? waitingOn(step) : null, waited,
-                step.getUsual(), step.getNext().isEmpty() ? null : step.getNext(), slow);
+        return new Now(forSource(in, step.getTitle()), forSource(in, step.getDoing()), facts(step, in.status().detail(), in.status().lockTxid()), network ? waitingOn(step) : null, waited,
+                step.getUsual(), forSource(in, step.getNext()).isEmpty() ? null : forSource(in, step.getNext()), slow);
     }
 
     private static Now recoveryNow(Input in, SwapProgress.Step step, boolean cancelOpen, boolean needsYou, boolean automatic, boolean stopped) {
         SwapDetails details = in.details();
         List<Fact> facts = new ArrayList<>();
         if(details != null) {
-            facts.add(new Fact("Estimated BTC returned", "up to " + BadbankSwapHost.btc(details.refundSats()) + " BTC"));
+            facts.add(new Fact("Estimated BTC returned", "up to " + WalletSwapHost.btc(details.refundSats()) + " BTC"));
             facts.add(new Fact("Network fees", "deducted from the refund"));
             if(details.hasDeposit()) {
-                facts.add(new Fact("Maker may keep (deposit)", BadbankSwapHost.btc(details.amnestySats()) + " BTC (" + BadbankSwapHost.percent(details.amnestySats(), details.lockSats()) + ")"));
+                facts.add(new Fact("Maker may keep (deposit)", WalletSwapHost.btc(details.amnestySats()) + " BTC (" + WalletSwapHost.percent(details.amnestySats(), details.lockSats()) + ")"));
             }
         }
         facts.add(new Fact("Refund window", SwapCopy.refundWindow() + " after the cancel confirms"));
         if(needsYou) {
-            return new Now("Cancel is available", "Ashigaru stopped running this swap. One click publishes the cancel and then the refund, and keeps going until your BTC is back in Badbank.",
+            return new Now("Cancel is available", forSource(in, "Ashigaru stopped running this swap. One click publishes the cancel and then the refund, and keeps going until your BTC is back in Badbank."),
                     facts, null, null, null, "Keep Ashigaru running until the refund confirms. With swaps on in Settings, a stopped swap resumes when Ashigaru starts.", null);
         }
         if(automatic) {
             Duration waited = minutes(Duration.between(in.status().since(), in.now()));
             return new Now("Cancelling and refunding",
                     "Ashigaru publishes the cancel, waits for it to confirm, then publishes the refund. You do not need to do anything, but Ashigaru must stay running until the refund confirms.",
-                    facts, "the Bitcoin network", waited, SwapProgress.Step.REFUNDING.getUsual(), "The refund confirms on Bitcoin and returns to Badbank.", null);
+                    facts, "the Bitcoin network", waited, SwapProgress.Step.REFUNDING.getUsual(), forSource(in, "The refund confirms on Bitcoin and returns to Badbank."), null);
         }
         if(stopped) {
             SwapTimelock timelock = timelock(in);
@@ -300,7 +314,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
         if(timelock != null) {
             facts.add(0, new Fact("Cancel opens in", SwapCopy.about(timelock.remaining())));
         }
-        return new Now(step.getTitle(), step.getDoing(), facts, null, null, null, step.getNext(), null);
+        return new Now(forSource(in, step.getTitle()), forSource(in, step.getDoing()), facts, null, null, null, forSource(in, step.getNext()), null);
     }
 
     /** Stopped while publishing the lock: the engine saves the signed lock first, so whether it got out is not known */
@@ -312,9 +326,9 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
                                    boolean complete, boolean refunded, boolean stopped) {
         SwapDetails details = in.details();
         SwapTimelock timelock = timelock(in);
-        String btc = details == null ? "—" : BadbankSwapHost.btc(details.lockSats());
+        String btc = details == null ? "—" : WalletSwapHost.btc(details.lockSats());
         boolean xmrKnown = details != null && details.piconero() > 0;
-        String xmr = xmrKnown ? BadbankSwapHost.xmr(details.piconero()) : "Not agreed yet";
+        String xmr = xmrKnown ? WalletSwapHost.xmr(details.piconero()) : "Not agreed yet";
         String address = details == null || details.xmrAddress() == null ? "—" : shortAddress(details.xmrAddress());
         List<Fact> ids = new ArrayList<>();
         ids.add(new Fact("Swap id", in.swapId()));
@@ -331,17 +345,17 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
             funds = "The XMR is at your address. The BTC now belongs to the maker.";
             closing = new Closing(Tone.GOOD, "Safe to close", "Nothing is left to do.");
         } else if(refunded) {
-            funds = "Back in Badbank.";
-            closing = new Closing(Tone.GOOD, "Safe to close", "Your BTC is back in Badbank.");
+            funds = forSource(in, "Back in Badbank.");
+            closing = new Closing(Tone.GOOD, "Safe to close", forSource(in, "Your BTC is back in Badbank."));
         } else if(stoppedPublishing(step, in)) {
-            funds = "Probably still in Badbank: the lock was not confirmed as published. Check your Badbank balance.";
-            closing = new Closing(Tone.WARN, "Check Badbank", "If the coin has left Badbank the lock was published, so keep Ashigaru open to let the swap resume. If it is still there, nothing was locked.");
+            funds = forSource(in, "Probably still in Badbank: the lock was not confirmed as published. Check your Badbank balance.");
+            closing = new Closing(Tone.WARN, forSource(in, "Check Badbank"), forSource(in, "If the coin has left Badbank the lock was published, so keep Ashigaru open to let the swap resume. If it is still there, nothing was locked."));
         } else if(!locked) {
-            funds = stopped ? "Still in Badbank. Nothing was locked." : "Still in Badbank. Nothing is locked yet.";
-            closing = new Closing(Tone.GOOD, "Safe to close", stopped ? "Nothing was locked. Your coin is still in Badbank."
-                    : "Nothing is locked yet. Closing stops the setup, and your coin stays in Badbank.");
+            funds = stopped ? forSource(in, "Still in Badbank. Nothing was locked.") : forSource(in, "Still in Badbank. Nothing is locked yet.");
+            closing = new Closing(Tone.GOOD, "Safe to close", stopped ? forSource(in, "Nothing was locked. Your coin is still in Badbank.")
+                    : forSource(in, "Nothing is locked yet. Closing stops the setup, and your coin stays in Badbank."));
         } else if(step == SwapProgress.Step.REFUNDING) {
-            funds = "Being returned to Badbank.";
+            funds = forSource(in, "Being returned to Badbank.");
             closing = new Closing(Tone.WARN, "Keep open", "Ashigaru publishes the cancel and the refund, so it must stay running.");
         } else if(automatic || needsYou) {
             funds = needsYou ? "Still locked on Bitcoin. It is not lost, and it can be refunded now." : "Still locked on Bitcoin while the cancel confirms. It is not lost.";

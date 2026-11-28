@@ -1,5 +1,8 @@
 package com.sparrowwallet.sparrow.gui;
 
+import com.sparrowwallet.sparrow.swap.SwapSource;
+import com.sparrowwallet.sparrow.swap.SwapCopy;
+
 import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
 import com.sparrowwallet.sparrow.swap.SwapAttention;
 import com.sparrowwallet.sparrow.swap.SwapEngine.Quote;
@@ -48,7 +51,16 @@ public class SwapOffersPane extends VBox {
      */
     public record State(List<SwapAttention> attention, boolean coinChosen, long coinSats, String walletName, long swapSats, long feeSats,
                         String coinProblem, List<Quote> shown, String footer, String marketText, Double market, boolean engineOn,
-                        String emptyMessage, Function<Quote, String> problem, String working, String requesting, Instant updated) {}
+                        String emptyMessage, Function<Quote, String> problem, String working, String requesting, Instant updated,
+                        SwapSource source) {
+        /** A Badbank coin, as before sources */
+        public State(List<SwapAttention> attention, boolean coinChosen, long coinSats, String walletName, long swapSats, long feeSats,
+                     String coinProblem, List<Quote> shown, String footer, String marketText, Double market, boolean engineOn,
+                     String emptyMessage, Function<Quote, String> problem, String working, String requesting, Instant updated) {
+            this(attention, coinChosen, coinSats, walletName, swapSats, feeSats, coinProblem, shown, footer, marketText, market, engineOn, emptyMessage,
+                    problem, working, requesting, updated, SwapSource.BADBANK);
+        }
+    }
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
 
@@ -153,7 +165,8 @@ public class SwapOffersPane extends VBox {
         topBox.getChildren().clear();
         if(!state.coinChosen()) {
             Label title = label("Choose a coin to swap", "review-heading");
-            VBox text = new VBox(8, title, wrapped("Go to Badbank, tick one coin and press Swap to XMR. The whole coin is swapped, with no change.", "review-body"));
+            VBox text = new VBox(8, title, wrapped("Go to Badbank, or to Postmix for change from your own spends, tick one coin and press Swap to XMR. "
+                    + "The whole coin is swapped, with no change. Mixed coins are never swapped.", "review-body"));
             HBox.setHgrow(text, Priority.ALWAYS);
             Button choose = button("Choose coin from Badbank", "primary-btn", "review-primary");
             choose.setOnAction(event -> listener.chooseCoin());
@@ -163,6 +176,9 @@ public class SwapOffersPane extends VBox {
         } else {
             VBox send = new VBox(6, eyebrow("You send"), amount(BtcText.btc(state.coinSats()), "BTC"),
                     wrapped(state.coinProblem() != null ? "This coin cannot be swapped: " + state.coinProblem()
+                            : state.source() == SwapSource.POSTMIX_CHANGE
+                            ? state.walletName() + "’s Postmix change. " + SwapCopy.POSTMIX_CHANGE_COIN + " " + BtcText.btc(state.swapSats()) + " BTC is swapped after the "
+                                    + String.format(Locale.ROOT, "%,d", state.feeSats()) + " sat network fee."
                             : state.walletName() + "’s whole Badbank coin. " + BtcText.btc(state.swapSats()) + " BTC is swapped after the " + String.format(Locale.ROOT, "%,d", state.feeSats()) + " sat network fee.", "review-body"));
             Button change = button("Choose a different coin", "offer-link");
             change.setOnAction(event -> listener.chooseCoin());

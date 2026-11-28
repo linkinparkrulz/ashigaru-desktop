@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class BadbankSwapHostTest {
+class WalletSwapHostTest {
     private static final Address LOCK = new P2WSHAddress(new byte[] {
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32});
     private static final Address CHANGE = new P2WPKHAddress(new byte[20]);
@@ -28,58 +28,58 @@ class BadbankSwapHostTest {
 
     @Test
     void aLockAskingForAnotherAmountOrFeeThanAgreedIsRefused() {
-        BadbankSwapHost.checkAgreed(4_998_760, 1_240, 4_998_760L, 1_240L);
-        BadbankSwapHost.checkAgreed(1, 2, null, null);
+        WalletSwapHost.checkAgreed(4_998_760, 1_240, 4_998_760L, 1_240L);
+        WalletSwapHost.checkAgreed(1, 2, null, null);
         //A larger fee, with the amount lowered to match, would burn the difference to miners
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.checkAgreed(4_500_000, 499_999, 4_998_760L, 1_240L));
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.checkAgreed(4_998_759, 1_240, 4_998_760L, 1_240L));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.checkAgreed(4_500_000, 499_999, 4_998_760L, 1_240L));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.checkAgreed(4_998_759, 1_240, 4_998_760L, 1_240L));
     }
 
     @Test
     void theApprovedLockMustBeTheOneBuiltInAmountAndFee() {
-        assertTrue(BadbankSwapHost.isBuiltLock(4_998_760, 1_240, 4_998_760, 1_240));
-        assertFalse(BadbankSwapHost.isBuiltLock(4_998_760, 1_240, 4_998_760, 9_000), "the same amount with another fee is not the lock Ashigaru built");
-        assertFalse(BadbankSwapHost.isBuiltLock(4_998_760, 1_240, 4_990_000, 1_240));
+        assertTrue(WalletSwapHost.isBuiltLock(4_998_760, 1_240, 4_998_760, 1_240));
+        assertFalse(WalletSwapHost.isBuiltLock(4_998_760, 1_240, 4_998_760, 9_000), "the same amount with another fee is not the lock Ashigaru built");
+        assertFalse(WalletSwapHost.isBuiltLock(4_998_760, 1_240, 4_990_000, 1_240));
     }
 
     @Test
     void lockFeeNeverGoesBelowWhatMakersAccept() {
         //A maker refused a 121 sats lock fee: "too low compared to our estimate (0.00000121 BTC vs 0.00001000 BTC)"
-        assertEquals(1_000, BadbankSwapHost.lockFee(121));
-        assertEquals(2_500, BadbankSwapHost.lockFee(2_500));
+        assertEquals(1_000, WalletSwapHost.lockFee(121));
+        assertEquals(2_500, WalletSwapHost.lockFee(2_500));
     }
 
     @Test
     void lockWithChangeIsAccepted() {
-        BadbankSwapHost.checkLockTransaction(lock(12_345), LOCK, 50_000);
-        BadbankSwapHost.checkLockTransaction(lock(), LOCK, 50_000);
+        WalletSwapHost.checkLockTransaction(lock(12_345), LOCK, 50_000);
+        WalletSwapHost.checkLockTransaction(lock(), LOCK, 50_000);
     }
 
     @Test
     void extraOutputIsRefused() {
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.checkLockTransaction(lock(1_000, 2_000), LOCK, 50_000));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.checkLockTransaction(lock(1_000, 2_000), LOCK, 50_000));
     }
 
     @Test
     void wrongAmountIsRefused() {
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.checkLockTransaction(lock(12_345), LOCK, 50_001));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.checkLockTransaction(lock(12_345), LOCK, 50_001));
     }
 
     @Test
     void missingOrDoubledLockIsRefused() {
         Transaction none = new Transaction();
         none.addOutput(50_000, CHANGE);
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.checkLockTransaction(none, LOCK, 50_000));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.checkLockTransaction(none, LOCK, 50_000));
 
         Transaction twice = lock();
         twice.addOutput(50_000, LOCK);
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.checkLockTransaction(twice, LOCK, 50_000));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.checkLockTransaction(twice, LOCK, 50_000));
     }
 
     @Test
     void amountsFormat() {
-        assertEquals("0.00050000", BadbankSwapHost.btc(50_000));
-        assertEquals("1.500000000000", BadbankSwapHost.xmr(1_500_000_000_000L));
+        assertEquals("0.00050000", WalletSwapHost.btc(50_000));
+        assertEquals("1.500000000000", WalletSwapHost.xmr(1_500_000_000_000L));
     }
 
     private static ECKey key() {
@@ -104,7 +104,7 @@ class BadbankSwapHostTest {
     @Test
     void anOwnershipProofIsACompactSignatureOverTheChallengeAndTheKeyThatOwnsTheCoin() {
         ECKey key = key();
-        JsonObject proof = BadbankSwapHost.ownershipProof(key, challenge(), p2wpkh(key));
+        JsonObject proof = WalletSwapHost.ownershipProof(key, challenge(), p2wpkh(key));
 
         byte[] publicKey = Utils.hexToBytes(proof.get("publicKey").getAsString());
         assertEquals(33, publicKey.length, "compressed, as the maker expects");
@@ -122,14 +122,14 @@ class BadbankSwapHostTest {
     void aProofIsRefusedForACoinTheKeyDoesNotControlOrForAnythingButNativeSegwit() {
         ECKey key = key();
         ECKey other = ECKey.fromPrivate(java.math.BigInteger.valueOf(42));
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.ownershipProof(key, challenge(), p2wpkh(other)));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.ownershipProof(key, challenge(), p2wpkh(other)));
         //Pay to script hash, and a taproot output
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.ownershipProof(key, challenge(), new byte[23]));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.ownershipProof(key, challenge(), new byte[23]));
         byte[] taproot = new byte[34];
         taproot[0] = 0x51;
         taproot[1] = 32;
-        assertThrows(IllegalStateException.class, () -> BadbankSwapHost.ownershipProof(key, challenge(), taproot));
+        assertThrows(IllegalStateException.class, () -> WalletSwapHost.ownershipProof(key, challenge(), taproot));
         //The challenge is always a 32 byte digest; anything else is not one the engine made
-        assertThrows(IllegalArgumentException.class, () -> BadbankSwapHost.ownershipProof(key, new byte[31], p2wpkh(key)));
+        assertThrows(IllegalArgumentException.class, () -> WalletSwapHost.ownershipProof(key, new byte[31], p2wpkh(key)));
     }
 }

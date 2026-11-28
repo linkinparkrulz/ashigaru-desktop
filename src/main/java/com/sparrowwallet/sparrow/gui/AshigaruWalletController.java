@@ -341,9 +341,12 @@ public class AshigaruWalletController implements Initializable {
         boolean isBadbank = wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_BADBANK;
         badbankInfoBar.setVisible(isBadbank);
         badbankInfoBar.setManaged(isBadbank);
+        boolean isPostmix = wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX;
         boolean canSwap = isBadbank && SwapService.get().isEnabled();
-        swapBtn.setVisible(canSwap);
-        swapBtn.setManaged(canSwap);
+        //Postmix change can be swapped too, one whole coin at a time; mixed coins never
+        boolean showSwap = (isBadbank || isPostmix) && SwapService.get().isEnabled();
+        swapBtn.setVisible(showSwap);
+        swapBtn.setManaged(showSwap);
         //With swaps on, the bar points at the way out of Badbank that is on this screen
         badbankInfoLabel.setText("This is change from your Tx0. It is tied to the coins you deposited, so it is kept apart from Postmix. "
                 + (canSwap ? "Tick one coin and choose Swap to XMR, or mix it in a smaller pool, before you spend it."
@@ -678,12 +681,35 @@ public class AshigaruWalletController implements Initializable {
         updateSwapButton();
     }
 
-    //Swap to XMR takes exactly one Badbank coin: the whole coin is swapped, with no change
+    //Swap to XMR takes exactly one coin: the whole coin is swapped, with no change. From Postmix only change qualifies.
     private void updateSwapButton() {
-        long selected = utxoRows.stream().filter(r -> r.selected.get()).count();
-        swapBtn.setDisable(selected != 1);
-        swapBtn.setTooltip(new Tooltip(selected == 1 ? "Swap this whole coin for XMR"
-                : "Tick one coin to swap it for XMR. The whole coin is swapped, with no change."));
+        List<UtxoRow> selected = utxoRows.stream().filter(r -> r.selected.get()).toList();
+        String refusal = selected.size() == 1 ? swapRefusal(selected.get(0)) : null;
+        swapBtn.setDisable(selected.size() != 1 || refusal != null);
+        String tooltip;
+        if(selected.size() != 1) {
+            tooltip = isPostmixView() ? "Tick one Postmix change coin to swap it for XMR. The whole coin is swapped, with no change."
+                    : "Tick one coin to swap it for XMR. The whole coin is swapped, with no change.";
+        } else if(refusal != null) {
+            tooltip = refusal;
+        } else {
+            tooltip = isPostmixView() ? com.sparrowwallet.sparrow.swap.SwapCopy.POSTMIX_CHANGE_COIN : "Swap this whole coin for XMR";
+        }
+        swapBtn.setTooltip(new Tooltip(tooltip));
+    }
+
+    private boolean isPostmixView() {
+        return activeAccountForm != null && activeAccountForm.getWallet().getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX;
+    }
+
+    /** Why this coin can't be swapped, or null when it can: in Postmix, only change from the user's own spend */
+    private String swapRefusal(UtxoRow row) {
+        if(!isPostmixView() || row.utxoEntry == null) {
+            return null;
+        }
+        com.sparrowwallet.sparrow.swap.PostmixChangeRule.Refusal refusal = com.sparrowwallet.sparrow.swap.PostmixChangeRule.check(
+                activeAccountForm.getWallet(), row.utxoEntry.getHashIndex(), row.utxoEntry.getNode());
+        return refusal == null ? null : refusal.getMessage();
     }
 
     // -------------------------------------------------------------------------
@@ -704,7 +730,10 @@ public class AshigaruWalletController implements Initializable {
         if(show) {
             //A named stage, not "step 3 of 10": a count reads as nearly finished however long the waits ahead are
             String milestone = com.sparrowwallet.sparrow.swap.SwapDashboard.milestone(status.step());
-            swapBannerLabel.setText("Swap to XMR in progress: " + (milestone != null ? milestone + ", " : "") + status.step().getTitle().toLowerCase(java.util.Locale.ROOT) + ".");
+            com.sparrowwallet.sparrow.swap.SwapDetails details = service.getDetails(service.getCurrentSwapId());
+            String title = com.sparrowwallet.sparrow.swap.SwapCopy.forSource(status.step().getTitle(),
+                    details == null ? com.sparrowwallet.sparrow.swap.SwapSource.BADBANK : details.source());
+            swapBannerLabel.setText("Swap to XMR in progress: " + (milestone != null ? milestone + ", " : "") + title.toLowerCase(java.util.Locale.ROOT) + ".");
         }
     }
 
@@ -719,8 +748,13 @@ public class AshigaruWalletController implements Initializable {
         if(currentWalletForm == null || activeAccountForm == null || selected.size() != 1) {
             return;
         }
-        SwapService.get().chooseCoin(currentWalletForm.getWallet().getMasterName(), activeAccountForm.getWallet(),
-                selected.get(0).utxoEntry.getHashIndex());
+        try {
+            SwapService.get().chooseCoin(currentWalletForm.getWallet().getMasterName(), activeAccountForm.getWallet(),
+                    selected.get(0).utxoEntry.getHashIndex());
+        } catch(IllegalArgumentException e) {
+            AppServices.showAlertDialog("This coin can't be swapped", e.getMessage(), Alert.AlertType.INFORMATION);
+            return;
+        }
         AshigaruGui.get().getMainController().openSwapTool();
     }
 
@@ -881,6 +915,13 @@ public class AshigaruWalletController implements Initializable {
         }
 
         Wallet activeWallet = activeAccountForm.getWallet();
+        //A swap refund came back from a failed swap: Whirlpool never takes it, neither by Tx0 nor by remix
+        if (selectedEntries.stream().anyMatch(entry -> com.sparrowwallet.sparrow.swap.SwapRefunds.isRefundNode(entry.getNode()))) {
+            AppServices.showAlertDialog("A swap refund can't be mixed",
+                    "One of the ticked coins came back from a swap that did not complete. Swap refunds are never mixed. Untick it and try again.",
+                    Alert.AlertType.INFORMATION);
+            return;
+        }
         if (!forceTx0 && activeWallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX) {
             Whirlpool wp = AppServices.getWhirlpoolServices().getWhirlpool(activeAccountForm.getMasterWalletId());
             if (wp == null) {

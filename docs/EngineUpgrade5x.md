@@ -113,7 +113,7 @@ Because proofs come first, the wallet must be unlocked while the setup is runnin
 - `SwapEngine.Quote`: `MIN_MAKER_VERSION` becomes 5.0.0 and `FIRST_UNSUPPORTED_MAKER_VERSION` goes away
   (4.x makers become the incompatible ones). `isTooNew()` becomes unnecessary; `isOutdated()` carries the
   filter. Reword the footer, the empty state and the `stopReason` special case, and `QuoteTest`.
-- `BadbankSwapHost`: new `prove` handler, `max_inputs` in `fund_lock` and `max_giveable`, `swap_fee_rate`
+- `WalletSwapHost`: new `prove` handler, `max_inputs` in `fund_lock` and `max_giveable`, `swap_fee_rate`
   via the existing `fee_rate` request, the P2WPKH and 25-input rules in coin selection.
 - New cancel and refund transactions are TRUC (version 3). Confirm the Electrum servers Ashigaru's Tor
   path uses relay them; eigenwallet's own list is what the patches default to.
@@ -178,7 +178,7 @@ What changed for Ashigaru, and what was done:
 - **Price protection.** Upstream's 5% stop (`check_offered_xmr_against_quote`) runs only when the swap carries
   `accepted_quote_terms`. Ashigaru now sends the quoted price and the deposit ratio from Java (`startSwap`),
   so it is active. The 2% warning is upstream GUI code, which Ashigaru does not use, so it is implemented in
-  Java: `SwapTermsCheck` (rule), `PriceWarningDialog` (confirmation), `BadbankSwapHost.approve` (flow).
+  Java: `SwapTermsCheck` (rule), `PriceWarningDialog` (confirmation), `WalletSwapHost.approve` (flow).
   Thresholds come from the 5.0.4 release notes: warn above 2% less XMR; refuse above 5% less, on a changed
   refund policy, or on terms that cannot be read.
 - **Not enabled:** Apollo. After it has run, older engines cannot open the database.

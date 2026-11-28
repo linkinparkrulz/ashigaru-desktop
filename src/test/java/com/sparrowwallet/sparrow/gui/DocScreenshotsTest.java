@@ -7,6 +7,7 @@ import com.sparrowwallet.sparrow.io.Config;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.testutil.SampleWallets;
 import javafx.application.Platform;
+import javafx.scene.control.Button;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.ButtonBase;
@@ -131,6 +132,9 @@ class DocScreenshotsTest {
         SampleWallets.fund(postmix, 0, 1_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
         SampleWallets.fund(postmix, 1, 1_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
         SampleWallets.fund(postmix, 2, 5_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
+        //A mixed coin spent, with its change back in Postmix: the one kind of Postmix coin that can be swapped
+        com.sparrowwallet.drongo.wallet.BlockTransactionHashIndex spentMix = SampleWallets.fund(postmix, 3, 1_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
+        SampleWallets.spendWithChange(postmix, spentMix, 600_000, 398_760, 0, 903_800, new Date(now.getTime() - 3 * 86_400_000L));
 
         //Saved the way the app saves a new wallet that has no password
         Storage storage = new Storage(Storage.getWalletFile(wallet.getName()));
@@ -660,6 +664,62 @@ class DocScreenshotsTest {
             pause(2000);
         });
         closeDialogs();
+
+        //Postmix: Swap to XMR is there, refuses a mixed coin with the reason, and takes the change coin
+        fx(() -> {
+            AshigaruGui.get().getMainController().showWallet();
+            return null;
+        });
+        pause(1500);
+        fire("postmixBtn");
+        pause(1500);
+        step("postmix-mixed-not-swappable", () -> {
+            String tooltip = fx(() -> {
+                tickPostmix(false);
+                Button swap = need("swapBtn");
+                assertTrue(swap.isVisible(), "Swap to XMR shows in Postmix with swaps on");
+                assertTrue(swap.isDisabled(), "a mixed coin can't be swapped");
+                return swap.getTooltip().getText();
+            });
+            assertTrue(tooltip.startsWith("Mixed coins can't be swapped"), tooltip);
+        });
+        step("postmix-change-swap", () -> {
+            String tooltip = fx(() -> {
+                tickPostmix(true);
+                Button swap = need("swapBtn");
+                assertFalse(swap.isDisabled(), "Postmix change can be swapped");
+                return swap.getTooltip().getText();
+            });
+            assertEquals(com.sparrowwallet.sparrow.swap.SwapCopy.POSTMIX_CHANGE_COIN, tooltip);
+        });
         assertTrue(failures.isEmpty(), String.join("\n", failures));
+    }
+
+    /** Ticks exactly one Postmix coin: the change coin, or a mixed one */
+    private static void tickPostmix(boolean change) {
+        try {
+            java.lang.reflect.Field current = AshigaruMainController.class.getDeclaredField("currentWalletController");
+            current.setAccessible(true);
+            Object controller = current.get(AshigaruGui.get().getMainController());
+            java.lang.reflect.Field rowsField = AshigaruWalletController.class.getDeclaredField("utxoRows");
+            rowsField.setAccessible(true);
+            boolean ticked = false;
+            for(Object row : (List<?>)rowsField.get(controller)) {
+                AshigaruWalletController.UtxoRow utxoRow = (AshigaruWalletController.UtxoRow)row;
+                java.lang.reflect.Field entryField = AshigaruWalletController.UtxoRow.class.getDeclaredField("utxoEntry");
+                entryField.setAccessible(true);
+                com.sparrowwallet.sparrow.wallet.UtxoEntry entry = (com.sparrowwallet.sparrow.wallet.UtxoEntry)entryField.get(utxoRow);
+                java.lang.reflect.Field selectedField = AshigaruWalletController.UtxoRow.class.getDeclaredField("selected");
+                selectedField.setAccessible(true);
+                javafx.beans.property.BooleanProperty selected = (javafx.beans.property.BooleanProperty)selectedField.get(utxoRow);
+                boolean isChange = entry != null && entry.getNode().getKeyPurpose() == com.sparrowwallet.drongo.KeyPurpose.CHANGE;
+                boolean tick = !ticked && entry != null && isChange == change;
+                selected.set(tick);
+                ticked |= tick;
+            }
+            assertTrue(ticked, "no " + (change ? "change" : "mixed") + " coin in Postmix");
+        } catch(ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 }

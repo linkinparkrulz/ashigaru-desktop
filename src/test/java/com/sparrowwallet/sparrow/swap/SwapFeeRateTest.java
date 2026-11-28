@@ -17,28 +17,28 @@ class SwapFeeRateTest {
 
     @Test
     void theNextBlockRateIsUsedWhenItIsHigher() {
-        assertEquals(6.2, BadbankSwapHost.swapFeeRate(Map.of(1, 6.2, 4, 1.0), 1.0, 1.0));
+        assertEquals(6.2, WalletSwapHost.swapFeeRate(Map.of(1, 6.2, 4, 1.0), 1.0, 1.0));
     }
 
     @Test
     void theDefaultIsTheFloorWithoutANextBlockRate() {
-        assertEquals(3.0, BadbankSwapHost.swapFeeRate(Map.of(4, 3.0), 3.0, 1.0));
-        assertEquals(3.0, BadbankSwapHost.swapFeeRate(null, 3.0, 1.0));
+        assertEquals(3.0, WalletSwapHost.swapFeeRate(Map.of(4, 3.0), 3.0, 1.0));
+        assertEquals(3.0, WalletSwapHost.swapFeeRate(null, 3.0, 1.0));
     }
 
     @Test
     void neverBelowTheMinimumRelayFee() {
-        assertEquals(1.0, BadbankSwapHost.swapFeeRate(Map.of(1, 0.5), 0.5, 1.0));
-        assertEquals(1.0, BadbankSwapHost.swapFeeRate(null, null, 1.0));
+        assertEquals(1.0, WalletSwapHost.swapFeeRate(Map.of(1, 0.5), 0.5, 1.0));
+        assertEquals(1.0, WalletSwapHost.swapFeeRate(null, null, 1.0));
     }
 
     @Test
     void aMakersMarketRateIsNoLongerRefused() {
         //The rejection seen in testing: the 4-block estimate read 1 sat/vB, so 6224 sat/kvB fell outside 1000..=3000
-        assertFalse(engineAccepts(BadbankSwapHost.swapFeeRate(Map.of(4, 1.0), 1.0, 1.0), 6224));
+        assertFalse(engineAccepts(WalletSwapHost.swapFeeRate(Map.of(4, 1.0), 1.0, 1.0), 6224));
         //With the next-block rate the market is paying, the same proposal is inside the window
-        assertTrue(engineAccepts(BadbankSwapHost.swapFeeRate(Map.of(1, 6.0, 4, 1.0), 1.0, 1.0), 6224));
+        assertTrue(engineAccepts(WalletSwapHost.swapFeeRate(Map.of(1, 6.0, 4, 1.0), 1.0, 1.0), 6224));
         //and an absurd one is still refused
-        assertFalse(engineAccepts(BadbankSwapHost.swapFeeRate(Map.of(1, 6.0), 1.0, 1.0), 60_000));
+        assertFalse(engineAccepts(WalletSwapHost.swapFeeRate(Map.of(1, 6.0), 1.0, 1.0), 60_000));
     }
 }

@@ -129,7 +129,7 @@ class SwapServiceTest {
     void theEngineIsNotRestartedForANewTorProxyWhileASwapIsBeingSetUp() {
         assertFalse(SwapService.restartAllowed(true));
         assertTrue(SwapService.restartAllowed(false));
-        //No host, no setup; a host's setup lasts only until its keys are wiped (checked through BadbankSwapHost.isSetupOver)
+        //No host, no setup; a host's setup lasts only until its keys are wiped (checked through WalletSwapHost.isSetupOver)
         assertFalse(SwapService.isSettingUp(null));
     }
 

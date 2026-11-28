@@ -54,7 +54,7 @@ public record SwapAttention(String swapId, String title, boolean lockUnconfirmed
         String more = needing.size() > 1 ? " and " + (needing.size() - 1) + " more" : "";
         if(first.lockUnconfirmed()) {
             return "Swap " + id + more + " is not running: it stopped while publishing the BTC lock, and Ashigaru cannot tell whether the lock got out. "
-                    + "Check Badbank: if the coin is still there, nothing was locked.";
+                    + "Check the account the coin came from, Badbank or Postmix change: if the coin is still there, nothing was locked.";
         }
         return "Swap " + id + more + " is not running (stopped at “" + first.title() + "”). Your BTC is still locked in " + (needing.size() > 1 ? "them." : "it.");
     }

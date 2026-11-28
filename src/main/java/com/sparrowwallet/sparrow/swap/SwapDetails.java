@@ -24,16 +24,32 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * @param piconero    the XMR to receive; 0 until the terms are known
  * @param amnestySats the deposit the maker may keep if the swap fails; 0 for none
+ * @param source      where the coin came from, and so where a refund goes; Badbank for a record written before Postmix swaps
+ * @param fundingOutpoint the coin the lock spends, as txid:index; null for older records. A Postmix change coin is frozen
+ *                    while its swap is open and released by this.
+ * @param refundAddress where a refund goes, when Ashigaru kept an address for it (Postmix change); null otherwise
  */
-public record SwapDetails(long lockSats, long feeSats, long piconero, long amnestySats, boolean fullRefund, String xmrAddress, String maker) {
+public record SwapDetails(long lockSats, long feeSats, long piconero, long amnestySats, boolean fullRefund, String xmrAddress, String maker,
+                          SwapSource source, String fundingOutpoint, String refundAddress) {
+    public SwapDetails(long lockSats, long feeSats, long piconero, long amnestySats, boolean fullRefund, String xmrAddress, String maker) {
+        this(lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker, SwapSource.BADBANK, null, null);
+    }
+
     /** The swap as it starts: the XMR amount and any deposit are not known until the terms are approved */
     public static SwapDetails started(long lockSats, long feeSats, String xmrAddress, String maker) {
         return new SwapDetails(lockSats, feeSats, 0, 0, false, xmrAddress, maker);
     }
 
+    /** The swap as it starts, with the coin it spends and where its refund goes */
+    public static SwapDetails started(long lockSats, long feeSats, String xmrAddress, String maker, SwapSource source, String fundingOutpoint,
+                                      String refundAddress) {
+        return new SwapDetails(lockSats, feeSats, 0, 0, false, xmrAddress, maker, source == null ? SwapSource.BADBANK : source, fundingOutpoint,
+                refundAddress);
+    }
+
     /** The same swap once the maker's terms are known */
     public SwapDetails withTerms(long piconero, long amnestySats, boolean fullRefund) {
-        return new SwapDetails(lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker);
+        return new SwapDetails(lockSats, feeSats, piconero, amnestySats, fullRefund, xmrAddress, maker, source, fundingOutpoint, refundAddress);
     }
 
     /** True when the maker may keep part of the BTC if the swap fails */
@@ -80,6 +96,13 @@ public record SwapDetails(long lockSats, long feeSats, long piconero, long amnes
             json.addProperty("fullRefund", d.fullRefund());
             json.addProperty("xmrAddress", d.xmrAddress());
             json.addProperty("maker", d.maker());
+            json.addProperty("source", d.source() == null ? SwapSource.BADBANK.name() : d.source().name());
+            if(d.fundingOutpoint() != null) {
+                json.addProperty("fundingOutpoint", d.fundingOutpoint());
+            }
+            if(d.refundAddress() != null) {
+                json.addProperty("refundAddress", d.refundAddress());
+            }
             return json;
         }
 
@@ -87,7 +110,28 @@ public record SwapDetails(long lockSats, long feeSats, long piconero, long amnes
             return new SwapDetails(json.get("lockSats").getAsLong(), json.get("feeSats").getAsLong(), json.get("piconero").getAsLong(),
                     json.get("amnestySats").getAsLong(), json.get("fullRefund").getAsBoolean(),
                     json.has("xmrAddress") && !json.get("xmrAddress").isJsonNull() ? json.get("xmrAddress").getAsString() : null,
-                    json.has("maker") && !json.get("maker").isJsonNull() ? json.get("maker").getAsString() : null);
+                    json.has("maker") && !json.get("maker").isJsonNull() ? json.get("maker").getAsString() : null,
+                    SwapSource.parse(text(json, "source")), text(json, "fundingOutpoint"), text(json, "refundAddress"));
+        }
+
+        private static String text(JsonObject json, String key) {
+            return json.has(key) && !json.get(key).isJsonNull() ? json.get(key).getAsString() : null;
+        }
+
+        /** Every swap recorded here, by id */
+        public Map<String, SwapDetails> all() {
+            return Map.copyOf(details);
+        }
+
+        /** The refund addresses kept for swaps recorded here */
+        public java.util.Set<String> refundAddresses() {
+            java.util.Set<String> addresses = new java.util.HashSet<>();
+            for(SwapDetails d : details.values()) {
+                if(d.refundAddress() != null) {
+                    addresses.add(d.refundAddress());
+                }
+            }
+            return addresses;
         }
 
         public SwapDetails get(String swapId) {

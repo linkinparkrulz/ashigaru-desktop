@@ -99,7 +99,7 @@ The engine moved from 4.16.1 to 5.0.2, then 5.0.4 and 5.0.5 (`swap-engine/EIGENW
 and the risks are in `docs/EngineUpgrade5x.md`. Makers on version 4 are now the incompatible ones
 (`SwapEngine.Quote.MIN_MAKER_VERSION` is 5.0.0), and a maker at 6.0.0 or later is left out until the engine
 is checked against it (`FIRST_UNSUPPORTED_MAKER_VERSION`). When the engine moves again, re-read the timelocks
-(`SwapTimelock`, `SwapCopy`) and the approval timeout (`BadbankSwapHost.APPROVAL_SECS`) from the pinned source.
+(`SwapTimelock`, `SwapCopy`) and the approval timeout (`WalletSwapHost.APPROVAL_SECS`) from the pinned source.
 
 The upgrade has been built from reading the code and has **not** yet run against a real maker. Before it is
 released: a swap against a 5.x maker (proof, signing, approval, lock), a cancel and refund (the new TRUC
