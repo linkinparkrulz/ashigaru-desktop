@@ -188,6 +188,8 @@ names the payment code). A payment code can also be looked up from a +paynym han
   swaps, signing and verifying messages, and your server and connection. Each tour points at the real controls, opening Settings, Tools
   or an account as it goes, and skips any step whose control is not on screen (no wallet open, swaps off). The wizard's own screens are
   described on cards over the window, and the wallet tours end on a button that opens the wizard. Leaving a tour returns to the list.
+
+![Tools, Guided Tour: the topics](images/tour-topics.png)
 - **Statistics** shows the Whirlpool pools (total BTC, capacity, entries and unspent coins by block height), fetched from whirlpoolstats.xyz.
 - **Logs** shows recent activity from `ashigaru.log` with addresses, keys and wallet names redacted. Copy or save it when reporting a problem. The saved report also says whether swaps are on,
   whether the engine loaded, and what the Swaps screen reports.

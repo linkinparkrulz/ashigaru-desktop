@@ -1,6 +1,7 @@
 package com.sparrowwallet.sparrow.gui;
 
 import javafx.fxml.FXML;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -61,9 +62,25 @@ public class TourLauncherController {
             body.getChildren().add(tag("Needs an open wallet", null));
         }
 
-        Button card = new Button();
+        //A button's skin measures wrapped text in its graphic at a sliver of the width, which made each card
+        //over a thousand pixels tall, so the card measures its content at the width it is actually given
+        Button card = new Button() {
+            @Override
+            protected double computePrefHeight(double width) {
+                Insets insets = getInsets();
+                double inner = (width < 0 ? CARD_WIDTH : width) - insets.getLeft() - insets.getRight();
+                return insets.getTop() + body.prefHeight(inner) + insets.getBottom();
+            }
+
+            @Override
+            protected double computeMinHeight(double width) {
+                return computePrefHeight(width);
+            }
+        };
         card.setGraphic(body);
         card.getStyleClass().addAll("type-card", "tour-topic-card");
+        card.setPrefWidth(CARD_WIDTH);
+        card.setMinHeight(Region.USE_PREF_SIZE);
         card.setMaxWidth(Double.MAX_VALUE);
         card.setMaxHeight(Double.MAX_VALUE);
         card.setAlignment(Pos.TOP_LEFT);
