@@ -153,6 +153,8 @@ public class AshigaruWalletController implements Initializable {
         Icons.set(receiveBtn, FontAwesome5.Glyph.ARROW_DOWN);
         Icons.set(swapBtn, FontAwesome5.Glyph.EXCHANGE_ALT);
         Icons.set(refreshBtn, FontAwesome5.Glyph.SYNC_ALT);
+        refreshBtn.setTooltip(new Tooltip("Downloads this account's history again, and Deposit's, searching " + String.format(java.util.Locale.ROOT, "%,d", REFRESH_GAP_LIMIT)
+                + " unused addresses past the last one used. Over Tor this can take a few minutes."));
         badbankIcon.setGraphic(Icons.of(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13));
         coordinatorIcon.setGraphic(Icons.of(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13));
 
@@ -947,13 +949,19 @@ public class AshigaruWalletController implements Initializable {
         }
     }
 
+    /**
+     * How far past the last used address Refresh searches, on each chain of each account it refreshes. Only that
+     * fetch searches this far: the wallet's saved gap limit, and every other sync, are left as they are.
+     */
+    static final int REFRESH_GAP_LIMIT = 1000;
+
     private void refreshForm(WalletForm walletForm) {
         if (walletForm == null) return;
         Wallet wallet = walletForm.getWallet();
         Wallet pastWallet = wallet.copy();
         wallet.clearHistory();
         AppServices.clearTransactionHistoryCache(wallet);
-        EventManager.get().post(new WalletHistoryClearedEvent(wallet, pastWallet, walletForm.getWalletId()));
+        EventManager.get().post(new WalletHistoryClearedEvent(wallet, pastWallet, walletForm.getWalletId(), REFRESH_GAP_LIMIT));
     }
 
     // -------------------------------------------------------------------------

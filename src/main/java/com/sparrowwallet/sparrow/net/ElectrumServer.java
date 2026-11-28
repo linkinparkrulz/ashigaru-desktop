@@ -78,6 +78,22 @@ public class ElectrumServer {
 
     private static Server coreElectrumServer;
 
+    /** A gap limit for this instance's history fetch only, wider than the wallet's own; null to use the wallet's */
+    private final Integer scanGapLimit;
+
+    public ElectrumServer() {
+        this(null);
+    }
+
+    public ElectrumServer(Integer scanGapLimit) {
+        this.scanGapLimit = scanGapLimit;
+    }
+
+    /** The gap limit a fetch searches to: the wallet's own, or the scan's when that is wider, so a limit Whirlpool raised is never lowered */
+    static int effectiveGapLimit(Wallet wallet, Integer scanGapLimit) {
+        return scanGapLimit == null ? wallet.getGapLimit() : Math.max(wallet.getGapLimit(), scanGapLimit);
+    }
+
     private static final Pattern RPC_WALLET_LOADING_PATTERN = Pattern.compile(".*\"(Wallet loading failed[:.][^\"]*)\".*");
 
     /**
@@ -408,7 +424,7 @@ public class ElectrumServer {
     private int getGapLimitSize(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode purposeNode) {
         int highestIndex = nodeTransactionMap.keySet().stream().filter(node -> node.getDerivation().size() > 1 && purposeNode.getKeyPurpose() == node.getKeyPurpose())
                 .map(WalletNode::getIndex).max(Comparator.comparing(Integer::valueOf)).orElse(-1);
-        return highestIndex + wallet.getGapLimit() + 1;
+        return highestIndex + effectiveGapLimit(wallet, scanGapLimit) + 1;
     }
 
     public void getReferences(Wallet wallet, Collection<WalletNode> nodes, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, int startIndex) throws ServerException {
@@ -1304,18 +1320,23 @@ public class ElectrumServer {
         private final Wallet mainWallet;
         private final List<Wallet> filterToWallets;
         private final Set<WalletNode> filterToNodes;
+        private final Integer scanGapLimit;
         private final static Map<Integer, WalletLock> walletLocks = Collections.synchronizedMap(new HashMap<>());
 
         public TransactionHistoryService(Wallet wallet) {
-            this.mainWallet = wallet;
-            this.filterToWallets = null;
-            this.filterToNodes = null;
+            this(wallet, null, null, null);
         }
 
         public TransactionHistoryService(Wallet mainWallet, List<Wallet> filterToWallets, Set<WalletNode> filterToNodes) {
+            this(mainWallet, filterToWallets, filterToNodes, null);
+        }
+
+        /** @param scanGapLimit searches the main wallet this far past its last used address, for this fetch only; null for its own gap limit */
+        public TransactionHistoryService(Wallet mainWallet, List<Wallet> filterToWallets, Set<WalletNode> filterToNodes, Integer scanGapLimit) {
             this.mainWallet = mainWallet;
             this.filterToWallets = filterToWallets;
             this.filterToNodes = filterToNodes;
+            this.scanGapLimit = scanGapLimit;
         }
 
         @Override
@@ -1358,7 +1379,8 @@ public class ElectrumServer {
                 }
 
                 if(isConnected()) {
-                    ElectrumServer electrumServer = new ElectrumServer();
+                    //Nested BIP47 wallets keep their own gap limit: the wider scan is for the account that asked for it
+                    ElectrumServer electrumServer = new ElectrumServer(wallet == mainWallet ? scanGapLimit : null);
 
                     Map<String, String> previousScriptHashes = getCalculatedScriptHashes(wallet);
                     Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap = (nodes == null ? electrumServer.getHistory(wallet) : electrumServer.getHistory(wallet, nodes));

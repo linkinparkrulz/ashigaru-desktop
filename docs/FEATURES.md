@@ -63,6 +63,9 @@ correctly later. Neither the passphrase nor the fingerprint is stored anywhere.
 - **Privacy summary.** The share of the wallet's balance that is private (mixed), mixing, unmixed or in Badbank.
 - **UTXOs and Transactions.** Each coin shows its amount, label (editable in place), address, date and transaction. BIP47 transactions show the counterparty's
   PepeHash avatar.
+- **Refresh.** Downloads the account's history again from the server, and Deposit's with it. It searches 1,000 unused addresses past the last used one on
+  each chain, rather than the usual 20 (40 in Postmix), so coins sent to an address far ahead are found. Only that fetch goes so far: the wallet's own gap
+  limit, and every other sync, stay as they are. Over Tor it can take a few minutes.
 
 ![Two coins selected, with Preview Tx0 ready](images/utxos-selected.png)
 
