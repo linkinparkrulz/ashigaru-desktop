@@ -159,7 +159,7 @@ public class SwapReviewPane extends BorderPane {
             back.setOnFinished(e -> copy.setText("Copy"));
             back.play();
         });
-        Label check = wrapped("Check the first and last characters against your wallet.", "review-fine");
+        Label check = wrapped("Verify this address matches your receiving wallet address.", "review-fine");
         HBox.setHgrow(check, Priority.ALWAYS);
         HBox checkRow = new HBox(12, check, copy);
         checkRow.setAlignment(Pos.CENTER_LEFT);

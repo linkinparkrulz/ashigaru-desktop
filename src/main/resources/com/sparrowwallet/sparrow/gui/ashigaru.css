@@ -691,6 +691,31 @@
 .type-card-title { -fx-text-fill: -ag-text; -fx-font-size: 14px; }
 .type-card-desc  { -fx-text-fill: -ag-text-dim; -fx-font-size: 13px; }
 
+/* Tools → Guided Tour: one type-card per topic, in groups */
+.tour-topic-group {
+    -fx-text-fill: -ag-text-faint;
+    -fx-font-size: 12px;
+}
+.tour-topic-card { -fx-padding: 16; }
+.tour-topic-icon {
+    -fx-min-width: 30px;
+    -fx-min-height: 30px;
+    -fx-background-color: -ag-bg-raised;
+    -fx-background-radius: -ag-radius;
+}
+.tour-topic-icon .ag-icon { -fx-text-fill: -ag-accent-ink; }
+.tour-topic-tag {
+    -fx-text-fill: -ag-text-dim;
+    -fx-font-size: 11px;
+    -fx-background-color: -ag-bg-raised;
+    -fx-background-radius: -ag-radius-sm;
+    -fx-padding: 2 6 2 6;
+}
+.tour-topic-tag-start {
+    -fx-text-fill: -ag-accent-ink;
+    -fx-background-color: -ag-accent-faint;
+}
+
 /* ── Toggle buttons ───────────────────────────────────────────────────────── */
 .toggle-button {
     -fx-background-color: -ag-bg-light;
@@ -1204,6 +1229,13 @@
     -fx-font-size: 12.5px;
     -fx-font-weight: normal;
     -fx-line-spacing: 1.5;
+}
+/* Which tour this is, small above the step's title */
+#tourPopover .tour-pop-topic {
+    -fx-text-fill: -ag-text-faint;
+    -fx-font-family: "Roboto";
+    -fx-font-size: 10.5px;
+    -fx-font-weight: normal;
 }
 #tourPopover .tour-pop-counter {
     -fx-text-fill: -ag-text-faint;

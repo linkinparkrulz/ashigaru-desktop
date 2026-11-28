@@ -26,7 +26,7 @@ With no wallet open, the sidebar offers **Open Wallet…** and **New / Restore�
 
 ![Step 1 of the guided tour](images/tour-1.png)
 
-**Guided tour.** Five short steps on wallets, accounts, receiving and mixing, shown on first run. It is always available from **Tools → Guided Tour**.
+**Guided tour.** Five short steps on wallets, accounts, receiving and mixing, shown on first run. **Tools → Guided Tour** has it again as Getting started, beside shorter tours on other topics.
 
 ![Step 3 of the guided tour, on the four accounts](images/tour-3.png)
 
@@ -184,7 +184,10 @@ names the payment code). A payment code can also be looked up from a +paynym han
 
 ### Guided Tour, Statistics and Logs
 
-- **Guided Tour** restarts the first-run walkthrough.
+- **Guided Tour** lists tours by topic: Getting started (the first-run walkthrough), creating, restoring and watch-only wallets, mixing,
+  swaps, signing and verifying messages, and your server and connection. Each tour points at the real controls, opening Settings, Tools
+  or an account as it goes, and skips any step whose control is not on screen (no wallet open, swaps off). The wizard's own screens are
+  described on cards over the window, and the wallet tours end on a button that opens the wizard. Leaving a tour returns to the list.
 - **Statistics** shows the Whirlpool pools (total BTC, capacity, entries and unspent coins by block height), fetched from whirlpoolstats.xyz.
 - **Logs** shows recent activity from `ashigaru.log` with addresses, keys and wallet names redacted. Copy or save it when reporting a problem. The saved report also says whether swaps are on,
   whether the engine loaded, and what the Swaps screen reports.

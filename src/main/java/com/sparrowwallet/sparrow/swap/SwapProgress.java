@@ -17,13 +17,13 @@ import java.util.Locale;
 public final class SwapProgress {
     public enum Step {
         NODES("Checking the Monero nodes", "Making sure every Monero node can be reached through Tor.",
-                "Next, the terms are agreed with the maker.", Duration.ofMinutes(2)),
+                "The terms are agreed with the maker.", Duration.ofMinutes(2)),
         TERMS("Agreeing terms with the maker", "Exchanging the swap's keys and signatures with the maker over Tor.",
-                "Next, you review the final terms and approve them.", Duration.ofMinutes(5)),
+                "You review the final terms and approve them.", Duration.ofMinutes(5)),
         APPROVAL("Waiting for you", "Ashigaru is asking you to approve the final terms.",
                 "Nothing is locked until you approve.", Duration.ofSeconds(90)),
         LOCK_PUBLISH("Publishing your BTC lock", "Sending your signed lock transaction to the Bitcoin network.",
-                "Next, the lock confirms on the Bitcoin chain.", Duration.ofMinutes(5)),
+                "The lock confirms on the Bitcoin chain.", Duration.ofMinutes(5)),
         LOCK_CONFIRM("Your BTC lock is confirming", "Waiting for the lock transaction to confirm.",
                 "Once it does, the maker locks the XMR.", Duration.ofMinutes(60)),
         MAKER_LOCK("Waiting for the maker's XMR", "Your BTC lock is confirmed. The maker locks its XMR once it has seen the lock, and Ashigaru checks it pays the agreed amount.",

@@ -80,12 +80,46 @@ public class ToolsController implements Initializable {
     //The tools are tabs across the top. As a second sidebar they needed a collapse-to-icons mode to
     //leave Swaps enough width; as tabs they take none, so that mode is gone.
 
+    /** The tools, so a caller can name one without knowing its button */
+    public enum Tool {
+        TOUR, VERIFIER, SIGNER, STATS, LOGS, SWAPS
+    }
+
     /** Opens on Swaps instead of the first tool, e.g. after choosing a Badbank coin to swap */
     public void showSwaps() {
-        requested = swapsButton;
-        if(toolsMenu.getSelectedToggle() != null) {
-            toolsMenu.selectToggle(swapsButton);
+        show(Tool.SWAPS);
+    }
+
+    /** Opens on the given tool instead of the first one, or switches to it if Tools is already showing */
+    public void show(Tool tool) {
+        ToggleButton button = switch(tool) {
+            case TOUR -> tourButton;
+            case VERIFIER -> bip47VerifierButton;
+            case SIGNER -> bip47SignerButton;
+            case STATS -> statsButton;
+            case LOGS -> logsButton;
+            case SWAPS -> swapsButton;
+        };
+        //A hidden tool (Swaps while swaps are off) cannot be opened
+        if(!button.isVisible()) {
+            return;
         }
+        requested = button;
+        if(toolsMenu.getSelectedToggle() != null) {
+            toolsMenu.selectToggle(button);
+        }
+    }
+
+    /** The tool showing, or null before the first one is chosen */
+    public Tool selected() {
+        Toggle toggle = toolsMenu.getSelectedToggle();
+        if(toggle == tourButton) return Tool.TOUR;
+        if(toggle == bip47VerifierButton) return Tool.VERIFIER;
+        if(toggle == bip47SignerButton) return Tool.SIGNER;
+        if(toggle == statsButton) return Tool.STATS;
+        if(toggle == logsButton) return Tool.LOGS;
+        if(toggle == swapsButton) return Tool.SWAPS;
+        return null;
     }
 
     private void setToolPane(String fxmlName) {

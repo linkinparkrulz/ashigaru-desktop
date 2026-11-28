@@ -61,7 +61,7 @@ import java.net.URL;
 import java.util.*;
 import javafx.concurrent.Task;
 
-public class AshigaruMainController implements Initializable {
+public class AshigaruMainController implements Initializable, GuidedTours.Navigator {
     private static final Logger log = LoggerFactory.getLogger(AshigaruMainController.class);
 
     @FXML private Label networkLabel;
@@ -521,7 +521,7 @@ public class AshigaruMainController implements Initializable {
             // Continue the guided tour with the wallet-scoped steps once the first wallet appears.
             if (tourAwaitingWallet) {
                 tourAwaitingWallet = false;
-                runTour(walletTourSteps(), null, this::ensureWalletTourView);
+                runTour(GuidedTours.walletSteps(this), null, this::ensureWalletTourView, null);
             }
         } catch (Exception e) {
             log.error("Error loading wallet panel", e);
@@ -1209,12 +1209,24 @@ public class AshigaruMainController implements Initializable {
     }
 
     /**
-     * Launch the tour from the Tools view: leave Tools first (restoring the wallet or welcome
-     * view) so the coach-mark anchors are present, then run the tour.
+     * Launch the Getting started tour from the Tools view or the wallet's "New here?" link: leave Tools
+     * first (restoring the wallet or welcome view) so the coach-mark anchors are present, then run it.
      */
     public void startGuidedTour() {
         closeTool();
         startTour();
+    }
+
+    /**
+     * Run one topic from Tools → Guided Tour. Getting started keeps its welcome slides; every other topic
+     * goes straight to its coach-marks and, when it ends, comes back to the list of topics.
+     */
+    public void startTopic(GuidedTours.Topic topic) {
+        if (topic == GuidedTours.Topic.GETTING_STARTED) {
+            startGuidedTour();
+            return;
+        }
+        runTour(GuidedTours.steps(topic, this), null, () -> openTool(ToolsController.Tool.TOUR), topic.getTitle());
     }
 
     private void startTour() {
@@ -1225,20 +1237,19 @@ public class AshigaruMainController implements Initializable {
         }
 
         tourAwaitingWallet = false;
-        if (currentWalletController != null) {
+        if (hasWallet()) {
             // A wallet is already open — everything is on screen, so run it in one pass.
-            List<TourManager.TourStep> allSteps = new ArrayList<>(shellTourSteps());
-            allSteps.addAll(walletTourSteps());
-            runTour(allSteps, null, this::ensureWalletTourView);
+            runTour(GuidedTours.gettingStarted(this), null, this::ensureWalletTourView, null);
         } else {
             // No wallet yet — run the shell steps, then wait for the first wallet to continue.
-            runTour(shellTourSteps(), () -> tourAwaitingWallet = true, this::ensureWalletTourView);
+            runTour(GuidedTours.gettingStarted(this), () -> tourAwaitingWallet = true, this::ensureWalletTourView, null);
         }
     }
 
-    private void runTour(List<TourManager.TourStep> steps, Runnable onComplete, Runnable onExit) {
+    private void runTour(List<TourManager.TourStep> steps, Runnable onComplete, Runnable onExit, String topic) {
         Stage stage = AshigaruGui.get().getMainStage();
         TourManager manager = new TourManager(stage, steps, onComplete, onExit);
+        manager.setTopic(topic);
         // Defer until the modal dialog has fully closed and layout has settled,
         // so the popovers anchor to correctly positioned nodes.
         Platform.runLater(manager::start);
@@ -1261,55 +1272,51 @@ public class AshigaruMainController implements Initializable {
         }
     }
 
-    /** Intro steps — always present, even with no wallet open (sidebar + status bar). */
-    private List<TourManager.TourStep> shellTourSteps() {
-        List<TourManager.TourStep> steps = new ArrayList<>();
-        steps.add(new TourManager.TourStep("walletSelector", "Current wallet",
-                "Switch between your loaded wallets from this dropdown. It stays here at all times."));
-        if(noWalletBox.isVisible()) {
-            steps.add(new TourManager.TourStep("openWalletBtn", "Open a wallet",
-                    "Load an existing wallet file from disk."));
-            steps.add(new TourManager.TourStep("createWalletBtn", "New or restore",
-                    "Create a brand-new wallet, or restore one from an existing seed phrase. The tour continues automatically once you open your first wallet."));
-        } else {
-            //With a wallet open, Open and New / Restore live in the wallet menu with the other actions
-            steps.add(new TourManager.TourStep("walletMenuBtn", "Wallet actions",
-                    "Everything you can do to a wallet is in this menu: view its seed words, export or import labels, lock it, open another wallet, create or restore one, or delete it."));
+    // GuidedTours.Navigator: the screens a topic tour opens as it goes. Each is idempotent, so Back and
+    // Next can enter a step any number of times.
+
+    @Override
+    public void showWallet() {
+        if (contentPane.getUserData() instanceof PreferencesController) {
+            closePreferences();
+        } else if (contentPane.getUserData() instanceof ToolsController) {
+            closeTool();
         }
-        steps.add(new TourManager.TourStep("connectionLabel", "Connection & network",
-                "Your connection status. Click it to connect or disconnect, request a new Tor identity, restart Tor, or see who learns what. The server, block height and network sit beside it."));
-        return steps;
     }
 
-    /**
-     * Wallet-scoped steps, plus the Settings walk-through. Each wallet step re-establishes the
-     * wallet view on entry, and the Settings steps open the Settings screen in place, so Back/Next
-     * navigation stays correct across the Settings boundary.
-     */
-    private List<TourManager.TourStep> walletTourSteps() {
-        return List.of(
-                new TourManager.TourStep("accountButtonsBox", "Wallet accounts",
-                        "Your coins move down this line: Deposit, then Premix after a Tx0, then Postmix once mixed. Badbank holds Tx0 change, kept apart. Each account shows its balance; click one to open it.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("balanceLabel", "Your balance",
-                        "Your confirmed balance for the selected account, with its UTXO count and anything pending. The ring on the right shows how much of the whole wallet is private.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("receiveBtn", "Receive funds",
-                        "Generate a fresh receive address and QR code to fund your wallet.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("mixSelectedBtn", "Mixing",
-                        "Select coins and preview a Tx0, which splits them into equal outputs ready to mix. Start Mixing and Mix To, at the bottom, drive mixing from there.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("generalPrefsBtn", "General settings",
-                        "This is Settings. Under General you'll find the fee-rates source, block explorer and notification options.",
-                        () -> ensureSettingsTourView(PreferenceGroup.GENERAL)),
-                new TourManager.TourStep("serverPrefsBtn", "Server settings",
-                        "Under Server you choose how Ashigaru connects to Bitcoin — your own node or a public Electrum server, over Tor.",
-                        () -> ensureSettingsTourView(PreferenceGroup.SERVER)),
-                new TourManager.TourStep("toolsBtn", "Replay anytime",
-                        "That's the tour! You can replay it whenever you like from Tools → Guided Tour.",
-                        this::ensureWalletTourView)
-        );
+    @Override
+    public void showSettings(PreferenceGroup group) {
+        ensureSettingsTourView(group);
+    }
+
+    @Override
+    public void showTool(ToolsController.Tool tool) {
+        openTool(tool);
+    }
+
+    @Override
+    public void showAccount(GuidedTours.Account account) {
+        showWallet();
+        ToggleButton button = switch (account) {
+            case DEPOSIT -> depositBtn;
+            case PREMIX -> premixBtn;
+            case POSTMIX -> postmixBtn;
+            case BADBANK -> badbankBtn;
+        };
+        if (button.isVisible() && button.isManaged() && !button.isSelected()) {
+            button.fire();
+        }
+    }
+
+    @Override
+    public boolean hasWallet() {
+        return !noWalletBox.isVisible();
+    }
+
+    @Override
+    public void startWalletCreation() {
+        showWallet();
+        onCreateWallet();
     }
 
     @FXML
@@ -1344,9 +1351,17 @@ public class AshigaruMainController implements Initializable {
 
     /** Opens Tools on Swaps, after a Badbank coin was chosen to swap */
     public void openSwapTool() {
-        onTools();
-        if(contentPane.getUserData() instanceof ToolsController tools) {
-            tools.showSwaps();
+        openTool(ToolsController.Tool.SWAPS);
+    }
+
+    /** Opens Tools on the given tool, or switches to it when Tools is already showing */
+    public void openTool(ToolsController.Tool tool) {
+        if(!(contentPane.getUserData() instanceof ToolsController)) {
+            maybeReconnectOnLeavingPrefs();
+            onTools();
+        }
+        if(contentPane.getUserData() instanceof ToolsController tools && tools.selected() != tool) {
+            tools.show(tool);
         }
     }
 

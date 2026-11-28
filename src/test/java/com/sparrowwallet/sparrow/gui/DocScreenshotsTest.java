@@ -515,6 +515,24 @@ class DocScreenshotsTest {
             type("signedBlockArea", block);
             fire("verifyBtn");
         });
+        //Tools → Guided Tour's topics, then one step of a topic on a real control and one on a card
+        step("tour-topics", () -> {
+            fire("tourButton");
+            pause(600);
+        });
+        step("tour-topic-step", () -> {
+            fire("tour-sign-verify");
+            pause(1200);
+            fireText("Next");
+        });
+        fireText("Skip");
+        step("tour-topic-card", () -> {
+            fire("tour-restore-wallet");
+            pause(1200);
+            fireText("Next");
+            fireText("Next");
+        });
+        fireText("Skip");
         for(String[] page : new String[][] {{"generalPrefsBtn", "settings-general"}, {"updatePrefsBtn", "settings-update"},
                 {"swapsPrefsBtn", "settings-swaps"}}) {
             step(page[1], () -> {

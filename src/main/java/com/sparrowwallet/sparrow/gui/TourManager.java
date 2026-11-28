@@ -19,6 +19,7 @@ import org.controlsfx.control.PopOver;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Drives the "live" portion of the guided tour: a sequence of coach-marks, each a
@@ -30,6 +31,11 @@ import java.util.List;
  * are always kept; steps without one are skipped when their anchor is not currently visible. This
  * lets the same list work on first launch (only sidebar + status bar on screen), on replay with a
  * wallet open, and for the Settings walk-through whose anchors do not exist until entered.
+ *
+ * <p>A step with no anchor is drawn as a card over the middle of the window with no arrow. Those
+ * explain screens that are not in the main window yet, such as the steps of the New / Restore
+ * wizard, whose dialogs a coach-mark cannot point into. A step may also carry an action, shown as
+ * the primary button: it ends the tour and then runs, e.g. "Start now" opening that wizard.
  */
 public class TourManager {
     private static final String HIGHLIGHT_CLASS = "tour-highlight";
@@ -45,9 +51,27 @@ public class TourManager {
      * A single coach-mark: the fx:id of the node to point at, its copy, and an optional
      * {@code onEnter} action run just before the popover is shown (to set up the view).
      */
-    public record TourStep(String anchorId, String title, String body, Runnable onEnter) {
+    public record TourStep(String anchorId, String title, String body, Runnable onEnter, String actionLabel, Runnable action) {
         public TourStep(String anchorId, String title, String body) {
-            this(anchorId, title, body, null);
+            this(anchorId, title, body, null, null, null);
+        }
+
+        public TourStep(String anchorId, String title, String body, Runnable onEnter) {
+            this(anchorId, title, body, onEnter, null, null);
+        }
+
+        /** A card over the middle of the window, pointing at nothing */
+        public static TourStep card(String title, String body, Runnable onEnter) {
+            return new TourStep(null, title, body, onEnter, null, null);
+        }
+
+        /** This step with a primary button that ends the tour and then runs {@code action} */
+        public TourStep withAction(String label, Runnable action) {
+            return new TourStep(anchorId, title, body, onEnter, label, action);
+        }
+
+        boolean centred() {
+            return anchorId == null;
         }
     }
 
@@ -55,6 +79,8 @@ public class TourManager {
     private final List<TourStep> steps;
     private final Runnable onComplete;
     private final Runnable onExit;
+    /** The topic's name, shown small above each step's title so the user knows which tour they are in */
+    private String topic;
 
     private List<TourStep> active = List.of();
     private int index = -1;
@@ -84,6 +110,10 @@ public class TourManager {
         this.onExit = onExit;
     }
 
+    public void setTopic(String topic) {
+        this.topic = topic;
+    }
+
     /** Begin the walkthrough. Keeps steps that have an onEnter action or whose anchor is visible now. */
     public void start() {
         Scene scene = stage.getScene();
@@ -93,7 +123,7 @@ public class TourManager {
 
         active = new ArrayList<>();
         for (TourStep step : steps) {
-            if (step.onEnter() != null || resolve(step.anchorId()) != null) {
+            if (step.onEnter() != null || step.centred() || resolve(step.anchorId()) != null) {
                 active.add(step);
             }
         }
@@ -139,7 +169,13 @@ public class TourManager {
             return;
         }
 
-        Node node = resolve(active.get(i).anchorId());
+        TourStep step = active.get(i);
+        if (step.centred()) {
+            presentCentred(step, i);
+            return;
+        }
+
+        Node node = resolve(step.anchorId());
         if (node == null) {
             // onEnter may have swapped the whole content pane — leaving Settings reloads the wallet
             // view — which cannot lay out within a single pulse. Retry on a real timer rather than a
@@ -155,8 +191,28 @@ public class TourManager {
         }
 
         highlight(node);
-        popOver = buildPopOver(active.get(i), i, node);
+        popOver = buildPopOver(step, i);
+        popOver.setArrowLocation(arrowLocationFor(node));
         popOver.show(node);
+    }
+
+    /**
+     * A card with no arrow, a little above the middle of the window. It is placed by its top edge,
+     * so the top third rather than the centre keeps a tall card on screen.
+     */
+    private void presentCentred(TourStep step, int i) {
+        Scene scene = stage.getScene();
+        Node root = scene.getRoot();
+        Bounds inScreen = root.localToScreen(root.getBoundsInLocal());
+        if (inScreen == null) {
+            skipUnresolved(i);
+            return;
+        }
+        popOver = buildPopOver(step, i);
+        popOver.setArrowSize(0);
+        popOver.setArrowIndent(0);
+        popOver.setArrowLocation(PopOver.ArrowLocation.TOP_CENTER);
+        popOver.show(root, inScreen.getMinX() + inScreen.getWidth() / 2, inScreen.getMinY() + inScreen.getHeight() * 0.22);
     }
 
     /**
@@ -209,7 +265,7 @@ public class TourManager {
         }
     }
 
-    private PopOver buildPopOver(TourStep step, int i, Node node) {
+    private PopOver buildPopOver(TourStep step, int i) {
         Label title = new Label(step.title());
         title.getStyleClass().add("tour-pop-title");
 
@@ -238,22 +294,55 @@ public class TourManager {
 
         boolean last = i == active.size() - 1;
         Button nextButton = new Button(last ? "Done" : "Next");
-        nextButton.getStyleClass().add("primary-btn");
-        nextButton.setDefaultButton(true);
         nextButton.setOnAction(e -> next());
+
+        List<Region> controls = new ArrayList<>(List.of(counter, backButton));
+        if (step.action() != null) {
+            // The action is what the step is leading up to, so it is the primary button. On the last
+            // step it replaces Skip, which would mean the same as Done.
+            Button actionButton = new Button(step.actionLabel());
+            actionButton.getStyleClass().add("primary-btn");
+            actionButton.setDefaultButton(true);
+            actionButton.setOnAction(e -> {
+                finish(true);
+                Platform.runLater(step.action());
+            });
+            nextButton.getStyleClass().add("action-btn");
+            if (!last) {
+                controls.add(skipButton);
+            }
+            controls.add(nextButton);
+            controls.add(actionButton);
+        } else {
+            nextButton.getStyleClass().add("primary-btn");
+            nextButton.setDefaultButton(true);
+            controls.add(skipButton);
+            controls.add(nextButton);
+        }
 
         // Without a pinned minimum these shrink to an ellipsis ("Ba…", "Ne…", "6 / …") whenever
         // the popover is width-constrained, e.g. anchored near a screen edge.
-        for(Region control : List.of(counter, backButton, skipButton, nextButton)) {
+        for(Region control : controls) {
             control.setMinWidth(Region.USE_PREF_SIZE);
         }
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox buttons = new HBox(8, counter, spacer, backButton, skipButton, nextButton);
+        HBox buttons = new HBox(8);
+        buttons.getChildren().add(controls.get(0));
+        buttons.getChildren().add(spacer);
+        buttons.getChildren().addAll(controls.subList(1, controls.size()));
         buttons.setAlignment(Pos.CENTER_LEFT);
 
-        VBox content = new VBox(10, title, body, buttons);
+        VBox content = new VBox(10);
+        if (topic != null) {
+            Label topicLabel = new Label(topic.toUpperCase(Locale.ROOT));
+            topicLabel.getStyleClass().add("tour-pop-topic");
+            content.getChildren().add(new VBox(3, topicLabel, title));
+        } else {
+            content.getChildren().add(title);
+        }
+        content.getChildren().addAll(body, buttons);
         // The card is keyed by id rather than style class so its rules carry ID-level specificity,
         // which outranks any number of classes. A popup's content counts as a styleable descendant
         // of the node it is anchored to, so without this a broad rule in the anchor's own stylesheet
@@ -270,7 +359,6 @@ public class TourManager {
         po.setHeaderAlwaysVisible(false);
         po.setCloseButtonEnabled(false);
         po.setAutoHide(false);
-        po.setArrowLocation(arrowLocationFor(node));
         // The popover lives in its own PopupControl scene, which defaults to the Modena light
         // theme, so the bubble skin (.popover > .border, including the arrow) is only themed
         // once the app stylesheets are attached there. Attach before show() so the very first

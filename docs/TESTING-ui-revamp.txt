@@ -290,11 +290,21 @@ WHAT THE REVAMP IS FOR
 
   Tools, Logs and Guided tour:
   [ ] Logs page works as before.
-  [ ] Start the guided tour with a wallet open and click Next through
+  [ ] Tools > Guided Tour lists eight topics in three groups: Wallets,
+      Privacy, Tools and settings.
+  [ ] Start Getting started with a wallet open and click Next through
       every step. Each popover points at a real, visible control. Note
       the step number of any that points at nothing.
   [ ] Run it again with NO wallet open. It should cover Open Wallet
       and New / Restore, then continue once a wallet is opened.
+  [ ] Run every other topic with a wallet open, then with none, and
+      with swaps on, then off. Each popover points at a visible
+      control or is a card in the middle of the window, and the small
+      grey line above its title names the topic. Steps whose control
+      is missing are skipped, not shown pointing at nothing.
+  [ ] Skip and Done on a topic tour return to the topic list.
+  [ ] "Start now" on the last step of Create, Restore and Watch-only
+      opens the New / Restore wizard.
   [ ] Anything odd?
 
 
