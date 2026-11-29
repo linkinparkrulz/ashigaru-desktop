@@ -10,7 +10,6 @@ import com.sparrowwallet.sparrow.swap.SwapService;
 import com.sparrowwallet.sparrow.wallet.WalletForm;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
-import javafx.application.ConditionalFeature;
 import javafx.application.Platform;
 import javafx.fxml.FXMLLoader;
 import javafx.geometry.Rectangle2D;
@@ -210,7 +209,7 @@ public class AshigaruGui extends Application {
             AshigaruSplashController splashCtrl = splashLoader.getController();
 
             //The splash is the round logo in a see-through window; where windows cannot be see-through, a dark square around it
-            boolean seeThrough = Platform.isSupported(ConditionalFeature.TRANSPARENT_WINDOW);
+            boolean seeThrough = SplashWindow.canBeSeeThrough();
             Stage splashStage = new Stage();
             splashStage.initStyle(seeThrough ? StageStyle.TRANSPARENT : StageStyle.UNDECORATED);
             splashStage.setTitle("Ashigaru Desktop " + AshigaruTerminal.APP_VERSION + AshigaruTerminal.APP_VERSION_SUFFIX);
