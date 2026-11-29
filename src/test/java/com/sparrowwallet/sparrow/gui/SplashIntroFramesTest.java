@@ -75,11 +75,11 @@ class SplashIntroFramesTest {
                 throw new RuntimeException(e);
             }
         });
-        double[] at = {0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.9, 1};
+        double[] at = {0, 0.04, 0.08, 0.12, 0.16, 0.2, 0.24, 0.28, 0.32, 0.36, 0.4, 0.45, 0.5, 0.6, 0.7, 0.85, 1};
         for(int i = 0; i < at.length; i++) {
             double t = at[i];
             fx(() -> intro[0].interpolate(t));
-            if(t == 1) {
+            if(t >= 1) {
                 fx(() -> intro[0].rest());
             }
             grab(String.format("splash-%02d", i));

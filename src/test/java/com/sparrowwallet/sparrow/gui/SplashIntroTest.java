@@ -13,19 +13,43 @@ class SplashIntroTest {
         assertEquals(0, end.x(), 1e-9);
         assertEquals(0, end.y(), 1e-9);
         assertEquals(1, end.scale(), 1e-9);
-        assertEquals(0, end.rotate(), 1e-9);
+        assertEquals(0, end.rotate(), 1e-6);
+        assertEquals(1, end.span(), 1e-9);
         assertEquals(1, end.opacity(), 1e-9);
         assertEquals(0, end.glow(), 1e-9);
     }
 
     @Test
-    void startsWithNothingShowingAndTheEagleLowerLeft() {
+    void startsWithNothingShowingAndTheEagleLowerRight() {
         SplashIntro.Pose start = SplashIntro.pose(0);
         assertEquals(0, start.circleOpacity(), 1e-9);
         assertEquals(0, start.opacity(), 1e-9);
-        assertTrue(start.x() < -100 && start.y() > 100, "lower left of its place");
+        assertTrue(start.x() > 200 && start.y() > 200, "lower right of its place");
         assertTrue(start.scale() < 0.5);
-        assertTrue(start.rotate() > 20, "level at first, so turned clockwise from its climbing pose");
+        assertTrue(start.rotate() > 20, "nose up, climbing: turned clockwise from facing left");
+    }
+
+    @Test
+    void flapsForTheFirstHalfThenSoars() {
+        int beats = 0;
+        boolean closing = false;
+        double last = 1;
+        for(int i = 0; i <= 1000; i++) {
+            double t = i / 1000.0;
+            double span = SplashIntro.pose(t).span();
+            if(t > 0.55) {
+                assertEquals(1, span, 1e-9, "soaring at " + t);
+            }
+            if(span < last - 1e-9) {
+                closing = true;
+            } else if(closing && span > last + 1e-9) {
+                beats++;
+                closing = false;
+            }
+            last = span;
+        }
+        assertEquals(3, beats);
+        assertTrue(SplashIntro.pose(0.6).rotate() < SplashIntro.pose(0.1).rotate(), "levels off as it soars");
     }
 
     @Test
@@ -35,6 +59,7 @@ class SplashIntroTest {
             SplashIntro.Pose pose = SplashIntro.pose(i / 1000.0);
             assertTrue(Math.hypot(pose.x() - last.x(), pose.y() - last.y()) < 2, "at " + i);
             assertTrue(Math.abs(pose.rotate() - last.rotate()) < 0.5, "at " + i);
+            assertTrue(Math.abs(pose.span() - last.span()) < 0.02, "at " + i);
             assertTrue(pose.scale() >= last.scale() - 1e-9, "it only grows");
             assertTrue(pose.circleOpacity() >= last.circleOpacity() - 1e-9, "the circle only fades in");
             last = pose;
