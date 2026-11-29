@@ -427,7 +427,13 @@ public class TourManager {
         Button nextButton = new Button(last ? "Done" : "Next");
         nextButton.setOnAction(e -> next());
 
-        List<Region> controls = new ArrayList<>(List.of(counter, backButton));
+        List<Region> controls = new ArrayList<>();
+        //A one-step tour has no count to give
+        controls.add(active.size() > 1 ? counter : new Region());
+        //On the first step Back can do nothing; with an action as well there is no room for it, and "Open the wizard" was cut off
+        if (i > 0 || step.action() == null) {
+            controls.add(backButton);
+        }
         if (step.action() != null) {
             // The action is what the step is leading up to, so it is the primary button. On the last
             // step it replaces Skip, which would mean the same as Done.

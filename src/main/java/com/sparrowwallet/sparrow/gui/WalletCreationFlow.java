@@ -95,6 +95,8 @@ public class WalletCreationFlow {
             bindWrap(subtitleLabel);
             header.getChildren().add(subtitleLabel);
         }
+        //Opened from a guided tour, the screen carries the tour's note for it
+        WizardGuide.decorate(header, title);
         pane.setHeaderText(null);
         pane.setHeader(header);
     }
@@ -171,6 +173,16 @@ public class WalletCreationFlow {
 
     /** The two cards in the type step, and the value the step returns for each. */
     private static final String TYPE_HOT = "Hot wallet", TYPE_WATCH = "Watch-only";
+
+    /** The wizard opened from a guided tour: each screen carries that tour's note. Call from the JavaFX UI thread. */
+    public void start(WizardGuide.Kind guide) {
+        WizardGuide.begin(guide);
+        try {
+            start();
+        } finally {
+            WizardGuide.end();
+        }
+    }
 
     /** Entry point — call from the JavaFX UI thread. */
     public void start() {
@@ -279,6 +291,7 @@ public class WalletCreationFlow {
         // Step 2: enter / generate the seed on a numbered word grid (reused widget,
         // with live BIP39 autocomplete, paste-fill, Generate New, and checksum gating).
         SeedEntryDialog seedDialog = new SeedEntryDialog(walletName, count);
+        WizardGuide.decorate(seedDialog.getDialogPane(), "Seed words");
         seedDialog.initOwner(owner);
         Optional<List<String>> seedResult = seedDialog.showAndWait();
         if (seedResult.isEmpty() || seedResult.get() == null) return;

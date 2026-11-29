@@ -837,7 +837,45 @@ class DocScreenshotsTest {
             }
         }
         Files.write(out.resolve("tour-walk.txt"), report);
+
+        //The wallet tours open the real wizard, whose screens carry the tour's notes
+        closeDialogs();
+        fx(() -> {
+            AshigaruGui.get().getMainController().openTool(ToolsController.Tool.TOUR);
+            return null;
+        });
+        pause(1000);
+        fire("tour-create-wallet");
+        pause(2000);
+        pressInTour("Open the wizard");
+        pause(2000);
+        step("tour-wizard-name", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("CREATE A NEW WALLET") && note.contains("name"), note);
+        });
+        typeFirstInput("Guided");
+        fireText("Continue");
+        step("tour-wizard-type", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("Hot wallet"), note);
+        });
+        closeDialogs();
+        pause(1500);
+        assertNull(fx(WizardGuide::active), "the guide ends with the wizard");
         assertTrue(problems.isEmpty(), String.join("\n", problems));
+    }
+
+    /** The text of the guided tour's note on the wizard screen on top */
+    private static String guideNote() {
+        Node guide = topWindow().getScene().getRoot().lookup("#wizardGuide");
+        if(guide == null) {
+            return "no note on " + topWindow();
+        }
+        List<Node> all = new java.util.ArrayList<>();
+        collect(guide, all);
+        StringBuilder text = new StringBuilder();
+        all.stream().filter(n -> n instanceof Label).forEach(n -> text.append(((Label)n).getText()).append(' '));
+        return text.toString();
     }
 
     /** Presses a button of the tour's own box: the newest window may be another popup */
@@ -892,6 +930,17 @@ class DocScreenshotsTest {
         double left = main.getX(), top = main.getY(), right = main.getX() + main.getWidth(), bottom = main.getY() + main.getHeight();
         if(card == null) {
             return "the box has no place";
+        }
+        //Every button whole inside the card: a long one ran past its edge and was cut off
+        List<Node> all = new java.util.ArrayList<>();
+        collect(content, all);
+        for(Node n : all) {
+            if(n instanceof ButtonBase button && button.isVisible()) {
+                javafx.geometry.Bounds b = button.localToScreen(button.getLayoutBounds());
+                if(b != null && b.getMaxX() > card.getMaxX() + 1) {
+                    return "the button \u201c" + button.getText() + "\u201d runs past the edge of the box";
+                }
+            }
         }
         if(card.getMinX() < left - 1 || card.getMaxX() > right + 1 || card.getMinY() < top - 1 || card.getMaxY() > bottom + 1) {
             return String.format(java.util.Locale.ROOT, "the box hangs outside the window (%.0f..%.0f x %.0f..%.0f, window %.0f..%.0f x %.0f..%.0f)",

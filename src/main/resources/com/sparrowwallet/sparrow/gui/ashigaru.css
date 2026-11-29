@@ -675,6 +675,18 @@
 .wizard-title    { -fx-text-fill: -ag-text; -fx-font-size: 18px; }
 .wizard-subtitle { -fx-text-fill: -ag-text-dim;  -fx-font-size: 13px; -fx-padding: 2 0 0 0; }
 
+/* A guided tour's note on a wizard screen: drawn like the tour's own card, so it reads as the tour speaking */
+.wizard-guide {
+    -fx-background-color: -ag-bg-light;
+    -fx-background-radius: -ag-radius;
+    -fx-border-color: -ag-accent;
+    -fx-border-radius: -ag-radius;
+    -fx-border-width: 1.25;
+    -fx-padding: 10 12 10 12;
+}
+.wizard-guide-eyebrow { -fx-text-fill: -ag-accent-ink; -fx-font-size: 10px; }
+.wizard-guide-body    { -fx-text-fill: -ag-text; -fx-font-size: 13px; -fx-font-family: "Roboto", "Segoe UI", "Helvetica Neue", "Arial", sans-serif; }
+
 /* Large selectable choice cards (wallet type / seed length) */
 .type-card {
     -fx-background-color: -ag-bg-light;

@@ -1329,9 +1329,9 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
     }
 
     @Override
-    public void startWalletCreation() {
+    public void startWalletCreation(WizardGuide.Kind guide) {
         showWallet();
-        onCreateWallet();
+        new WalletCreationFlow(AshigaruGui.get().getMainStage(), this).start(guide);
     }
 
     @FXML

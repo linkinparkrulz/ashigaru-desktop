@@ -108,8 +108,8 @@ public final class GuidedTours {
 
         boolean hasWallet();
 
-        /** Opens the New / Restore wizard */
-        void startWalletCreation();
+        /** Opens the New / Restore wizard, guided by this tour's notes on each screen */
+        void startWalletCreation(WizardGuide.Kind guide);
     }
 
     private static final Runnable STAY = () -> {};
@@ -194,57 +194,33 @@ public final class GuidedTours {
                 : new TourManager.TourStep("createWalletBtn", title, body, nav::showWallet);
     }
 
-    private static TourManager.TourStep startNow(Navigator nav, String body) {
-        return entry(nav, "Ready when you are", body + " You can come back to any tour from Tools → Guided Tour.")
-                .withAction("Start now", nav::startWalletCreation);
+    /**
+     * The one step of a wallet tour: New / Restore, and a button that opens the real wizard with this tour's notes on each of its screens.
+     * The wizard's screens are dialogs a box cannot point into, so they explain themselves instead of cards floating over the window.
+     */
+    private static TourManager.TourStep openWizard(Navigator nav, WizardGuide.Kind kind, String body) {
+        return entry(nav, "New / Restore", body + " Open the wizard: each of its screens explains what to do, as you go.")
+                .withAction("Open the wizard", () -> nav.startWalletCreation(kind));
     }
 
     private static List<TourManager.TourStep> createWallet(Navigator nav) {
-        return List.of(
-                entry(nav, "New / Restore", "Every new wallet starts here. The same button restores a wallet or sets up a watch-only one."),
-                TourManager.TourStep.card("Name it",
-                        "Give the wallet a name you will recognise. It names the wallet file on this computer; nobody else sees it.", STAY),
-                TourManager.TourStep.card("Choose Hot wallet",
-                        "A hot wallet keeps its keys on this computer, so it can receive, mix and swap. Watch-only is for following a wallet you cannot spend from.", STAY),
-                TourManager.TourStep.card("Your seed words",
-                        "Choose 24 words, then Generate New. Write the words down in order, on paper, and keep them offline. Anyone with them can take your coins, and without them a lost computer means lost coins.", STAY),
-                TourManager.TourStep.card("A passphrase, not a password",
-                        "Ashigaru then helps you choose a passphrase of several words. With dice you roll each word yourself, the strongest way to pick one. Write it down with the seed words: restoring needs both.", STAY),
-                TourManager.TourStep.card("Your accounts",
-                        "The wallet opens with Deposit, Premix, Postmix and Badbank ready for mixing. Fund it from Receive in Deposit.", STAY),
-                startNow(nav, "Start now opens the wizard. Have pen and paper ready for the seed words.")
-        );
+        return List.of(openWizard(nav, WizardGuide.Kind.CREATE,
+                "Every new wallet starts here. Have pen and paper ready for the seed words."));
     }
 
     private static List<TourManager.TourStep> restoreWallet(Navigator nav) {
-        return List.of(
-                entry(nav, "New / Restore", "Restoring uses the same button as creating a wallet."),
-                TourManager.TourStep.card("Name it, then Hot wallet",
-                        "Give it any name, then choose Hot wallet: it covers restoring from seed words as well as making new ones.", STAY),
-                TourManager.TourStep.card("Type your seed words",
-                        "Pick the number of words your backup has, then type them into the numbered grid in order, or paste them all at once. Each word is checked against the BIP39 list, and the last one checks the whole phrase.", STAY),
-                TourManager.TourStep.card("The passphrase, exactly",
-                        "If you added a passphrase when you made the wallet, enter it exactly: a different passphrase opens a different, empty wallet. Leave it blank if there was none.", STAY),
-                TourManager.TourStep.card("Your history comes back",
-                        "Ashigaru sets up the mixing accounts and asks your server for the wallet's history over Tor. Mixed coins reappear in Postmix once it has synced.", STAY),
-                startNow(nav, "Start now opens the wizard. Have your seed words and any passphrase to hand.")
-        );
+        return List.of(openWizard(nav, WizardGuide.Kind.RESTORE,
+                "Restoring uses the same button as creating a wallet. Have your seed words and any passphrase to hand."));
     }
 
     private static List<TourManager.TourStep> watchOnly(Navigator nav) {
-        List<TourManager.TourStep> steps = new ArrayList<>(List.of(
-                entry(nav, "New / Restore", "A watch-only wallet starts from the same button."),
-                TourManager.TourStep.card("Choose Watch-only",
-                        "After naming it, choose Watch-only. It holds no keys, so nothing on this computer can spend from it.", STAY),
-                TourManager.TourStep.card("Paste an xpub or descriptor",
-                        "Paste the xpub (zpub) or output descriptor of a BIP84 Native Segwit account, such as another wallet's Deposit or Postmix. Ashigaru checks it before importing.", STAY),
-                TourManager.TourStep.card("What it can do",
-                        "It shows balances, transactions and fresh receive addresses. With no keys it cannot sign, so it cannot send, mix or swap.", STAY)));
+        List<TourManager.TourStep> steps = new ArrayList<>();
         if(nav.hasWallet()) {
             steps.add(new TourManager.TourStep("walletMenuBtn", "The other way round",
                     "To watch this wallet from Sentinel on your phone, use Pair with Sentinel in this menu.", nav::showWallet));
         }
-        steps.add(startNow(nav, "Start now opens the wizard. Have the xpub or descriptor copied."));
+        steps.add(openWizard(nav, WizardGuide.Kind.WATCH_ONLY,
+                "A watch-only wallet starts from the same button. Have the xpub or descriptor copied."));
         return steps;
     }
 
@@ -288,9 +264,9 @@ public final class GuidedTours {
                 new TourManager.TourStep("offersBox", "Choose an offer",
                         "Enter the Monero address you are receiving to, then pick an offer. Review offer asks the maker for final terms over Tor, which takes a few minutes. Nothing is locked yet.",
                         () -> nav.showTool(ToolsController.Tool.SWAPS)),
-                TourManager.TourStep.card("Review and approve",
+                new TourManager.TourStep("offersBox", "Review and approve",
                         "The review shows what you send and receive, the network fee and the maker's refund terms. Verify the address matches your receiving wallet address, then approve to publish your BTC lock.",
-                        STAY),
+                        () -> nav.showTool(ToolsController.Tool.SWAPS)),
                 new TourManager.TourStep("swapsTable", "Your swaps",
                         "Every swap and where it stands. Keep Ashigaru running until a swap finishes: if the maker never completes, Ashigaru cancels it and refunds your BTC to Badbank.",
                         () -> nav.showTool(ToolsController.Tool.SWAPS)),

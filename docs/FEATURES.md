@@ -193,8 +193,8 @@ names the payment code). A payment code can also be looked up from a +paynym han
 
 - **Guided Tour** lists tours by topic: Getting started (the first-run walkthrough), creating, restoring and watch-only wallets, mixing,
   swaps, signing and verifying messages, and your server and connection. Each tour points at the real controls, opening Settings, Tools
-  or an account as it goes, and skips any step whose control is not on screen (no wallet open, swaps off). The wizard's own screens are
-  described on cards over the window, and the wallet tours end on a button that opens the wizard. Leaving a tour returns to the list.
+  or an account as it goes, and skips any step whose control is not on screen (no wallet open, swaps off). The wallet tours (create,
+  restore, watch-only) open the real New / Restore wizard, and each of its screens carries the tour's note for that screen. Leaving a tour returns to the list.
 
 ![Tools, Guided Tour: the topics](images/tour-topics.png)
 - **Statistics** shows the Whirlpool pools (total BTC, capacity, entries and unspent coins by block height), fetched from whirlpoolstats.xyz.
