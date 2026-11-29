@@ -242,6 +242,12 @@ public class SwapService implements SwapHost {
         return currentSwapId;
     }
 
+    /** What the Swaps screen says while it waits for offers, from the engine's state and how long it has been running */
+    public OfferDiscovery offerDiscovery(int offers) {
+        return OfferDiscovery.of(starting, running.get(), engineStartedAt > 0 ? java.time.Instant.ofEpochMilli(engineStartedAt) : null,
+                java.time.Instant.now(), offers);
+    }
+
     public ReadOnlyBooleanProperty runningProperty() {
         return running.getReadOnlyProperty();
     }

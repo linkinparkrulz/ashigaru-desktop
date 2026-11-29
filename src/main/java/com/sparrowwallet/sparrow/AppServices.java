@@ -738,7 +738,11 @@ public class AppServices {
 
     public static Double getDefaultFeeRate() {
         int defaultTarget = TARGET_BLOCKS_RANGE.get((TARGET_BLOCKS_RANGE.size() / 2) - 1);
-        return getTargetBlockFeeRates() == null ? getFallbackFeeRate() : getTargetBlockFeeRates().get(defaultTarget);
+        //Not a ternary: one with the primitive fallback unboxed the map's answer, and a table without the default target threw instead
+        //of falling back (seen in a swap's fee estimate)
+        Map<Integer, Double> rates = getTargetBlockFeeRates();
+        Double rate = rates == null ? null : rates.get(defaultTarget);
+        return rate == null ? getFallbackFeeRate() : rate;
     }
 
     public static Double getMinimumFeeRate() {

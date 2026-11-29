@@ -1,5 +1,7 @@
 package com.sparrowwallet.sparrow.gui;
 
+import com.sparrowwallet.sparrow.swap.OfferDiscovery;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.sparrowwallet.sparrow.AppServices;
@@ -170,7 +172,10 @@ public class SwapsToolController implements Initializable {
         //Refresh while the page is shown; stop, and let go of the service, when it is closed
         refresher = new Timeline(new KeyFrame(Duration.seconds(20), event -> refreshQuotes()));
         refresher.setCycleCount(Timeline.INDEFINITE);
-        ticker = new Timeline(new KeyFrame(Duration.seconds(1), event -> updateProgress()));
+        ticker = new Timeline(new KeyFrame(Duration.seconds(1), event -> {
+            updateProgress();
+            updateDiscovery();
+        }));
         ticker.setCycleCount(Timeline.INDEFINITE);
         swapsTable.getSelectionModel().selectedItemProperty().addListener((observable, oldValue, swap) -> {
             if(swap != null) {
@@ -192,6 +197,7 @@ public class SwapsToolController implements Initializable {
         refresher.play();
         ticker.play();
         updateProgress();
+        updateDiscovery();
         //The engine follows the screen: no background dialling through Tor while Swaps is not being used
         service.screenOpened();
     }
@@ -567,6 +573,25 @@ public class SwapsToolController implements Initializable {
      * goes back from a finished one, the dashboard is all the page shows. It is worked out by
      * {@link SwapDashboard} and drawn again only when something it shows has changed.
      */
+    //When offers were last asked for while they are being found
+    private Instant lastDiscoveryPoll = Instant.EPOCH;
+
+    /**
+     * While makers are being found, says how it is going, and asks for the offers every few seconds instead of every 20, so each one
+     * appears as soon as its maker answers. Asking reads the engine's cached list: it dials nobody.
+     */
+    private void updateDiscovery() {
+        SwapService service = SwapService.get();
+        //The offers the list shows, not every quote: outdated makers and ones that cannot take this coin are not offers to the user
+        Double market = price == null ? null : price.btcPerXmr();
+        OfferDiscovery discovery = service.offerDiscovery(Offers.of(quotes, swapSats, market, service.getRefusals()).shown().size());
+        offersPane.setDiscovery(discovery);
+        if(discovery.showing() && service.runningProperty().get() && Instant.now().isAfter(lastDiscoveryPoll.plusSeconds(3))) {
+            lastDiscoveryPoll = Instant.now();
+            refreshQuotes();
+        }
+    }
+
     private void updateProgress() {
         SwapService service = SwapService.get();
         String swapId = shownSwapId != null ? shownSwapId : service.getCurrentSwapId();

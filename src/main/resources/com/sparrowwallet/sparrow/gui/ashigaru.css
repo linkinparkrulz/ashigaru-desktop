@@ -2239,3 +2239,12 @@
 
 /* A PayNym lookup that could not be done: in the warning colour, so it is not read as a result */
 .field-label.lookup-failed { -fx-text-fill: -ag-warn-ink; }
+
+/* Swaps: finding offers, while makers answer through Tor */
+.offer-discovery {
+    -fx-border-color: -ag-border;
+    -fx-border-width: 0 0 1 0;
+}
+/* The bar's height comes from its padding: a fixed height collapsed it */
+.offer-discovery-bar > .track { -fx-background-color: -ag-bg-raised; -fx-background-radius: 3; -fx-background-insets: 0; }
+.offer-discovery-bar > .bar { -fx-background-color: -ag-accent; -fx-background-radius: 3; -fx-background-insets: 0; -fx-padding: 3; }

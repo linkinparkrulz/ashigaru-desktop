@@ -1,6 +1,7 @@
 package com.sparrowwallet.sparrow.gui;
 
 import com.sparrowwallet.sparrow.swap.SwapSource;
+import com.sparrowwallet.sparrow.swap.OfferDiscovery;
 import com.sparrowwallet.sparrow.swap.SwapCopy;
 
 import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
@@ -71,6 +72,12 @@ public class SwapOffersPane extends VBox {
     private final Label addressStatus = new Label();
     private final VBox tableBox = new VBox();
     private final Label message = new Label();
+    //While offers are being found: the stage, a bar over the usual wait, and what to expect. Kept, and updated in place every second.
+    private final VBox discoveryBox = new VBox(8);
+    private final Label discoveryHeadline = new Label();
+    private final ProgressBar discoveryBar = new ProgressBar();
+    private final Label discoveryDetail = new Label();
+    private OfferDiscovery discovery = null;
     private final HBox messageBox = new HBox(12);
     private Sort sort = Sort.MOST_XMR;
     private final Set<String> expanded = new HashSet<>();
@@ -118,6 +125,21 @@ public class SwapOffersPane extends VBox {
         addressStatus.setWrapText(true);
         addressStatus.setMinHeight(Region.USE_PREF_SIZE);
 
+        discoveryHeadline.getStyleClass().add("review-subheading");
+        discoveryBar.getStyleClass().add("offer-discovery-bar");
+        discoveryBar.setMaxWidth(Double.MAX_VALUE);
+        //Its minimum height is 0, and the list, short of room, shrank it to nothing: the bar never showed
+        discoveryBar.setMinHeight(Region.USE_PREF_SIZE);
+        discoveryDetail.getStyleClass().add("review-fine");
+        discoveryDetail.setWrapText(true);
+        discoveryDetail.setMinWidth(0);
+        discoveryDetail.setMinHeight(Region.USE_PREF_SIZE);
+        discoveryBox.getChildren().addAll(discoveryHeadline, discoveryBar, discoveryDetail);
+        discoveryBox.getStyleClass().add("offer-discovery");
+        discoveryBox.setPadding(new Insets(16, 20, 16, 20));
+        discoveryBox.setId("offerDiscovery");
+        discoveryBox.setMinHeight(Region.USE_PREF_SIZE);
+
         getChildren().addAll(noticeBox, topBox, messageBox, tableBox);
         //Below about 700px the table folds: the maker and rate move under the amount
         widthProperty().addListener((observable, was, now) -> {
@@ -146,6 +168,25 @@ public class SwapOffersPane extends VBox {
         boolean show = text != null && !text.isBlank();
         message.setText(show ? text : "");
         message.setVisible(show);
+    }
+
+    /**
+     * What to say while offers are being found, updated in place each second. Changing whether it shows redraws the table, which
+     * leaves the empty-list line out while the wait is being described.
+     */
+    public void setDiscovery(OfferDiscovery discovery) {
+        boolean wasShowing = this.discovery != null && this.discovery.showing();
+        this.discovery = discovery;
+        boolean showing = discovery != null && discovery.showing();
+        if(showing) {
+            discoveryHeadline.setText(discovery.headline());
+            discoveryBar.setProgress(discovery.progress() < 0 ? ProgressBar.INDETERMINATE_PROGRESS : discovery.progress());
+            discoveryDetail.setText(discovery.detail());
+        }
+        if(showing != wasShowing && state != null) {
+            renderTop();
+            renderTable();
+        }
     }
 
     /** Draws what it is given, keeping the address, the sort and which offers are expanded */
@@ -237,7 +278,10 @@ public class SwapOffersPane extends VBox {
         VBox box = new VBox(6, eyebrow("Estimated XMR, up to"));
         List<Row> rows = SwapOffers.rows(state.shown(), state.swapSats(), state.market(), Sort.MOST_XMR);
         if(state.swapSats() <= 0 || rows.isEmpty()) {
-            box.getChildren().add(wrapped(state.swapSats() <= 0 ? "—" : "No maker takes this amount right now.", "review-body"));
+            //While makers are still answering, none of them has turned this amount down yet
+            boolean waiting = discovery != null && discovery.showing();
+            box.getChildren().add(wrapped(state.swapSats() <= 0 ? "—" : waiting ? "Waiting for makers to answer\u2026" : "No maker takes this amount right now.",
+                    "review-body"));
             return box;
         }
         SwapOffers.Summary summary = SwapOffers.summary(rows);
@@ -344,7 +388,13 @@ public class SwapOffersPane extends VBox {
         tableBox.getChildren().add(head);
 
         List<Row> rows = SwapOffers.rows(state.shown(), coin ? state.swapSats() : 0, state.market(), sort);
-        if(rows.isEmpty()) {
+        boolean discovering = discovery != null && discovery.showing();
+        if(discovering) {
+            tableBox.getChildren().add(discoveryBox);
+        }
+        if(rows.isEmpty() && discovering) {
+            //The wait is described above; "No makers yet" would only repeat it, less helpfully
+        } else if(rows.isEmpty()) {
             Label empty = wrapped(state.emptyMessage() == null ? "No usable offers right now." : state.emptyMessage(), "review-body");
             empty.setPadding(new Insets(16, 20, 16, 20));
             tableBox.getChildren().add(empty);

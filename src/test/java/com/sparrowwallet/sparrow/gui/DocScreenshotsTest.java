@@ -533,13 +533,13 @@ class DocScreenshotsTest {
             fireText("Next");
         });
         fireText("Skip");
-        step("tour-topic-card", () -> {
+        //The wallet tours are one step now: New / Restore, and the button that opens the guided wizard
+        step("tour-topic-wallet", () -> {
             fire("tour-restore-wallet");
             pause(1200);
-            fireText("Next");
-            fireText("Next");
         });
-        fireText("Skip");
+        pressInTour("Done");
+        pause(800);
         for(String[] page : new String[][] {{"generalPrefsBtn", "settings-general"}, {"updatePrefsBtn", "settings-update"},
                 {"swapsPrefsBtn", "settings-swaps"}}) {
             step(page[1], () -> {
@@ -681,6 +681,38 @@ class DocScreenshotsTest {
         if(overflow != null) {
             failures.add(overflow);
         }
+
+        //Finding offers: the wait is shown with its stage, a bar and the usual time, then the offers as they come in
+        java.time.Instant engineStart = java.time.Instant.now().minusSeconds(42);
+        step("swap-finding-offers", () -> {}, () -> fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            offers.show(new SwapOffersPane.State(List.of(), true, 5_000_000, "Sample", 4_998_760, 1_240, null, List.of(), "",
+                    "Market price: 1 BTC \u2248 139.87 XMR (CoinGecko, over Tor). For comparison only.", 139.87, true,
+                    "No makers yet.", quote -> null, null, null, null));
+            offers.setDiscovery(com.sparrowwallet.sparrow.swap.OfferDiscovery.of(false, true, engineStart, java.time.Instant.now(), 0));
+            //Checked here: the screen's own clock puts the real state (no engine in this test) back within a second
+            if(byId("offerDiscovery") == null) {
+                failures.add("no finding-offers panel");
+            } else {
+                //The bar must take room: it was laid out 0 high and never showed
+                javafx.scene.Parent box = (javafx.scene.Parent)byId("offerDiscovery");
+                box.getScene().getRoot().applyCss();
+                box.getScene().getRoot().layout();
+                box.getChildrenUnmodifiable().stream().filter(n -> n instanceof javafx.scene.control.ProgressBar)
+                        .filter(bar -> bar.getLayoutBounds().getHeight() < 2).findFirst()
+                        .ifPresent(bar -> failures.add("the finding-offers bar has no height"));
+            }
+            return null;
+        }));
+        step("swap-collecting-offers", () -> {}, () -> fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            offers.show(new SwapOffersPane.State(List.of(), true, 5_000_000, "Sample", 4_998_760, 1_240, null, makers(),
+                    "", "Market price: 1 BTC \u2248 139.87 XMR (CoinGecko, over Tor). For comparison only.", 139.87, true,
+                    null, quote -> null, null, null, java.time.Instant.now()));
+            offers.setDiscovery(com.sparrowwallet.sparrow.swap.OfferDiscovery.of(false, true, java.time.Instant.now().minusSeconds(85),
+                    java.time.Instant.now(), makers().size()));
+            return null;
+        }));
 
         step("swap-progress", () -> {}, () -> fx(() -> {
             setSwapStatus();
