@@ -61,6 +61,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
 
     private static final Server MANAGE_ALIASES_SERVER = new Server("tcp://localhost", "Manage aliases\u2026");
 
+    //True while initializeView puts the saved servers into the fields, so the fields' listeners do not save them half filled
+    private boolean filling;
+
     @FXML
     private GridPane serverDetailPane;
 
@@ -513,6 +516,10 @@ public class ServerPreferencesController extends PreferencesDetailController {
             publicElectrumServer.setValue(configPublicElectrumServer);
         }
 
+        //The saved servers are put into the fields below. The fields' listeners save what they hold, and while they are only half filled
+        //that is wrong: the alias went in before the port, was taken for a server on another port, and was swapped for the bare host,
+        //so every visit here saved tcp://host.onion with neither alias nor port. Nothing is saved until the fields are filled.
+        filling = true;
         if(coreHost != null) {
             Server coreServer = config.getCoreServer();
             if(coreServer != null) {
@@ -560,6 +567,12 @@ public class ServerPreferencesController extends PreferencesDetailController {
             if(hostAndPort.hasPort()) {
                 electrumPort.setText(Integer.toString(hostAndPort.getPort()));
             }
+        }
+
+        filling = false;
+        //As before, with no Core server saved the defaults just put in the fields become it
+        if(coreHost != null && config.getCoreServer() == null) {
+            setCoreServerInConfig(config);
         }
 
         File certificateFile = config.getElectrumServerCert();
@@ -864,6 +877,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     @NotNull
     private ChangeListener<String> getBitcoinCoreListener(Config config) {
         return (observable, oldValue, newValue) -> {
+            if(filling) {
+                return;
+            }
             Server existingServer = config.getRecentCoreServers().stream().filter(server -> coreHost.getText().equals(server.getAlias())).findFirst().orElse(null);
             if(existingServer != null && !existingServer.portEquals(corePort.getText())) {
                 coreHost.setText(existingServer.getHost());
@@ -875,6 +891,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     }
 
     private void setCoreServerInConfig(Config config) {
+        if(filling) {
+            return;
+        }
         Server existingServer = config.getRecentCoreServers().stream().filter(server -> coreHost.getText().equals(server.getAlias())).findFirst().orElse(null);
         if(existingServer != null) {
             config.setCoreServer(existingServer);
@@ -903,6 +922,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     @NotNull
     private ChangeListener<String> getElectrumServerListener(Config config) {
         return (observable, oldValue, newValue) -> {
+            if(filling) {
+                return;
+            }
             Server existingServer = config.getRecentElectrumServers().stream().filter(server -> electrumHost.getText().equals(server.getAlias())).findFirst().orElse(null);
             if(existingServer != null && !existingServer.portEquals(electrumPort.getText())) {
                 electrumHost.setText(existingServer.getHost());
@@ -914,6 +936,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     }
 
     private void setElectrumServerInConfig(Config config) {
+        if(filling) {
+            return;
+        }
         Server existingServer = config.getRecentElectrumServers().stream().filter(server -> electrumHost.getText().equals(server.getAlias())).findFirst().orElse(null);
         if(existingServer != null) {
             config.setElectrumServer(existingServer);

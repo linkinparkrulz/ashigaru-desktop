@@ -418,6 +418,19 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
     // Navigation
     // -------------------------------------------------------------------------
 
+    /** The Tools panel now in the centre, or the last one shown; Tools is open only while this is the centre */
+    private Node toolsScreen;
+
+    /**
+     * Another screen replaced Tools (an account chosen in the sidebar, the welcome screen): Tools is no longer open. Without this the
+     * content pane still named Tools, and Swap to XMR, finding "Tools on Swaps already", stayed where it was.
+     */
+    private void forgetLeftTools() {
+        if (contentPane.getUserData() instanceof ToolsController) {
+            contentPane.setUserData(null);
+        }
+    }
+
     private void maybeReconnectOnLeavingPrefs() {
         if (contentPane.getUserData() instanceof PreferencesController prefsController) {
             contentPane.setUserData(null);
@@ -434,6 +447,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
             currentWalletController = null;
         }
         maybeReconnectOnLeavingPrefs();
+        forgetLeftTools();
         contentPane.setCenter(welcomePane);
         walletMenuBtn.setVisible(false);
         walletMenuBtn.setManaged(false);
@@ -482,6 +496,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         if (currentWalletForm == null) return;
 
         maybeReconnectOnLeavingPrefs();
+        forgetLeftTools();
         try {
             // Unregister previous controller
             if (currentWalletController != null) {
@@ -1342,6 +1357,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
             VBox wrapper = new VBox(pageHeader, toolsPanel);
 
             contentPane.setCenter(wrapper);
+            toolsScreen = wrapper;
             contentPane.setUserData(loader.getController());
         } catch(IOException e) {
             log.error("Could not open the tools panel", e);
@@ -1356,7 +1372,8 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
 
     /** Opens Tools on the given tool, or switches to it when Tools is already showing */
     public void openTool(ToolsController.Tool tool) {
-        if(!(contentPane.getUserData() instanceof ToolsController)) {
+        //Open unless the Tools panel is the one on screen: what the content pane says about itself is not enough
+        if(!(contentPane.getUserData() instanceof ToolsController) || toolsScreen == null || contentPane.getCenter() != toolsScreen) {
             maybeReconnectOnLeavingPrefs();
             onTools();
         }

@@ -8,6 +8,7 @@ import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.testutil.SampleWallets;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
+import javafx.scene.control.Label;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.ButtonBase;
@@ -547,6 +548,37 @@ class DocScreenshotsTest {
                 fire(page[0]);
             });
         }
+
+        //A named private server keeps its name and port when Settings → Server is opened: filling in the fields used to save it as
+        //tcp://host.onion, with neither, every time
+        Config config = Config.get();
+        com.sparrowwallet.sparrow.net.ServerType previousType = config.getServerType();
+        com.sparrowwallet.sparrow.io.Server previousServer = config.getElectrumServer();
+        com.sparrowwallet.sparrow.io.Server named = new com.sparrowwallet.sparrow.io.Server(
+                "tcp://iuo6acfdicxhrovyqrekefh4rg2b7vgmzeeohc5cbwegawwhqpdxkgad.onion:50001", "My Dojo");
+        fx(() -> {
+            config.addRecentElectrumServer(named);
+            config.setElectrumServer(named);
+            config.setServerType(com.sparrowwallet.sparrow.net.ServerType.ELECTRUM_SERVER);
+            return null;
+        });
+        fire("settingsBtn");
+        pause(800);
+        fire("serverPrefsBtn");
+        pause(800);
+        String kept = fx(() -> {
+            com.sparrowwallet.sparrow.io.Server saved = config.getElectrumServer();
+            String shown = ((TextInputControl)need("electrumHost")).getText();
+            return saved == null ? "no server saved" : saved.toString() + " shown as " + shown;
+        });
+        if(!kept.equals(named.toString() + " shown as My Dojo")) {
+            failures.add("Opening Settings → Server changed the server: " + kept);
+        }
+        fx(() -> {
+            config.setServerType(previousType);
+            config.setElectrumServer(previousServer);
+            return null;
+        });
         assertTrue(failures.isEmpty(), String.join("\n", failures));
     }
 
@@ -690,12 +722,8 @@ class DocScreenshotsTest {
         });
         closeDialogs();
 
-        //Postmix: Swap to XMR is there, refuses a mixed coin with the reason, and takes the change coin
-        fx(() -> {
-            AshigaruGui.get().getMainController().showWallet();
-            return null;
-        });
-        pause(1500);
+        //Postmix: Swap to XMR is there, refuses a mixed coin with the reason, and takes the change coin. Postmix is chosen straight from
+        //Tools → Swaps in the sidebar, as from the field: Swap to XMR then did nothing, as Tools was still taken to be open
         fire("postmixBtn");
         pause(1500);
         step("postmix-mixed-not-swappable", () -> {
@@ -717,6 +745,23 @@ class DocScreenshotsTest {
             });
             assertEquals(com.sparrowwallet.sparrow.swap.SwapCopy.POSTMIX_CHANGE_COIN, tooltip);
         });
+        fire("swapBtn");
+        pause(1500);
+        String opened = fx(() -> {
+            Label crumb = need("crumbLabel");
+            javafx.scene.control.ToggleButton swaps = need("swapsButton");
+            com.sparrowwallet.sparrow.swap.SwapService.Coin chosen = com.sparrowwallet.sparrow.swap.SwapService.get().coinProperty().get();
+            if(!"TOOLS".equals(crumb.getText()) || !swaps.isSelected()) {
+                return "Swap to XMR stayed on " + crumb.getText();
+            }
+            if(chosen == null || chosen.source() != com.sparrowwallet.sparrow.swap.SwapSource.POSTMIX_CHANGE) {
+                return "the Postmix change coin was not chosen";
+            }
+            return null;
+        });
+        if(opened != null) {
+            failures.add(opened);
+        }
         assertTrue(failures.isEmpty(), String.join("\n", failures));
     }
 
