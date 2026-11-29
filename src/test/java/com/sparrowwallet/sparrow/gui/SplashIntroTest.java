@@ -37,7 +37,7 @@ class SplashIntroTest {
         for(int i = 0; i <= 1000; i++) {
             double t = i / 1000.0;
             double span = SplashIntro.pose(t).span();
-            if(t > 0.55) {
+            if(t > 0.64) {
                 assertEquals(1, span, 1e-9, "soaring at " + t);
             }
             if(span < last - 1e-9) {
@@ -49,7 +49,7 @@ class SplashIntroTest {
             last = span;
         }
         assertEquals(3, beats);
-        assertTrue(SplashIntro.pose(0.6).rotate() < SplashIntro.pose(0.1).rotate(), "levels off as it soars");
+        assertTrue(SplashIntro.pose(0.7).rotate() < SplashIntro.pose(0.1).rotate(), "levels off as it soars");
     }
 
     @Test

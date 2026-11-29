@@ -11,8 +11,8 @@ import javafx.util.Duration;
 
 /**
  * The splash's opening: the red circle fades in while the eagle flies in from the lower right. It climbs with its wings beating for the
- * first half, then levels off and soars into its place in the logo, growing as it comes closer. The logo is two images for this, the
- * circle and the eagle, which at rest draw it exactly. It takes about a second and a half and waits for nothing: the startup steps run
+ * first half or so, then levels off and soars into its place in the logo, growing as it comes closer. The logo is two images for this, the
+ * circle and the eagle, which at rest draw it exactly. It takes under two seconds and waits for nothing: the startup steps run
  * underneath it.
  *
  * <p>The eagle in the logo faces left (its head is on the left) with its wings spread along the diagonal, so it flies in head first,
@@ -20,7 +20,7 @@ import javafx.util.Duration;
  * from below reads as the wings rising and falling.
  */
 public final class SplashIntro extends Transition {
-    static final Duration DURATION = Duration.millis(1500);
+    static final Duration DURATION = Duration.millis(1700);
     /** A moment for the window to appear before anything moves */
     static final Duration DELAY = Duration.millis(120);
 
@@ -40,11 +40,11 @@ public final class SplashIntro extends Transition {
         PATH = new double[] {320, 250, 200, 165, -60 * HEADING_X / length, -60 * HEADING_Y / length, 0, 0};
     }
     private static final double START_SCALE = 0.35;
-    /** Wing beats in the first half, and how far the wingspan shortens at the top of a beat */
+    /** Wing beats while it climbs, and how far the wingspan shortens at the top of a beat */
     private static final int BEATS = 3;
     private static final double BEAT_DEPTH = 0.42;
-    /** Up to here it flaps; from here it soars */
-    private static final double FLAP_UNTIL = 0.5;
+    /** Up to here it flaps (three beats of about a third of a second each); from here it soars */
+    private static final double FLAP_UNTIL = 0.6;
 
     private final Node circle;
     private final Node eagle;
