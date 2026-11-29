@@ -97,6 +97,9 @@ public class TourManager {
     //Keeps the box on its control while it is up: the screen can be rebuilt underneath (a wallet syncs, a view reloads)
     private javafx.animation.Timeline watch;
     private Bounds watchedAt;
+    //How often the step on screen has been put up again; bounded, so a box that cannot be placed does not flicker for ever
+    private int repairs;
+    private static final int MAX_REPAIRS = 6;
 
     //The tour on screen, for tests that walk the tours
     private static volatile TourManager current;
@@ -202,6 +205,16 @@ public class TourManager {
         return null;
     }
 
+    /** Whether the box is on the main window, at least in part */
+    private boolean insideWindow(PopOver box) {
+        Node content = box.getContentNode();
+        Bounds card = content == null ? null : content.localToScreen(content.getBoundsInLocal());
+        if (card == null || card.getWidth() <= 0 || card.getHeight() <= 0) {
+            return false;
+        }
+        return card.intersects(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight());
+    }
+
     /** Whether the node and every container it sits in are visible */
     static boolean isShowing(Node node) {
         for (Node n = node; n != null; n = n.getParent()) {
@@ -244,6 +257,7 @@ public class TourManager {
         hideCurrent();
         index = i;
         anchorAttempts = 0;
+        repairs = 0;
 
         Runnable onEnter = active.get(i).onEnter();
         if (onEnter != null) {
@@ -315,9 +329,11 @@ public class TourManager {
             }
             boolean moved = !gone && watchedAt != null
                     && (Math.abs(now.getMinX() - watchedAt.getMinX()) > 4 || Math.abs(now.getMinY() - watchedAt.getMinY()) > 4);
-            //Closed by something other than the tour (a popup of the window below took it down): put it back
+            //Closed by something other than the tour (a popup of the window below took it down), or put where it cannot be seen (a
+            //tester's first tour highlighted its control with no box in sight): put it back
             boolean closed = !popOver.isShowing();
-            if (gone || moved || closed) {
+            boolean outside = !closed && !insideWindow(popOver);
+            if ((gone || moved || closed || outside) && repairs++ < MAX_REPAIRS) {
                 hideCurrent();
                 anchorAttempts = 0;
                 present(i);

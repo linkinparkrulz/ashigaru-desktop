@@ -190,7 +190,7 @@ public final class GuidedTours {
     /** Where New / Restore is: its own button with no wallet open, else the wallet menu */
     private static TourManager.TourStep entry(Navigator nav, String title, String body) {
         return nav.hasWallet()
-                ? new TourManager.TourStep("walletMenuBtn", title, body + " With a wallet open, New / Restore is in this menu.", nav::showWallet)
+                ? new TourManager.TourStep("walletMenuBtn", title, body, nav::showWallet)
                 : new TourManager.TourStep("createWalletBtn", title, body, nav::showWallet);
     }
 
@@ -235,14 +235,18 @@ public final class GuidedTours {
                 new TourManager.TourStep("startMixBtn", "Start Mixing",
                         "Premix coins wait here for a mix. Start Mixing joins them to the coordinator. Keep Ashigaru open while they mix.",
                         () -> nav.showAccount(Account.PREMIX)),
-                new TourManager.TourStep("mixToBtn", "Mix To",
-                        "Mixed coins land in Postmix and keep remixing. Mix To sends them on to another wallet after the number of mixes you choose.",
+                new TourManager.TourStep("mixToBtn", "Free remixes, then Mix To",
+                        "Mixed coins land in Postmix. Leave them there with Ashigaru running and they keep remixing for free: every remix adds to "
+                                + "your privacy, and to everyone else's in Whirlpool. Don't send them back to Deposit after one mix. Mix To sends them "
+                                + "on to another wallet once they have had the number of mixes you choose.",
                         () -> nav.showAccount(Account.POSTMIX)),
                 new TourManager.TourStep("coordinatorLabel", "The coordinator light",
                         "Shows whether the coordinator can be reached while this wallet can mix. Hover over it for details.",
                         STAY),
                 new TourManager.TourStep("badbankBtn", "Badbank",
-                        "Tx0 change lands here, kept apart because it links back to the coins you deposited. Spend it with care, or swap it for XMR.",
+                        "Badbank is the change left over from your Tx0. It is not private: anyone can trace it back to the coins you deposited. "
+                                + "Never spend it together with other coins, least of all mixed ones: that ties them back to you and undoes the mix. "
+                                + "Swap it to XMR, mix it in a smaller pool, or spend it on its own.",
                         () -> nav.showAccount(Account.BADBANK))
         );
     }

@@ -348,7 +348,8 @@ public class AshigaruWalletController implements Initializable {
         swapBtn.setVisible(showSwap);
         swapBtn.setManaged(showSwap);
         //With swaps on, the bar points at the way out of Badbank that is on this screen
-        badbankInfoLabel.setText("This is change from your Tx0. It is tied to the coins you deposited, so it is kept apart from Postmix. "
+        badbankInfoLabel.setText("This is change from your Tx0. It is not private: it is tied to the coins you deposited, so it is kept apart from Postmix. "
+                + "Never spend it together with other coins, least of all mixed ones: that ties them back to you. "
                 + (canSwap ? "Tick one coin and choose Swap to XMR, or mix it in a smaller pool, before you spend it."
                            : "Mix it in a smaller pool, or swap it to XMR, before you spend it."));
         updateSwapButton();

@@ -28,6 +28,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -837,6 +838,14 @@ class DocScreenshotsTest {
             }
         }
         Files.write(out.resolve("tour-walk.txt"), report);
+        //A tester found the accounts still highlighted after leaving a tour
+        String left = fx(() -> {
+            Set<Node> highlighted = AshigaruGui.get().getMainStage().getScene().getRoot().lookupAll(".tour-highlight");
+            return highlighted.isEmpty() ? null : "still highlighted after the tours: " + highlighted;
+        });
+        if(left != null) {
+            problems.add(left);
+        }
 
         //The wallet tours open the real wizard, whose screens carry the tour's notes
         closeDialogs();

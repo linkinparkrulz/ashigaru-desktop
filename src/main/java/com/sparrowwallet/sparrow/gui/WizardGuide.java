@@ -69,8 +69,7 @@ public final class WizardGuide {
                             + "one checks the whole phrase."
                     : "Press Generate New, then write the words down in order, on paper, and keep them offline. Anyone with them can take your "
                             + "coins, and without them a lost computer means lost coins.";
-            case "A passphrase, not a password" -> "Next comes a passphrase of several words. With dice you roll each word yourself, the strongest "
-                    + "way to choose one.";
+            case "A passphrase, not a password" -> "Next comes a passphrase of several words. Roll dice yourself to generate the strongest entropy.";
             case "No dice?" -> "Dice give the strongest passphrase. You can wait and come back with some, or type one instead.";
             case "Word" -> "Roll the dice and enter what they show. Each roll picks one word of your passphrase.";
             case "Your passphrase" -> "Write the passphrase down with your seed words: restoring the wallet needs both, exactly.";
