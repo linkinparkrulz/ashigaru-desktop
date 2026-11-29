@@ -775,7 +775,7 @@ public class SwapService implements SwapHost {
                 appendLog("The swap engine could not be restarted: " + e.getMessage());
                 engineLeftLoaded = true;
                 running.set(false);
-                status.set(restartFailedStatus(e.getMessage()));
+                status.set(restartFailedStatus(startFailure(e.getMessage())));
                 return;
             }
             //The engine may have come up before the step that failed, and nothing else holds it: stop it, ignoring a failure
@@ -783,7 +783,7 @@ public class SwapService implements SwapHost {
                 loaded.shutdown();
                 return null;
             }, ignored -> {}, ignored -> {});
-            status.set("Could not start: " + e.getMessage());
+            status.set("Could not start: " + startFailure(e.getMessage()));
             if(!Objects.equals(AppServices.getTorProxyIfUp(), engineProxy)) {
                 followTor();
             }
@@ -1185,6 +1185,19 @@ public class SwapService implements SwapHost {
     }
 
     /** What the status says after a restart that failed: read by the light as a failure to start */
+    /**
+     * The engine's reason a start failed, in plain words where it is one seen from the field. The Monero wallet code refuses to open the
+     * engine's wallet while something else has it open ("internal error: ".../monero/main.keys" is opened by another wallet program"): the
+     * engine now waits for its previous self to close it, so what remains is another copy of Ashigaru, or an old engine that never let go.
+     */
+    static String startFailure(String reason) {
+        if(reason != null && reason.contains("opened by another wallet program")) {
+            return "The swap engine's Monero wallet is still open in another program, most likely another copy of Ashigaru. Close any other copy "
+                    + "of Ashigaru, or quit and reopen Ashigaru, then try again.";
+        }
+        return reason;
+    }
+
     static String restartFailedStatus(String reason) {
         return "Could not start again after a change: " + reason + " Swaps are not running; Ashigaru tries again when Tor or the settings change.";
     }

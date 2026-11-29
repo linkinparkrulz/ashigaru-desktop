@@ -4,10 +4,10 @@
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use futures::FutureExt as _;
@@ -172,6 +172,10 @@ struct SwapParts {
 /// Longest a node check waits for one node
 const NODE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a stop waits for the old engine to let go of its Monero wallet, and a start for the wallet's file to be free
+const RELEASE_WAIT: Duration = Duration::from_secs(30);
+const RELEASE_POLL: Duration = Duration::from_millis(100);
+
 pub struct Engine {
     /// The engine identity's seed: each swap's secret keys and the Apollo key are derived from it
     seed: Seed,
@@ -203,6 +207,46 @@ impl Drop for Engine {
 }
 
 impl Engine {
+    /// Stops this engine and waits until it is gone, so the next engine can open the same Monero wallet. Dropping the engine only asks
+    /// its swaps and tasks to stop: each lets go of the Monero wallet when the runtime next polls it, and a call still running (a list,
+    /// a node check) holds the engine until it returns. Meanwhile the wallet stays open and its keys file locked, and a new engine
+    /// opening it at once was refused: "internal error: ".../monero/main.keys" is opened by another wallet program". So this waits,
+    /// up to RELEASE_WAIT, for the tasks to end and for every other hold on the engine to go, then drops it here: closing the Monero
+    /// wallet, which waits for the wallet's own thread to store and close it, happens before this returns.
+    pub async fn shut_down(engine: Arc<Engine>) {
+        {
+            let running = engine.running.lock().await;
+            running.values().for_each(JoinHandle::abort);
+            engine.tasks.iter().for_each(JoinHandle::abort);
+            let deadline = Instant::now() + RELEASE_WAIT;
+            while !(running.values().all(JoinHandle::is_finished) && engine.tasks.iter().all(JoinHandle::is_finished)) {
+                if Instant::now() >= deadline {
+                    tracing::warn!("Some of the old swap engine's tasks had not stopped after {} s", RELEASE_WAIT.as_secs());
+                    break;
+                }
+                tokio::time::sleep(RELEASE_POLL).await;
+            }
+        }
+        let deadline = Instant::now() + RELEASE_WAIT;
+        let mut engine = engine;
+        loop {
+            match Arc::try_unwrap(engine) {
+                Ok(last) => {
+                    drop(last);
+                    return;
+                }
+                Err(shared) => {
+                    if Instant::now() >= deadline {
+                        tracing::warn!("A call was still using the old swap engine after {} s; it closes when that call returns", RELEASE_WAIT.as_secs());
+                        return;
+                    }
+                    engine = shared;
+                    tokio::time::sleep(RELEASE_POLL).await;
+                }
+            }
+        }
+    }
+
     /// Mainnet only: Ashigaru has no swap testing network.
     pub async fn start(config: EngineConfig) -> Result<Self> {
         let seed_bytes: [u8; 32] = hex::decode(config.seed_hex.trim())
@@ -396,10 +440,11 @@ impl Engine {
         };
         let monero_dir = data_dir.join("monero");
         std::fs::create_dir_all(&monero_dir).context("Could not create Monero wallet directory")?;
+        wait_until_wallet_free(&monero_dir.join(format!("{MAIN_WALLET}.keys"))).await?;
         let monero_wallets = Arc::new(
             Wallets::new(
                 monero_dir,
-                "main".to_string(),
+                MAIN_WALLET.to_string(),
                 daemon,
                 env_config.monero_network,
                 false,
@@ -805,6 +850,52 @@ pub fn is_local_server(url: &str) -> bool {
     }
 }
 
+/// The Monero wallet the engine keeps open, in its identity's monero folder
+const MAIN_WALLET: &str = "main";
+
+/// Waits, up to RELEASE_WAIT, until the Monero wallet's keys file is free. The Monero wallet code locks that file while the wallet is
+/// open, and refuses to open a wallet whose file is locked; a stop waits for the old engine's wallet to close (`Engine::shut_down`), so
+/// this only waits for what that could not: another copy of Ashigaru with the wallet open, or an old engine still finishing a call.
+/// The lock taken here to look is the Monero code's own kind (flock, or LockFileEx on Windows), and it is let go at once.
+async fn wait_until_wallet_free(keys: &Path) -> Result<()> {
+    if !keys.exists() {
+        return Ok(());
+    }
+    let deadline = Instant::now() + RELEASE_WAIT;
+    loop {
+        if wallet_file_free(keys)? {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            bail!(
+                "The swap engine's Monero wallet is still open in another program, most likely another copy of Ashigaru. Close any other \
+                 copy of Ashigaru, or quit and reopen Ashigaru, then try again. ({} is in use)",
+                keys.display()
+            );
+        }
+        tokio::time::sleep(RELEASE_POLL).await;
+    }
+}
+
+/// Whether nothing holds the wallet's lock now
+fn wallet_file_free(keys: &Path) -> Result<bool> {
+    let file = match std::fs::File::open(keys) {
+        Ok(file) => file,
+        // On Windows the Monero code opens the file for itself alone, so while it is open, opening it again is a sharing violation
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => return Ok(false),
+        Err(e) => return Err(e).with_context(|| format!("Could not read the Monero wallet file {}", keys.display())),
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(e)) => {
+            // Locks not supported here (some network drives): nothing to wait for, and the Monero code decides for itself
+            tracing::debug!(error = %e, "Could not check the Monero wallet's lock");
+            Ok(true)
+        }
+    }
+}
+
 #[cfg(test)]
 mod electrum_certificate_tests {
     use super::{SwapConfig, pinned_certificates};
@@ -939,5 +1030,55 @@ mod debug_redaction_tests {
         let shown = format!("{request:?}");
         assert!(!shown.contains(XMR) && !shown.contains(REFUND), "{shown}");
         assert!(shown.contains("btc_sats"), "{shown}");
+    }
+}
+
+#[cfg(test)]
+mod wallet_lock_tests {
+    use super::*;
+
+    /// The Monero code holds the keys file as here: opened read-write and locked whole. Another open of it, even in this process, is refused
+    fn hold(keys: &Path) -> std::fs::File {
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(keys).expect("the keys file to open");
+        file.lock().expect("the keys file to lock");
+        file
+    }
+
+    fn keys_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ashigaru-swap-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary folder");
+        let keys = dir.join("main.keys");
+        std::fs::write(&keys, b"keys").expect("the keys file to be written");
+        keys
+    }
+
+    #[test]
+    fn a_held_wallet_is_seen_as_in_use() {
+        let keys = keys_file("held");
+        assert!(wallet_file_free(&keys).unwrap());
+        let holder = hold(&keys);
+        assert!(!wallet_file_free(&keys).unwrap());
+        drop(holder);
+        assert!(wallet_file_free(&keys).unwrap(), "free again once let go");
+    }
+
+    #[tokio::test]
+    async fn a_start_waits_for_the_old_wallet_to_close() {
+        let keys = keys_file("wait");
+        let holder = hold(&keys);
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(holder);
+        });
+        let started = Instant::now();
+        wait_until_wallet_free(&keys).await.unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(400));
+        closing.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn no_wallet_yet_needs_no_wait() {
+        let keys = keys_file("none").with_file_name("absent.keys");
+        wait_until_wallet_free(&keys).await.unwrap();
     }
 }

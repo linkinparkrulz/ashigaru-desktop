@@ -241,6 +241,16 @@ class SwapServiceTest {
     }
 
     @Test
+    void aMoneroWalletStillOpenElsewhereIsSaidPlainly() {
+        String engine = "Could not open the Monero wallet: Failed to initialize re-opened wallet: Something went wrong while creating the wallet "
+                + "(not null pointer, though): internal error: \"/home/u/.ashigaru/swaps/abc/monero/main.keys\" is opened by another wallet program";
+        String said = SwapService.startFailure(engine);
+        assertTrue(said.contains("another copy of Ashigaru"), said);
+        assertFalse(said.contains("null pointer"), said);
+        assertEquals("No Monero node configured", SwapService.startFailure("No Monero node configured"), "any other reason as the engine gave it");
+    }
+
+    @Test
     void anEngineKeptByAFailedRestartIsShutDownWhenTorGoes() {
         assertTrue(SwapService.shutDownKeptEngine(true, true));
         assertFalse(SwapService.shutDownKeptEngine(true, false), "Tor still there: kept until the next start replaces it");

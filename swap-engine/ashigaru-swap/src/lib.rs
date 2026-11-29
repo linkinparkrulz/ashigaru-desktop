@@ -43,6 +43,11 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 
 static ENGINE: Mutex<Option<Arc<Engine>>> = Mutex::new(None);
 
+/// Starting and stopping the engine take turns. Ashigaru can stop an engine on one thread while it starts the next on another (the
+/// Swaps screen closed and opened again quickly): without turns, the new engine opened the Monero wallet while the old one was still
+/// closing it, and the Monero code refused it as "opened by another wallet program".
+static LIFECYCLE: Mutex<()> = Mutex::new(());
+
 fn engine() -> Result<Arc<Engine>> {
     ENGINE
         .lock()
@@ -108,6 +113,7 @@ pub extern "C" fn as_init(config_json: *const c_char) -> *mut c_char {
     call(|| {
         let config: EngineConfig =
             serde_json::from_str(&read_str(config_json)?).context("Bad engine config")?;
+        let _turn = lifecycle_turn();
         stop_engine()?;
         let engine = runtime().block_on(Engine::start(config))?;
         *ENGINE.lock().map_err(|_| anyhow!("Engine lock poisoned"))? = Some(Arc::new(engine));
@@ -120,16 +126,24 @@ pub extern "C" fn as_init(config_json: *const c_char) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn as_shutdown() -> *mut c_char {
     call(|| {
+        let _turn = lifecycle_turn();
         stop_engine()?;
         Ok(Value::Null)
     })
 }
 
+/// Waits for the turn to start or stop the engine. The lock guards no data, so a start that panicked while holding it (caught at
+/// the boundary) leaves nothing half done for the next turn to see.
+fn lifecycle_turn() -> std::sync::MutexGuard<'static, ()> {
+    LIFECYCLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Stops the running engine, if any, and returns once it has closed its Monero wallet (or given up waiting: see `Engine::shut_down`).
+/// Called only with the LIFECYCLE turn held.
 fn stop_engine() -> Result<()> {
     let old = ENGINE.lock().map_err(|_| anyhow!("Engine lock poisoned"))?.take();
     if let Some(old) = old {
-        // Aborts its tasks once nothing else holds it; a call still running keeps it a moment longer
-        drop(old);
+        runtime().block_on(Engine::shut_down(old));
     }
     Ok(())
 }
