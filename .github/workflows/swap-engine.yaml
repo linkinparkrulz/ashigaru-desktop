@@ -222,6 +222,15 @@ jobs:
         working-directory: swap-engine/build/eigenwallet
         run: cargo test -p ashigaru-swap -p simple-request --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
 
+      # The Electrum TLS check (patch 0009 and the vendored electrum-client): onion servers unchecked, a pinned certificate for the user's own
+      # server. Only these tests: the rest of electrum-client's and electrum-pool's suites dial public servers.
+      - name: Test the Electrum certificate check
+        if: matrix.test
+        working-directory: swap-engine/build/eigenwallet
+        run: |
+          cargo test -p electrum-client@0.24.1 --lib danger --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
+          cargo test -p electrum-pool --lib an_onion_server --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
+
       # Ashigaru's own crate only (--no-deps): eigenwallet's crates are linted upstream. Warnings fail the job too.
       - name: Clippy ashigaru-swap
         if: matrix.target == 'x86_64-unknown-linux-gnu'

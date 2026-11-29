@@ -109,6 +109,14 @@ public class SwapEngine {
      *                     first is the engine's node, the others witnesses that must agree with it
      * @param pastDataDirs earlier identities' data directories, read for the list of past swaps
      */
+    //The certificates the next start hands the engine, by server host (see EngineCertificates)
+    private java.util.Map<String, String> electrumCertificates = java.util.Map.of();
+
+    /** The certificate the wallet trusts for each Electrum server, DER in hex, used by the next {@link #start} */
+    public void setElectrumCertificates(java.util.Map<String, String> certificates) {
+        this.electrumCertificates = certificates == null ? java.util.Map.of() : java.util.Map.copyOf(certificates);
+    }
+
     public void start(File dataDir, HostAndPort torProxy, byte[] seed, SwapHost host, List<String> electrumUrls,
                       List<String> moneroNodes, List<File> pastDataDirs) throws SwapEngineException {
         if(seed.length != 32) {
@@ -137,6 +145,10 @@ public class SwapEngine {
             JsonArray nodes = new JsonArray();
             moneroNodes.forEach(nodes::add);
             swap.add("moneroNodes", nodes);
+            //Host to the certificate (DER, hex) the wallet's own connection trusts: the engine requires exactly it of that server
+            JsonObject certificates = new JsonObject();
+            electrumCertificates.forEach(certificates::addProperty);
+            swap.add("electrumCertificates", certificates);
             config.add("swap", swap);
         }
         call(() -> library.as_init(GSON.toJson(config)));

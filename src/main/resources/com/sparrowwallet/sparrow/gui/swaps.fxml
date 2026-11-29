@@ -17,7 +17,7 @@
          under it as a quiet line. -->
     <VBox spacing="3" styleClass="verifier-hero">
         <Label text="Swaps" styleClass="verifier-hero-title"/>
-        <Label text="Send one Badbank coin and receive XMR, through Ashigaru's Tor only." wrapText="true" minHeight="-Infinity" styleClass="verifier-hero-sub"/>
+        <Label text="Send one Badbank coin, or Postmix change, and receive XMR, through Ashigaru's Tor only." wrapText="true" minHeight="-Infinity" styleClass="verifier-hero-sub"/>
         <Label fx:id="engineStatus" wrapText="true" minHeight="-Infinity" styleClass="stats-meta-line"/>
     </VBox>
 

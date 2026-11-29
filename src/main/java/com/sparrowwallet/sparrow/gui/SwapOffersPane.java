@@ -71,6 +71,7 @@ public class SwapOffersPane extends VBox {
     private final Label addressStatus = new Label();
     private final VBox tableBox = new VBox();
     private final Label message = new Label();
+    private final HBox messageBox = new HBox(12);
     private Sort sort = Sort.MOST_XMR;
     private final Set<String> expanded = new HashSet<>();
     private State state;
@@ -83,10 +84,21 @@ public class SwapOffersPane extends VBox {
 
         message.getStyleClass().add("dash-message");
         message.setWrapText(true);
+        //Without a zero minimum the label kept its one-line width and ran past both edges of the page
+        message.setMinWidth(0);
         message.setMinHeight(Region.USE_PREF_SIZE);
         message.setMaxWidth(Double.MAX_VALUE);
         message.setVisible(false);
-        message.managedProperty().bind(message.visibleProperty());
+        //Drawn as a warning callout inside the page, like the other notices
+        Label messageIcon = Icons.label(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13, "review-callout-icon");
+        messageIcon.setAlignment(Pos.TOP_CENTER);
+        HBox.setHgrow(message, Priority.ALWAYS);
+        messageBox.getChildren().addAll(messageIcon, message);
+        messageBox.getStyleClass().add("review-callout");
+        messageBox.setAlignment(Pos.TOP_LEFT);
+        messageBox.setMinWidth(0);
+        messageBox.visibleProperty().bind(message.visibleProperty());
+        messageBox.managedProperty().bind(message.visibleProperty());
 
         topBox.getStyleClass().addAll("ag-card", "review-card");
         topBox.setSpacing(0);
@@ -106,7 +118,7 @@ public class SwapOffersPane extends VBox {
         addressStatus.setWrapText(true);
         addressStatus.setMinHeight(Region.USE_PREF_SIZE);
 
-        getChildren().addAll(noticeBox, topBox, message, tableBox);
+        getChildren().addAll(noticeBox, topBox, messageBox, tableBox);
         //Below about 700px the table folds: the maker and rate move under the amount
         widthProperty().addListener((observable, was, now) -> {
             boolean small = now.doubleValue() > 0 && now.doubleValue() < 700;

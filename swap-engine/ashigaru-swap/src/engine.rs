@@ -84,6 +84,29 @@ pub struct SwapConfig {
     /// The first is the engine's node; every other one is a witness that must agree the maker's
     /// XMR is locked before the engine releases its side.
     pub monero_nodes: Vec<String>,
+    /// The certificate Ashigaru's own wallet connection trusts for a TLS server, DER in hex, by host: the
+    /// user's own (often self-signed) server, pinned the first time the wallet connected. Such a server must
+    /// show exactly that certificate. An onion server is never checked (its address proves who it is), and
+    /// any other is checked against the public certificate authorities.
+    #[serde(default)]
+    pub electrum_certificates: HashMap<String, String>,
+}
+
+/// Seconds an Electrum request may take through Tor. The first circuit to an onion server can take longer than
+/// eigenwallet's 15, which read as "Resource temporarily unavailable" and a server that cannot be reached.
+const ELECTRUM_TOR_TIMEOUT_SECS: u8 = 60;
+/// Seconds for a server on the user's own network, reached directly
+const ELECTRUM_DIRECT_TIMEOUT_SECS: u8 = 15;
+
+/// The pinned certificates of [`SwapConfig::electrum_certificates`], decoded, with host names in lower case
+pub fn pinned_certificates(certificates: &HashMap<String, String>) -> Result<HashMap<String, Vec<u8>>> {
+    certificates
+        .iter()
+        .map(|(host, der)| {
+            let bytes = hex::decode(der.trim()).with_context(|| format!("The certificate for {host} is not hex"))?;
+            Ok((host.to_ascii_lowercase(), bytes))
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -317,16 +340,27 @@ impl Engine {
         // to private address"), so a server on the user's own network (a Dojo or Electrum server at
         // 192.168.x.x, or on this computer) is reached directly. Nothing leaves the user's own network
         // that way. Any other server is reached through Tor and nothing else.
+        // The certificate check follows the wallet's own: an onion server unchecked, the user's own server by the
+        // certificate the wallet pinned, any other by the public authorities (patch 0009)
+        let pinned = pinned_certificates(&config.electrum_certificates)?;
         let electrum = if config.electrum_urls.iter().all(|url| is_local_server(url)) {
             tracing::info!("The Electrum server is on this network or this computer: connecting directly, not through Tor");
-            bitcoin_wallet::Client::new(&config.electrum_urls, env_config.bitcoin_sync_interval())
-                .await
-                .context("Could not connect to the Electrum server on your network")?
-        } else {
-            bitcoin_wallet::Client::new_with_socks5(
+            bitcoin_wallet::Client::new_with_tls(
                 &config.electrum_urls,
                 env_config.bitcoin_sync_interval(),
-                socks_proxy.to_string(),
+                None,
+                pinned,
+                ELECTRUM_DIRECT_TIMEOUT_SECS,
+            )
+            .await
+            .context("Could not connect to the Electrum server on your network")?
+        } else {
+            bitcoin_wallet::Client::new_with_tls(
+                &config.electrum_urls,
+                env_config.bitcoin_sync_interval(),
+                Some(socks_proxy.to_string()),
+                pinned,
+                ELECTRUM_TOR_TIMEOUT_SECS,
             )
             .await
             .context("Could not connect to the Electrum server through Tor")?
@@ -768,6 +802,39 @@ pub fn is_local_server(url: &str) -> bool {
             ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
         }
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod electrum_certificate_tests {
+    use super::{SwapConfig, pinned_certificates};
+
+    #[test]
+    fn the_wallets_pinned_certificates_are_read_by_host() {
+        let config: SwapConfig = serde_json::from_str(
+            r#"{"electrumUrls":["ssl://192.168.1.20:50002"],"moneroNodes":["a.onion:18081"],"electrumCertificates":{"192.168.1.20":"3082010a"}}"#,
+        )
+        .unwrap();
+        let pinned = pinned_certificates(&config.electrum_certificates).unwrap();
+        assert_eq!(pinned.get("192.168.1.20"), Some(&vec![0x30, 0x82, 0x01, 0x0a]));
+    }
+
+    #[test]
+    fn a_config_without_certificates_still_reads() {
+        // Ashigaru before pinning sent none
+        let config: SwapConfig =
+            serde_json::from_str(r#"{"electrumUrls":["ssl://x.onion:50002"],"moneroNodes":["a.onion:18081"]}"#).unwrap();
+        assert!(pinned_certificates(&config.electrum_certificates).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_certificate_that_is_not_hex_is_refused_by_name() {
+        let mut certificates = std::collections::HashMap::new();
+        certificates.insert("Node.Local".to_string(), "not hex".to_string());
+        let error = pinned_certificates(&certificates).unwrap_err();
+        assert!(format!("{error:#}").contains("Node.Local"), "{error:#}");
+        certificates.insert("Node.Local".to_string(), "00ff".to_string());
+        assert!(pinned_certificates(&certificates).unwrap().contains_key("node.local"), "host names are matched in lower case");
     }
 }
 

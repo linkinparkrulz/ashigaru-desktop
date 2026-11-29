@@ -49,4 +49,12 @@ sed -i.bak 's/^\[patch\.crates-io\]$/[patch.crates-io]\nsimple-request = { path 
 rm -f "$dest/Cargo.toml.bak"
 grep -q '^simple-request = { path = "vendor/simple-request" }' "$dest/Cargo.toml" || { echo "Could not patch simple-request into the workspace" >&2; exit 1; }
 
+# electrum-client with a pinned-certificate check, so the engine trusts the same certificate as the wallet's own connection to the user's
+# server (patch 0009 chooses, per server: onion unchecked, a pinned certificate, or the public authorities). It replaces the 0.24 that
+# bdk_electrum uses; the 0.12 elsewhere in the tree is a different major version and is left alone.
+cp -R "$here/vendor/electrum-client" "$dest/vendor/electrum-client"
+sed -i.bak 's/^\[patch\.crates-io\]$/[patch.crates-io]\nelectrum-client = { path = "vendor\/electrum-client" }/' "$dest/Cargo.toml"
+rm -f "$dest/Cargo.toml.bak"
+grep -q '^electrum-client = { path = "vendor/electrum-client" }' "$dest/Cargo.toml" || { echo "Could not patch electrum-client into the workspace" >&2; exit 1; }
+
 echo "Ready: $dest (eigenwallet $rev)"

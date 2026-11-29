@@ -611,6 +611,11 @@ public class SwapService implements SwapHost {
         String nodeUse = MoneroNodes.describe(selectedNodes);
         File swapsDir = new File(Storage.getSparrowHome(), "swaps");
         SwapEngine loaded = loadEngine();
+        //The certificate the wallet's own connection trusts for this server, so the engine accepts the same self-signed server
+        if(loaded != null) {
+            loaded.setElectrumCertificates(EngineCertificates.forServer(Config.get().getServer(),
+                    Config.get().getServerType() == ServerType.ELECTRUM_SERVER ? Config.get().getElectrumServerCert() : null));
+        }
 
         starting = true;
         //Set once this start hands the engine its configuration: until then the engine already loaded (if any) is untouched by this start
@@ -1400,10 +1405,29 @@ public class SwapService implements SwapHost {
         if(bitcoin) {
             return "Not started: the swap engine cannot reach your Bitcoin server" + (engineServerUrl == null ? "" : " (" + engineServerUrl + ")") + ". The BTC lock is published through it, so a swap started now would "
                     + "stop after you approve. Check the server in Settings → Server, then try again. A server on your own network or this computer "
-                    + "is reached directly; any other server is reached through Tor.\n" + lines;
+                    + "is reached directly; any other server is reached through Tor." + bitcoinServerHint(unreachable) + "\n" + lines;
         }
         return "Not started: " + (monero == 1 ? "a Monero node" : monero + " Monero nodes")
                 + " did not answer. Untick it in Settings → Swaps (keeping at least two public nodes) or add your own node, then try again.\n" + lines;
+    }
+
+    /**
+     * What the engine's error about the Bitcoin server means, in a sentence, for the errors seen from the field; empty for any other.
+     * The engine's own words stay below it, for the log.
+     */
+    static String bitcoinServerHint(List<String> unreachable) {
+        String bitcoin = unreachable.stream().filter(line -> line.startsWith(BITCOIN_SERVER)).findFirst().orElse("");
+        String lower = bitcoin.toLowerCase(Locale.ROOT);
+        //rustls says "invalid peer certificate: UnknownIssuer", or for a self-signed CA certificate "...CaUsedAsEndEntity"
+        if(lower.contains("certificate") || lower.contains("unknownissuer") || lower.contains("causedasendentity")) {
+            return " The swap engine did not accept the server's TLS certificate. It accepts the certificate Ashigaru's wallet already trusts for "
+                    + "this server, so connect the wallet to it once (Settings → Server, Test Connection), then try again.";
+        }
+        if(lower.contains("os error 11") || lower.contains("resource temporarily unavailable") || lower.contains("timed out")
+                || lower.contains("no answer within")) {
+            return " The server did not answer in time through Tor. An onion server can take a minute to reach the first time; try again.";
+        }
+        return "";
     }
 
     /** The unreachable nodes in a check, as one line each, or an empty list when all answered */

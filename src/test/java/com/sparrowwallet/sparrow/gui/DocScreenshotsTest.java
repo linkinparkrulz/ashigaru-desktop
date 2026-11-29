@@ -623,6 +623,31 @@ class DocScreenshotsTest {
             return null;
         }));
 
+        //The engine could not reach the server: the reason wraps inside the page, as it did not from the field
+        step("swap-not-started", () -> {}, () -> fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            offers.setMessage(com.sparrowwallet.sparrow.swap.SwapService.notStartedMessage(List.of("Bitcoin server (Electrum): Failed to subscribe to header "
+                    + "notifications: 1 errors occurred\n  1: Made one or multiple attempts, all errored:\n    - invalid peer certificate: Other(OtherError(CaUsedAsEndEntity))"),
+                    "ssl://iuo6acfdicxhrovyqrekefh4rg2b7vgmzeeohc5cbwegawwhqpdxkgad.onion:50002"));
+            return null;
+        }));
+        String overflow = fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            for(Node child : offers.getChildrenUnmodifiable()) {
+                //Laid-out size, not bounds in parent, which also hold a card's drop shadow
+                double left = child.getLayoutX();
+                double right = left + child.getLayoutBounds().getWidth();
+                if(child.isVisible() && (left < -0.5 || right > offers.getWidth() + 0.5)) {
+                    return "a part of the offers runs outside the page: " + left + " to " + right + " in " + offers.getWidth();
+                }
+            }
+            offers.setMessage(null);
+            return null;
+        });
+        if(overflow != null) {
+            failures.add(overflow);
+        }
+
         step("swap-progress", () -> {}, () -> fx(() -> {
             setSwapStatus();
             SwapDashboardPane dashboard = find(SwapDashboardPane.class);

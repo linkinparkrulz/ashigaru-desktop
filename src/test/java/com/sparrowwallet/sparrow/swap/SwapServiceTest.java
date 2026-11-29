@@ -380,6 +380,19 @@ class SwapServiceTest {
     }
 
     @Test
+    void theEnginesServerErrorsFromTheFieldAreSaidInPlainWords() {
+        //Both seen from a tester's own onion server: a self-signed certificate, and an onion slow to answer through Tor
+        String certificate = SwapService.notStartedMessage(java.util.List.of("Bitcoin server (Electrum): Failed to subscribe to header notifications: 1 errors occurred\n"
+                + "  1: Made one or multiple attempts, all errored:\n    - invalid peer certificate: Other(OtherError(CaUsedAsEndEntity))"), "ssl://abc.onion:50002");
+        assertTrue(certificate.contains("did not accept the server's TLS certificate"), certificate);
+        assertTrue(certificate.contains("CaUsedAsEndEntity"), "the engine's own words stay, for the log");
+        String timeout = SwapService.notStartedMessage(java.util.List.of("Bitcoin server (Electrum): Failed to subscribe to header notifications: 1 errors occurred\n"
+                + "  1: Resource temporarily unavailable (os error 11)"), "ssl://abc.onion:50002");
+        assertTrue(timeout.contains("did not answer in time through Tor"), timeout);
+        assertEquals("", SwapService.bitcoinServerHint(java.util.List.of("Bitcoin server (Electrum): connection refused")));
+    }
+
+    @Test
     void theMessageNamesTheServerTheEngineAsked() {
         //From the field: the user had switched servers, Ashigaru was connected, and the engine still asked the old one
         String message = SwapService.notStartedMessage(java.util.List.of("Bitcoin server (Electrum): timed out"), "tcp://192.168.1.20:50001");

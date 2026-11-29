@@ -1,0 +1,159 @@
+diff --git a/bitcoin-wallet/src/wallet.rs b/bitcoin-wallet/src/wallet.rs
+index 9758784..1832736 100644
+--- a/bitcoin-wallet/src/wallet.rs
++++ b/bitcoin-wallet/src/wallet.rs
+@@ -2156,6 +2156,27 @@ impl Client {
+         Self::from_balancer(balancer, sync_interval)
+     }
+ 
++    /// Like [`Client::new_with_socks5`], with the TLS check for each server ([`electrum_pool::tls_check_for`]: onion
++    /// servers unchecked, pinned certificates for the user's own servers) and the request timeout given. Through Tor
++    /// the first circuit to an onion can take longer than the default 15 seconds.
++    pub async fn new_with_tls(
++        electrum_rpc_urls: &[String],
++        sync_interval: Duration,
++        socks5_proxy: Option<String>,
++        pinned_certificates: std::collections::HashMap<String, Vec<u8>>,
++        request_timeout: u8,
++    ) -> Result<Self> {
++        let config = electrum_pool::ElectrumBalancerConfig {
++            socks5_proxy,
++            pinned_certificates,
++            request_timeout,
++            ..Default::default()
++        };
++        let balancer =
++            ElectrumBalancer::new_with_config(electrum_rpc_urls.to_vec(), config).await?;
++        Self::from_balancer(balancer, sync_interval)
++    }
++
+     fn from_balancer(
+         balancer: ElectrumBalancer,
+         sync_interval: Duration,
+diff --git a/electrum-pool/src/lib.rs b/electrum-pool/src/lib.rs
+index a88c973..16c9baf 100644
+--- a/electrum-pool/src/lib.rs
++++ b/electrum-pool/src/lib.rs
+@@ -528,6 +528,10 @@ pub struct ElectrumBalancerConfig {
+     /// SOCKS5 proxy (`host:port`) every Electrum connection is made through, e.g. a Tor SOCKS port.
+     /// Host names are then resolved by the proxy, so onion servers work.
+     pub socks5_proxy: Option<String>,
++    /// For a TLS server whose certificate the user's wallet already trusts (often self-signed), that
++    /// certificate's DER by host: the server must present exactly it, instead of a certificate signed by
++    /// a public authority. An onion server is never checked: its address already proves who it is.
++    pub pinned_certificates: std::collections::HashMap<String, Vec<u8>>,
+ }
+ 
+ impl Default for ElectrumBalancerConfig {
+@@ -537,10 +541,37 @@ impl Default for ElectrumBalancerConfig {
+             min_retries: 5,
+             min_parallel_responses: 2,
+             socks5_proxy: None,
++            pinned_certificates: std::collections::HashMap::new(),
+         }
+     }
+ }
+ 
++/// How a TLS connection to an Electrum URL checks the server: `(validate_domain, pinned certificate)`.
++/// An onion host is not checked (the onion address is the server's key, so Tor already authenticates
++/// it); a host with a pinned certificate must present that one; anything else is checked against the
++/// public certificate authorities, as before.
++pub fn tls_check_for(url: &str, pinned: &std::collections::HashMap<String, Vec<u8>>) -> (bool, Option<Vec<u8>>) {
++    let host = electrum_host(url);
++    if host.ends_with(".onion") {
++        return (false, None);
++    }
++    match pinned.get(&host) {
++        Some(certificate) => (true, Some(certificate.clone())),
++        None => (true, None),
++    }
++}
++
++/// The host of an Electrum URL (`ssl://host:port`, `tcp://[::1]:50001`), lower case
++pub fn electrum_host(url: &str) -> String {
++    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
++    let authority = rest.split(['/', '?']).next().unwrap_or(rest);
++    let host = match authority.strip_prefix('[') {
++        Some(bracketed) => bracketed.split(']').next().unwrap_or(bracketed),
++        None => authority.rsplit_once(':').map_or(authority, |(host, _)| host),
++    };
++    host.to_ascii_lowercase()
++}
++
+ /// Trait for creating Electrum clients
+ pub trait ElectrumClientFactory<C> {
+     fn create_client(&self, url: &str, config: &ElectrumBalancerConfig) -> Result<Arc<C>, Error>;
+@@ -564,6 +595,8 @@ impl ElectrumClientFactory<BdkElectrumClient<Client>> for BdkElectrumClientFacto
+             // Setting it to 0 causes some bugs, see: https://github.com/bitcoindevkit/rust-electrum-client/issues/186
+             .retry(1)
+             .socks5(config.socks5_proxy.as_ref().map(Socks5Config::new))
++            .validate_domain(tls_check_for(url, &config.pinned_certificates).0)
++            .pinned_certificate(tls_check_for(url, &config.pinned_certificates).1)
+             .build();
+ 
+         let client = Client::from_config(url, client_config).map_err(|e| {
+@@ -950,6 +983,7 @@ mod tests {
+             min_retries: 0,
+             min_parallel_responses: 2,
+             socks5_proxy: None,
++            pinned_certificates: Default::default(),
+         };
+ 
+         let balancer = ElectrumBalancer::new_with_config_and_factory(urls, config, factory.clone())
+@@ -1023,6 +1057,7 @@ mod tests {
+             min_retries: 1,
+             min_parallel_responses: 2,
+             socks5_proxy: None,
++            pinned_certificates: Default::default(),
+         };
+ 
+         let balancer = ElectrumBalancer::new_with_config_and_factory(urls, config, factory.clone())
+@@ -1127,6 +1162,7 @@ mod tests {
+             min_retries: 7,
+             min_parallel_responses: 3,
+             socks5_proxy: None,
++            pinned_certificates: Default::default(),
+         };
+ 
+         let factory = Arc::new(MockElectrumClientFactory::new());
+@@ -1279,6 +1315,7 @@ mod tests {
+             min_retries: 0,
+             min_parallel_responses: 2,
+             socks5_proxy: None,
++            pinned_certificates: Default::default(),
+         };
+ 
+         let balancer = ElectrumBalancer::new_with_config_and_factory(urls, config, factory.clone())
+@@ -1319,6 +1356,7 @@ mod tests {
+             min_retries: 0,
+             min_parallel_responses: 2,
+             socks5_proxy: None,
++            pinned_certificates: Default::default(),
+         };
+ 
+         let balancer = ElectrumBalancer::new_with_config_and_factory(urls, config, factory.clone())
+@@ -1358,6 +1396,7 @@ mod tests {
+             request_timeout: 5,
+             min_retries: 0,
+             min_parallel_responses: 2,
++            ..Default::default()
+         };
+ 
+         let balancer = ElectrumBalancer::new_with_config_and_factory(urls, config, factory.clone())
+@@ -1377,4 +1416,16 @@ mod tests {
+         assert_eq!(results.len(), 2);
+         assert!(start.elapsed() < Duration::from_millis(500));
+     }
++
++    #[test]
++    fn an_onion_server_is_not_checked_and_a_pinned_one_must_show_its_certificate() {
++        let mut pinned = std::collections::HashMap::new();
++        pinned.insert("192.168.1.20".to_string(), vec![1, 2, 3]);
++        let onion = "ssl://iuo6acfdicxhrovyqrekefh4rg2b7vgmzeeohc5cbwegawwhqpdxkgad.onion:50002";
++        assert_eq!(tls_check_for(onion, &pinned), (false, None));
++        assert_eq!(tls_check_for("ssl://192.168.1.20:50002", &pinned), (true, Some(vec![1, 2, 3])));
++        assert_eq!(tls_check_for("ssl://electrum.example.org:50002", &pinned), (true, None), "public authorities, as before");
++        assert_eq!(electrum_host("ssl://[::1]:50002"), "::1");
++        assert_eq!(electrum_host("tcp://Node.Local:50001"), "node.local");
++    }
+ }

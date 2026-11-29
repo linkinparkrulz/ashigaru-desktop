@@ -3067,8 +3067,6 @@ dependencies = [
 [[package]]
 name = "electrum-client"
 version = "0.24.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5059f13888a90486e7268bbce59b175f5f76b1c55e5b9c568ceaa42d2b8507c"
 dependencies = [
  "bitcoin 0.32.8",
  "byteorder",
