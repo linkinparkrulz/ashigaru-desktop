@@ -10,7 +10,8 @@ import javafx.scene.transform.Affine;
 import javafx.util.Duration;
 
 /**
- * The splash's opening: the red circle fades in while the eagle flies in from the lower right. It climbs with its wings beating for the
+ * The splash's opening: the red circle fades in while the eagle flies in from the lower right (the corner of the screen, when the
+ * window can be see-through). It climbs with its wings beating for the
  * first half or so, then levels off and soars into its place in the logo, growing as it comes closer. The logo is two images for this, the
  * circle and the eagle, which at rest draw it exactly. It takes under two seconds and waits for nothing: the startup steps run
  * underneath it.
@@ -20,25 +21,23 @@ import javafx.util.Duration;
  * from below reads as the wings rising and falling.
  */
 public final class SplashIntro extends Transition {
-    static final Duration DURATION = Duration.millis(1700);
+    static final Duration DURATION = Duration.millis(1800);
     /** A moment for the window to appear before anything moves */
     static final Duration DELAY = Duration.millis(120);
 
-    private static final double LOGO_SIZE = 88;
     /** The way the eagle faces in the logo, from its tail to its head (in the artwork's pixels, y down): left and a little up */
     private static final double HEADING_X = -410, HEADING_Y = -35;
     /** The line of its wings, from one tip to the other, and the point between them they beat about, in the artwork's 1000 px */
     private static final double WING_ANGLE = Math.toDegrees(Math.atan2(-610, 690));
     private static final double SHOULDER_X = 520, SHOULDER_Y = 480, ARTWORK = 1000;
     /**
-     * The curve the eagle flies, as offsets in pixels from where it rests in an 88 px logo. It starts near the card's lower right and
-     * climbs up and to the left; the last stretch lines up with the way it faces in the logo, so it arrives level, in its place.
+     * The curve the eagle flies, a cubic from where it starts to where it rests. The first control point is about two thirds of the way
+     * back to the start, so it climbs up and to the left at first; the second lies behind its resting place along the way it faces in the
+     * logo, so the last stretch lines up with that and it arrives level, in its place.
      */
-    private static final double[] PATH;
-    static {
-        double length = Math.hypot(HEADING_X, HEADING_Y);
-        PATH = new double[] {320, 250, 200, 165, -60 * HEADING_X / length, -60 * HEADING_Y / length, 0, 0};
-    }
+    private static final double CLIMB_X = 0.63, CLIMB_Y = 0.66, APPROACH = 0.68;
+    /** Where it starts when no start is given: below and to the right of the logo, as offsets in logo widths */
+    private static final double DEFAULT_START_X = 3.64, DEFAULT_START_Y = 2.84;
     private static final double START_SCALE = 0.35;
     /** Wing beats while it climbs, and how far the wingspan shortens at the top of a beat */
     private static final int BEATS = 3;
@@ -49,20 +48,42 @@ public final class SplashIntro extends Transition {
     private final Node circle;
     private final Node eagle;
     private final double size;
+    private final double startX, startY;
     private final Affine wings = new Affine();
-    //The eagle is black and the card nearly so: a pale glow shows its outline on the way in, and fades as it lands on the circle
+    private Runnable onLanded = () -> {};
+    //The eagle is black, and so are many desktops and the splash's own dark square: a pale glow shows its outline on the way in, and fades as it lands
     private static final double GLOW_OPACITY = 0.7;
     private final DropShadow glow = new DropShadow(BlurType.GAUSSIAN, Color.rgb(255, 255, 255, GLOW_OPACITY), 9, 0.3, 0, 0);
 
+    /** An intro within the logo's own window: the eagle starts below and to its right */
     public SplashIntro(Node circle, Node eagle, double size) {
+        this(circle, eagle, size, DEFAULT_START_X * size, DEFAULT_START_Y * size);
+    }
+
+    /**
+     * @param size   the logo's width
+     * @param startX where the eagle's centre starts, as an offset in pixels from where it rests (right is positive)
+     * @param startY likewise, down being positive
+     */
+    public SplashIntro(Node circle, Node eagle, double size, double startX, double startY) {
         this.circle = circle;
         this.eagle = eagle;
         this.size = size;
+        this.startX = startX;
+        this.startY = startY;
         eagle.getTransforms().add(wings);
         setCycleDuration(DURATION);
         setDelay(DELAY);
         setInterpolator(Interpolator.LINEAR);
-        setOnFinished(event -> rest());
+        setOnFinished(event -> {
+            rest();
+            onLanded.run();
+        });
+    }
+
+    /** What happens once the eagle has landed: not when the intro is skipped */
+    public void setOnLanded(Runnable onLanded) {
+        this.onLanded = onLanded;
     }
 
     /**
@@ -73,8 +94,16 @@ public final class SplashIntro extends Transition {
     record Pose(double circleOpacity, double circleScale, double x, double y, double scale, double rotate, double span, double opacity,
                 double glow) {}
 
-    /** The pose at time t, from 0 (start) to 1 (the logo as it rests), for an 88 px logo */
+    /** The pose at time t for an 88 px logo, the eagle starting at the default place */
     static Pose pose(double t) {
+        return pose(t, DEFAULT_START_X * 88, DEFAULT_START_Y * 88, 88);
+    }
+
+    /** The pose at time t, from 0 (start) to 1 (the logo as it rests); x and y are offsets in pixels from where the eagle rests */
+    static Pose pose(double t, double startX, double startY, double size) {
+        double length = Math.hypot(HEADING_X, HEADING_Y);
+        double[] PATH = {startX, startY, CLIMB_X * startX, CLIMB_Y * startY, -APPROACH * size * HEADING_X / length,
+                -APPROACH * size * HEADING_Y / length, 0, 0};
         t = clamp(t);
         double c = easeOut(clamp(t / 0.4));
         //The eagle sets off just after the circle starts to show, and slows as it comes in to land
@@ -97,17 +126,17 @@ public final class SplashIntro extends Transition {
 
     @Override
     protected void interpolate(double frac) {
-        apply(pose(frac));
+        apply(pose(frac, startX, startY, size));
     }
 
     /** Before it plays: the circle hidden, the eagle out of sight, so the window never shows the logo and then takes it away */
     public void prepare() {
-        apply(pose(0));
+        apply(pose(0, startX, startY, size));
     }
 
     /** The logo as it rests, exactly: for the end of the intro, and when it is cut short */
     public void rest() {
-        apply(pose(1));
+        apply(pose(1, startX, startY, size));
         //Exactly as drawn, with no rounding left over from the curve
         eagle.setRotate(0);
         wings.setToIdentity();
@@ -120,12 +149,11 @@ public final class SplashIntro extends Transition {
     }
 
     private void apply(Pose pose) {
-        double k = size / LOGO_SIZE;
         circle.setOpacity(pose.circleOpacity());
         circle.setScaleX(pose.circleScale());
         circle.setScaleY(pose.circleScale());
-        eagle.setTranslateX(pose.x() * k);
-        eagle.setTranslateY(pose.y() * k);
+        eagle.setTranslateX(pose.x());
+        eagle.setTranslateY(pose.y());
         eagle.setScaleX(pose.scale());
         eagle.setScaleY(pose.scale());
         eagle.setRotate(pose.rotate());

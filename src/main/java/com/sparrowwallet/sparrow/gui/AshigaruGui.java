@@ -10,6 +10,7 @@ import com.sparrowwallet.sparrow.swap.SwapService;
 import com.sparrowwallet.sparrow.wallet.WalletForm;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
+import javafx.application.ConditionalFeature;
 import javafx.application.Platform;
 import javafx.fxml.FXMLLoader;
 import javafx.geometry.Rectangle2D;
@@ -143,15 +144,24 @@ public class AshigaruGui extends Application {
         // Show splash and hold main window until connected (or timeout)
         Stage splashStage = showSplash();
         AtomicBoolean shown = new AtomicBoolean(false);
+        AshigaruSplashController splashCtrl = splashStage != null && splashStage.getUserData() instanceof AshigaruSplashController ctrl ? ctrl : null;
 
-        Runnable revealMain = () -> {
+        Runnable showMain = () -> {
             if (shown.compareAndSet(false, true)) {
                 Platform.runLater(() -> showMainWindow(splashStage, stage));
             }
         };
+        //Startup is done: the splash's ring closes into a full circle first (well under a second), then the main window opens
+        Runnable revealMain = () -> {
+            if (splashCtrl == null) {
+                showMain.run();
+            } else {
+                Platform.runLater(() -> splashCtrl.finish(showMain));
+            }
+        };
 
-        if (splashStage != null && splashStage.getUserData() instanceof AshigaruSplashController splashCtrl) {
-            splashCtrl.setOnOpenNow(revealMain);
+        if (splashCtrl != null) {
+            splashCtrl.setOnOpenNow(showMain);
         }
 
         AppServices.get().start();
@@ -199,16 +209,22 @@ public class AshigaruGui extends Application {
             Parent splashRoot = splashLoader.load();
             AshigaruSplashController splashCtrl = splashLoader.getController();
 
+            //The splash is the round logo in a see-through window; where windows cannot be see-through, a dark square around it
+            boolean seeThrough = Platform.isSupported(ConditionalFeature.TRANSPARENT_WINDOW);
             Stage splashStage = new Stage();
-            splashStage.initStyle(StageStyle.UNDECORATED);
+            splashStage.initStyle(seeThrough ? StageStyle.TRANSPARENT : StageStyle.UNDECORATED);
             splashStage.setTitle("Ashigaru Desktop " + AshigaruTerminal.APP_VERSION + AshigaruTerminal.APP_VERSION_SUFFIX);
-            Scene splashScene = new Scene(splashRoot, 600, 400);
+            if (!seeThrough) {
+                splashRoot.getStyleClass().add("splash-opaque");
+            }
+            Scene splashScene = new Scene(splashRoot);
             AppServices.addAshigaruStylesheets(splashScene.getStylesheets());
-            splashScene.setFill(APP_BACKGROUND);
+            splashScene.setFill(seeThrough ? Color.TRANSPARENT : APP_BACKGROUND);
             splashStage.setScene(splashScene);
             splashStage.setUserData(splashCtrl);
+            splashStage.getIcons().addAll(mainStage.getIcons());
             splashStage.show();
-            splashCtrl.playIntro();
+            splashCtrl.playIntro(splashStage, seeThrough);
             return splashStage;
         } catch (Exception e) {
             log.warn("Could not load splash screen", e);

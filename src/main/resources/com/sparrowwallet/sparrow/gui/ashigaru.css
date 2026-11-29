@@ -828,71 +828,27 @@
 .copy-icon-btn.success .ag-icon, .copy-icon-btn.success { -fx-text-fill: -ag-green; }
 
 /* ── Splash screen ────────────────────────────────────────────────────────── */
-.splash-pane {
-    -fx-background-color:
-        radial-gradient(center 50% 35%, radius 70%, derive(-ag-accent, -78%), -ag-bg 62%),
-        linear-gradient(to bottom, -ag-bg-mid, -ag-bg);
+/* The splash is the logo in a see-through window: nothing but the logo, its ring and (on a Tor failure) the card below draws */
+.splash-orb {
+    -fx-background-color: transparent;
+}
+/* Where the window cannot be see-through, it is a plain dark square around the logo */
+.splash-orb.splash-opaque {
+    -fx-background-color: -ag-bg;
     -fx-border-color: -ag-border;
     -fx-border-width: 1;
 }
-.splash-card {
-    -fx-background-color: rgba(26, 27, 32, 0.94);
+.splash-failure {
+    -fx-background-color: rgba(26, 27, 32, 0.96);
     -fx-border-color: -ag-border;
     -fx-border-width: 1;
     -fx-border-radius: 8;
     -fx-background-radius: 8;
-    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 22, 0, 0, 10);
+    -fx-padding: 14 16 14 16;
 }
-.splash-logo-frame {
-    -fx-background-color: -ag-bg;
-    -fx-border-color: derive(-ag-accent, -45%);
-    -fx-border-width: 1;
-    -fx-border-radius: 999;
-    -fx-background-radius: 999;
-    -fx-padding: 10;
-    -fx-effect: dropshadow(gaussian, rgba(204,17,17,0.22), 18, 0, 0, 0);
-}
-/* Nikkyou Sans ships a single weight, so no -fx-font-weight here: JavaFX would synthesise a fake
-   bold and smear the letterforms. The display face also needs more size than the old 30px to read. */
-.splash-title {
-    -fx-text-fill: -ag-accent-ink;
-    -fx-font-size: 46px;
-}
-.splash-subtitle {
-    -fx-text-fill: -ag-text-dim;
-    -fx-font-size: 20px;
-}
-.splash-caption {
-    -fx-text-fill: -ag-text-faint;
-    -fx-font-size: 12px;
-}
-.splash-chip {
-    -fx-background-color: derive(-ag-accent, -70%);
-    -fx-text-fill: -ag-accent-ink;
-    -fx-font-size: 10px;
-    -fx-padding: 3 7 3 7;
-    -fx-background-radius: 3;
-}
-.splash-status {
-    -fx-text-fill: -ag-text;
+.splash-failure-text {
+    -fx-text-fill: -ag-warn-ink;
     -fx-font-size: 13px;
-}
-/* Startup steps. Pending is deliberately quiet so the eye lands on whatever is happening now. */
-.splash-step {
-    -fx-text-fill: -ag-text-faint;
-    -fx-font-size: 13px;
-}
-.splash-step-active { -fx-text-fill: -ag-text; }
-.splash-step-done   { -fx-text-fill: -ag-green; }
-.splash-step-failed { -fx-text-fill: -ag-warn-ink;}
-.splash-progress .track {
-    -fx-background-color: -ag-bg-raised;
-    -fx-background-radius: 999;
-}
-.splash-progress .bar {
-    -fx-background-color: -ag-accent;
-    -fx-background-radius: 999;
-    -fx-background-insets: 0;
 }
 
 /* ── Receive dialog ───────────────────────────────────────────────────────── */

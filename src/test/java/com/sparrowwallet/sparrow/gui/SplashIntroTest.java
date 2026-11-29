@@ -67,6 +67,23 @@ class SplashIntroTest {
     }
 
     @Test
+    void fromTheCornerOfTheScreenItStillLandsInPlace() {
+        SplashIntro.Pose start = SplashIntro.pose(0, 760, 520, 420);
+        assertEquals(760, start.x(), 1e-9);
+        assertEquals(520, start.y(), 1e-9);
+        SplashIntro.Pose end = SplashIntro.pose(1, 760, 520, 420);
+        assertEquals(0, end.x(), 1e-9);
+        assertEquals(0, end.y(), 1e-9);
+        assertEquals(0, end.rotate(), 1e-6);
+        SplashIntro.Pose last = start;
+        for(int i = 1; i <= 1000; i++) {
+            SplashIntro.Pose pose = SplashIntro.pose(i / 1000.0, 760, 520, 420);
+            assertTrue(pose.x() <= last.x() + 1e-9, "always making for the logo, never back towards the corner, at " + i);
+            last = pose;
+        }
+    }
+
+    @Test
     void outsideTheRangeHoldsTheEnds() {
         assertEquals(SplashIntro.pose(0), SplashIntro.pose(-1));
         assertEquals(SplashIntro.pose(1), SplashIntro.pose(2));
