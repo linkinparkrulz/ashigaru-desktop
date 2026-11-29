@@ -38,13 +38,17 @@ import java.util.Locale;
  * the primary button: it ends the tour and then runs, e.g. "Start now" opening that wizard.
  */
 public class TourManager {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TourManager.class);
     private static final String HIGHLIGHT_CLASS = "tour-highlight";
     /** Node id on the popover card; paired with the #tourPopover rules in ashigaru.css. */
     private static final String POPOVER_ID = "tourPopover";
     /** Fixed card width, so every coach-mark is identically sized. */
     private static final double CARD_WIDTH = 320;
-    /** How many times to wait for a step's anchor to lay out before skipping the step. */
-    private static final int MAX_ANCHOR_ATTEMPTS = 5;
+    /**
+     * About a second and a half: a step that opens a screen (an account, Settings, a tool) waits for it to load before it gives up
+     * on its control. A third of a second was too short for a wallet view, and a tour skipped one step after another to its end.
+     */
+    private static final int MAX_ANCHOR_ATTEMPTS = 25;
     private static final Duration ANCHOR_RETRY_DELAY = Duration.millis(60);
 
     /**
@@ -90,6 +94,42 @@ public class TourManager {
     private int anchorAttempts;
     private PopOver popOver;
     private Node highlighted;
+    //Keeps the box on its control while it is up: the screen can be rebuilt underneath (a wallet syncs, a view reloads)
+    private javafx.animation.Timeline watch;
+    private Bounds watchedAt;
+
+    //The tour on screen, for tests that walk the tours
+    private static volatile TourManager current;
+
+    /** The tour last started, or null; for tests */
+    static TourManager current() {
+        return current;
+    }
+
+    /** The step on screen, or null between steps and after the tour ends; for tests */
+    TourStep currentStep() {
+        return popOver != null && popOver.isShowing() && index >= 0 && index < active.size() ? active.get(index) : null;
+    }
+
+    /** The box on screen, or null; for tests */
+    PopOver currentBox() {
+        return popOver != null && popOver.isShowing() ? popOver : null;
+    }
+
+    /** What the step on screen points at: null for a centred card, or while nothing is shown; for tests */
+    Node currentAnchor() {
+        return popOver != null && popOver.isShowing() ? highlighted : null;
+    }
+
+    /** Whether the step on screen is the last; for tests */
+    boolean isLastStep() {
+        return index == active.size() - 1;
+    }
+
+    /** Whether the tour has ended */
+    boolean finished() {
+        return index >= active.size();
+    }
 
     public TourManager(Stage stage, List<TourStep> steps) {
         this(stage, steps, null, null);
@@ -131,24 +171,73 @@ public class TourManager {
             return;
         }
 
+        //One tour at a time: one still running (started before this one from the list of topics) ends, so two never fight over the screen
+        TourManager running = current;
+        if (running != null && running != this && !running.finished()) {
+            running.hideCurrent();
+            running.index = running.active.size();
+        }
+        current = this;
         showStep(0);
     }
 
-    /** Resolve a node by fx:id, returning null unless it is present, in-scene, and visible. */
+    /**
+     * Resolve a node by fx:id, returning null unless it can really be seen: in the scene, with a size, and it and every container
+     * around it visible. A control inside a hidden form (the public server's fields while a private server is chosen) used to count,
+     * and the box pointed at the empty space where it would have been.
+     */
     private Node resolve(String anchorId) {
         Scene scene = stage.getScene();
         if (scene == null) {
             return null;
         }
-        Node node = scene.lookup("#" + anchorId);
-        if (node == null || node.getScene() == null || !node.isVisible()) {
-            return null;
+        for (Node node : scene.getRoot().lookupAll("#" + anchorId)) {
+            if (node.getScene() != null && isShowing(node)) {
+                Bounds bounds = node.getBoundsInLocal();
+                if (bounds.getWidth() > 0 && bounds.getHeight() > 0) {
+                    return node;
+                }
+            }
         }
-        Bounds bounds = node.getBoundsInLocal();
-        if (bounds.getWidth() <= 0 || bounds.getHeight() <= 0) {
-            return null;
+        return null;
+    }
+
+    /** Whether the node and every container it sits in are visible */
+    static boolean isShowing(Node node) {
+        for (Node n = node; n != null; n = n.getParent()) {
+            if (!n.isVisible() || n.getOpacity() == 0) {
+                return false;
+            }
         }
-        return node;
+        return true;
+    }
+
+    /**
+     * Scrolls every scroll view the node sits in so that it is in sight. Returns true when anything moved: the layout then has to settle
+     * before the box can point at it.
+     */
+    private static boolean scrollIntoView(Node node) {
+        boolean moved = false;
+        for (Node n = node.getParent(); n != null; n = n.getParent()) {
+            if (n instanceof javafx.scene.control.ScrollPane scroll && scroll.getContent() != null) {
+                Node content = scroll.getContent();
+                Bounds inContent = content.sceneToLocal(node.localToScene(node.getBoundsInLocal()));
+                Bounds viewport = scroll.getViewportBounds();
+                double contentHeight = content.getBoundsInLocal().getHeight();
+                double scrollable = contentHeight - viewport.getHeight();
+                if (inContent == null || scrollable <= 0) {
+                    continue;
+                }
+                double top = (scroll.getVvalue() - scroll.getVmin()) / (scroll.getVmax() - scroll.getVmin()) * scrollable;
+                if (inContent.getMinY() < top || inContent.getMaxY() > top + viewport.getHeight()) {
+                    //Some room above it, so the box can sit there
+                    double wanted = Math.max(0, Math.min(scrollable, inContent.getMinY() - 80));
+                    scroll.setVvalue(scroll.getVmin() + wanted / scrollable * (scroll.getVmax() - scroll.getVmin()));
+                    moved = true;
+                }
+            }
+        }
+        return moved;
     }
 
     private void showStep(int i) {
@@ -176,6 +265,13 @@ public class TourManager {
         }
 
         Node node = resolve(step.anchorId());
+        //Below the fold (the swaps list under the offers): bring it up, then point once the layout has moved
+        if (node != null && scrollIntoView(node) && ++anchorAttempts < MAX_ANCHOR_ATTEMPTS) {
+            PauseTransition settle = new PauseTransition(ANCHOR_RETRY_DELAY);
+            settle.setOnFinished(e -> present(i));
+            settle.play();
+            return;
+        }
         if (node == null) {
             // onEnter may have swapped the whole content pane — leaving Settings reloads the wallet
             // view — which cannot lay out within a single pulse. Retry on a real timer rather than a
@@ -185,6 +281,7 @@ public class TourManager {
                 retry.setOnFinished(e -> present(i));
                 retry.play();
             } else {
+                log.info("Guided tour: skipped \"" + step.title() + "\", as #" + step.anchorId() + " is not on screen");
                 skipUnresolved(i);
             }
             return;
@@ -194,6 +291,40 @@ public class TourManager {
         popOver = buildPopOver(step, i);
         popOver.setArrowLocation(arrowLocationFor(node));
         popOver.show(node);
+        watch(node, i);
+    }
+
+    /**
+     * While the box is up, checks its control is still the one on screen, where it was. A screen rebuilt underneath (a sync redraws the
+     * wallet view) left the box pointing at a control that was gone, and one that moved left it pointing beside it: either way the
+     * step is shown again, on the control as it is now, or skipped if it has gone for good.
+     */
+    private void watch(Node node, int i) {
+        //Where the control is, taken at the first check: the highlight, drawn with the box, can nudge a control's size and so its place
+        //(a right-aligned button), and a box measured before that was taken down and put up again every check, as if it had moved
+        watchedAt = null;
+        watch = new javafx.animation.Timeline(new javafx.animation.KeyFrame(Duration.millis(400), e -> {
+            if (i != index || popOver == null) {
+                return;
+            }
+            Bounds now = node.getScene() == null ? null : node.localToScreen(node.getLayoutBounds());
+            boolean gone = node.getScene() == null || !isShowing(node) || now == null;
+            if (!gone && watchedAt == null) {
+                watchedAt = now;
+                return;
+            }
+            boolean moved = !gone && watchedAt != null
+                    && (Math.abs(now.getMinX() - watchedAt.getMinX()) > 4 || Math.abs(now.getMinY() - watchedAt.getMinY()) > 4);
+            //Closed by something other than the tour (a popup of the window below took it down): put it back
+            boolean closed = !popOver.isShowing();
+            if (gone || moved || closed) {
+                hideCurrent();
+                anchorAttempts = 0;
+                present(i);
+            }
+        }));
+        watch.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        watch.play();
     }
 
     /**
@@ -387,17 +518,31 @@ public class TourManager {
         Bounds inScene = node.localToScene(node.getBoundsInLocal());
         double cx = (inScene.getMinX() + inScene.getMaxX()) / 2.0;
         double cy = (inScene.getMinY() + inScene.getMaxY()) / 2.0;
-        double w = scene.getWidth();
-        double h = scene.getHeight();
-
-        if (cx < w * 0.33) {
-            return PopOver.ArrowLocation.LEFT_CENTER;
-        } else if (cy > h * 0.66) {
-            return PopOver.ArrowLocation.BOTTOM_CENTER;
-        } else {
-            return PopOver.ArrowLocation.TOP_CENTER;
-        }
+        return arrowLocation(cx, cy, scene.getWidth(), scene.getHeight());
     }
+
+    /**
+     * Where the arrow sits, for a control centred at (cx, cy) in a window w by h: beside a control in the left column, else below it
+     * (above it near the bottom), with the card centred on it. A card centred on a control near the right edge (Preview Tx0, the top
+     * bar's lights) hung off the window, so there it extends to the left of the arrow, and near the left edge to the right.
+     */
+    static PopOver.ArrowLocation arrowLocation(double cx, double cy, double w, double h) {
+        if (cx < w * 0.33 && cx < 260) {
+            return PopOver.ArrowLocation.LEFT_CENTER;
+        }
+        boolean below = cy <= h * 0.66;
+        double half = CARD_WIDTH / 2 + EDGE_MARGIN;
+        if (cx + half > w) {
+            return below ? PopOver.ArrowLocation.TOP_RIGHT : PopOver.ArrowLocation.BOTTOM_RIGHT;
+        }
+        if (cx - half < 0) {
+            return below ? PopOver.ArrowLocation.TOP_LEFT : PopOver.ArrowLocation.BOTTOM_LEFT;
+        }
+        return below ? PopOver.ArrowLocation.TOP_CENTER : PopOver.ArrowLocation.BOTTOM_CENTER;
+    }
+
+    /** Room kept between a card and the window's edge */
+    private static final double EDGE_MARGIN = 16;
 
     private void highlight(Node node) {
         if (!node.getStyleClass().contains(HIGHLIGHT_CLASS)) {
@@ -414,6 +559,10 @@ public class TourManager {
     }
 
     private void hideCurrent() {
+        if (watch != null) {
+            watch.stop();
+            watch = null;
+        }
         clearHighlight();
         if (popOver != null) {
             popOver.hide();

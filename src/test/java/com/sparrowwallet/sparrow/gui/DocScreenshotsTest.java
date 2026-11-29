@@ -10,6 +10,7 @@ import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.Parent;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.MenuButton;
@@ -214,7 +215,7 @@ class DocScreenshotsTest {
         Platform.runLater(() -> {
             List<Node> all = new java.util.ArrayList<>();
             collect(topWindow().getScene().getRoot(), all);
-            ButtonBase button = all.stream().filter(n -> n instanceof ButtonBase b && text.equalsIgnoreCase(b.getText().trim())).map(n -> (ButtonBase)n).findFirst()
+            ButtonBase button = all.stream().filter(n -> n instanceof ButtonBase b && b.getText() != null && text.equalsIgnoreCase(b.getText().trim())).map(n -> (ButtonBase)n).findFirst()
                     .orElseThrow(() -> new AssertionError("no button " + text));
             button.fire();
         });
@@ -763,6 +764,170 @@ class DocScreenshotsTest {
             failures.add(opened);
         }
         assertTrue(failures.isEmpty(), String.join("\n", failures));
+    }
+
+    /**
+     * Every topic tour, step by step, with a wallet open: each box must point at a control that is really on screen (it and every
+     * container it sits in visible, inside the window and any scroll view), or be a card in the middle of the window. A box pointing
+     * at nothing is what testers saw when a tour did not open the screen its step was about. Writes tour-walk.txt beside the pictures.
+     */
+    @Test
+    @Order(4)
+    void tours() throws Exception {
+        List<String> report = new java.util.ArrayList<>();
+        List<String> problems = new java.util.ArrayList<>();
+        for(GuidedTours.Topic topic : GuidedTours.Topic.values()) {
+            if(topic == GuidedTours.Topic.GETTING_STARTED
+                    || System.getenv("TOUR_ONLY") != null && !topic.getId().equals(System.getenv("TOUR_ONLY"))) {
+                continue;
+            }
+            closeDialogs();
+            fx(() -> {
+                AshigaruGui.get().getMainController().openTool(ToolsController.Tool.TOUR);
+                return null;
+            });
+            pause(1000);
+            fire("tour-" + topic.getId());
+            pause(2000);
+            for(int n = 1; n <= 14; n++) {
+                //A step that opens a screen waits for it, and one whose control never appears is skipped: give either time
+                String step = fx(DocScreenshotsTest::describeTourStep);
+                for(int wait = 0; wait < 12 && step.startsWith("no box") && !fx(() -> TourManager.current() == null || TourManager.current().finished()); wait++) {
+                    pause(500);
+                    step = fx(DocScreenshotsTest::describeTourStep);
+                }
+                if(step.startsWith("no box") && fx(() -> TourManager.current() != null && TourManager.current().finished())) {
+                    report.add(topic.getId() + " " + n + ": (the tour ended)");
+                    break;
+                }
+                report.add(topic.getId() + " " + n + ": " + step);
+                if(step.contains("NOT ON SCREEN") || step.startsWith("no box")) {
+                    problems.add(topic.getId() + " step " + n + ": " + step);
+                }
+                if(step.startsWith("no box")) {
+                    break;
+                }
+                Files.write(out.resolve("tour-walk.txt"), report);
+                shot("tourwalk-" + topic.getId() + "-" + n);
+                //The picture's connection event redraws the screen: the box must find its control again by itself
+                pause(1200);
+                String after = fx(DocScreenshotsTest::describeTourStep);
+                //A control the redraw took away is skipped: wait for the box to come back on the next one
+                for(int wait = 0; wait < 24 && after.startsWith("no box") && !fx(() -> TourManager.current().finished()); wait++) {
+                    pause(500);
+                    after = fx(DocScreenshotsTest::describeTourStep);
+                }
+                if(!after.equals(step)) {
+                    report.add(topic.getId() + " " + n + " after a redraw: " + after);
+                    if(after.contains("NOT ON SCREEN") || after.startsWith("no box") && !fx(() -> TourManager.current().finished())) {
+                        problems.add(topic.getId() + " step " + n + " after a redraw: " + after);
+                        break;
+                    }
+                    if(after.startsWith("no box")) {
+                        break;
+                    }
+                }
+                boolean last = fx(() -> TourManager.current() != null && TourManager.current().currentStep() != null
+                        && TourManager.current().isLastStep());
+                pressInTour(last ? "Done" : "Next");
+                pause(1500);
+                if(last) {
+                    break;
+                }
+            }
+        }
+        Files.write(out.resolve("tour-walk.txt"), report);
+        assertTrue(problems.isEmpty(), String.join("\n", problems));
+    }
+
+    /** Presses a button of the tour's own box: the newest window may be another popup */
+    private static void pressInTour(String text) throws Exception {
+        fx(() -> {
+            org.controlsfx.control.PopOver box = TourManager.current() == null ? null : TourManager.current().currentBox();
+            if(box == null) {
+                throw new AssertionError("no tour box to press " + text + " in");
+            }
+            List<Node> all = new java.util.ArrayList<>();
+            collect(box.getContentNode(), all);
+            ButtonBase button = all.stream().filter(n -> n instanceof ButtonBase b && b.getText() != null && text.equalsIgnoreCase(b.getText().trim()))
+                    .map(n -> (ButtonBase)n).findFirst().orElseThrow(() -> new AssertionError("no button " + text + " in the tour's box"));
+            button.fire();
+            return null;
+        });
+    }
+
+    /** What the tour's box on screen points at, and whether that is really there to see */
+    private static String describeTourStep() {
+        TourManager tour = TourManager.current();
+        TourManager.TourStep step = tour == null ? null : tour.currentStep();
+        if(step == null) {
+            return "no box on screen";
+        }
+        if(step.anchorId() == null) {
+            return "card \u201c" + step.title() + "\u201d";
+        }
+        Node anchor = tour.currentAnchor();
+        String where = "\u201c" + step.title() + "\u201d \u2192 #" + step.anchorId();
+        String why = whyNotOnScreen(anchor);
+        if(why == null) {
+            why = boxOutsideWindow(tour.currentBox());
+        }
+        org.controlsfx.control.PopOver dbg = tour.currentBox();
+        String box = dbg == null ? "" : String.format(java.util.Locale.ROOT, " [box at %.0f,%.0f %.0fx%.0f opacity %.2f arrow %s]", dbg.getX(), dbg.getY(),
+                dbg.getWidth(), dbg.getHeight(), dbg.getOpacity(), dbg.getArrowLocation());
+        return (why == null ? where + " ok" : where + " NOT ON SCREEN: " + why) + (System.getenv("TOUR_ONLY") != null ? box : "");
+    }
+
+    /** Null when the box sits inside the main window, else where it hangs out */
+    static String boxOutsideWindow(org.controlsfx.control.PopOver box) {
+        if(box == null) {
+            return "the box is not showing";
+        }
+        Stage main = AshigaruGui.get().getMainStage();
+        javafx.geometry.Bounds card = box.getRoot().localToScreen(box.getRoot().getBoundsInLocal());
+        Node content = box.getContentNode();
+        if(content != null && content.localToScreen(content.getBoundsInLocal()) != null) {
+            card = content.localToScreen(content.getBoundsInLocal());
+        }
+        double left = main.getX(), top = main.getY(), right = main.getX() + main.getWidth(), bottom = main.getY() + main.getHeight();
+        if(card == null) {
+            return "the box has no place";
+        }
+        if(card.getMinX() < left - 1 || card.getMaxX() > right + 1 || card.getMinY() < top - 1 || card.getMaxY() > bottom + 1) {
+            return String.format(java.util.Locale.ROOT, "the box hangs outside the window (%.0f..%.0f x %.0f..%.0f, window %.0f..%.0f x %.0f..%.0f)",
+                    card.getMinX(), card.getMaxX(), card.getMinY(), card.getMaxY(), left, right, top, bottom);
+        }
+        return null;
+    }
+
+    /** Null when the node can be seen, else why not */
+    static String whyNotOnScreen(Node node) {
+        if(node == null || node.getScene() == null) {
+            return "not in the window";
+        }
+        javafx.geometry.Bounds bounds = node.localToScene(node.getBoundsInLocal());
+        if(bounds.getWidth() <= 0 || bounds.getHeight() <= 0) {
+            return "no size";
+        }
+        for(Node n = node; n != null; n = n.getParent()) {
+            if(!n.isVisible() || n.getOpacity() == 0) {
+                return "inside hidden " + n.getClass().getSimpleName() + (n.getId() == null ? "" : " #" + n.getId());
+            }
+            if(n instanceof javafx.scene.control.ScrollPane scroll && n != node) {
+                Node viewport = scroll.lookup(".viewport");
+                if(viewport != null) {
+                    javafx.geometry.Bounds view = viewport.localToScene(viewport.getBoundsInLocal());
+                    if(!view.intersects(bounds)) {
+                        return "scrolled out of view";
+                    }
+                }
+            }
+        }
+        Scene scene = node.getScene();
+        if(bounds.getMaxX() < 0 || bounds.getMaxY() < 0 || bounds.getMinX() > scene.getWidth() || bounds.getMinY() > scene.getHeight()) {
+            return "outside the window";
+        }
+        return null;
     }
 
     /** Ticks exactly one Postmix coin: the change coin, or a mixed one */
