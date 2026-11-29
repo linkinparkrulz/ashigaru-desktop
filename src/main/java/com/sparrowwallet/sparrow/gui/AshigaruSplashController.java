@@ -48,7 +48,7 @@ public class AshigaruSplashController implements Initializable {
     static final double LOGO = 420;
     static final double ORB = 500;
     static final double RING_RADIUS = 230;
-    static final double RING_STROKE = 6;
+    static final double RING_STROKE = 8;
     /** How far beyond the screen's corner the eagle sets off, so it flies in rather than appearing */
     static final double OFF_SCREEN = 60;
 
