@@ -12,11 +12,18 @@
             <Insets top="28" right="34" bottom="26" left="34" />
         </padding>
 
-        <HBox alignment="CENTER_LEFT" spacing="18">
+        <!-- The logo in two layers, the circle and the eagle, so the eagle can glide in and settle onto the circle (SplashIntro).
+             At rest they draw the logo exactly. Drawn above the rest of the card, as the eagle crosses it on the way in. -->
+        <HBox fx:id="logoRow" alignment="CENTER_LEFT" spacing="18" viewOrder="-1">
             <StackPane styleClass="splash-logo-frame">
-                <ImageView fitWidth="88" fitHeight="88" preserveRatio="true" smooth="true">
+                <ImageView fx:id="logoCircle" fitWidth="88" fitHeight="88" preserveRatio="true" smooth="true">
                     <image>
-                        <Image url="@/image/Ashigaru_Terminal_Logo_Circle.png" requestedWidth="176" requestedHeight="176" preserveRatio="true" smooth="true"/>
+                        <Image url="@/image/splash-circle.png" requestedWidth="176" requestedHeight="176" preserveRatio="true" smooth="true"/>
+                    </image>
+                </ImageView>
+                <ImageView fx:id="logoEagle" fitWidth="88" fitHeight="88" preserveRatio="true" smooth="true" mouseTransparent="true">
+                    <image>
+                        <Image url="@/image/splash-eagle.png" requestedWidth="176" requestedHeight="176" preserveRatio="true" smooth="true"/>
                     </image>
                 </ImageView>
             </StackPane>

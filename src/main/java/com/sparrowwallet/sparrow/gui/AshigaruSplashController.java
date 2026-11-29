@@ -10,6 +10,7 @@ import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.VBox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +57,10 @@ public class AshigaruSplashController implements Initializable {
     @FXML private Label statusLabel;
     @FXML private ProgressBar progressBar;
     @FXML private HBox failureActions;
+    @FXML private ImageView logoCircle;
+    @FXML private ImageView logoEagle;
+
+    private SplashIntro intro;
 
     private Runnable onOpenNow;
 
@@ -95,7 +100,14 @@ public class AshigaruSplashController implements Initializable {
         setStep(torStep, "Tor", State.PENDING);
         setStep(serverStep, "Connecting to server", State.PENDING);
         setStep(walletsStep, "Loading wallets", State.PENDING);
+        intro = new SplashIntro(logoCircle, logoEagle, logoCircle.getFitWidth());
+        intro.prepare();
         EventManager.get().register(this);
+    }
+
+    /** The eagle glides in. Called once the splash window is showing; it holds nothing up, and the startup steps carry on under it. */
+    public void playIntro() {
+        intro.play();
     }
 
     /**
@@ -106,6 +118,7 @@ public class AshigaruSplashController implements Initializable {
     public void stop() {
         if(!stopped) {
             stopped = true;
+            intro.skip();
             try {
                 EventManager.get().unregister(this);
             } catch(Exception e) {

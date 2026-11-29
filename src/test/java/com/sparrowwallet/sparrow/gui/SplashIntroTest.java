@@ -1,0 +1,49 @@
+package com.sparrowwallet.sparrow.gui;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class SplashIntroTest {
+    @Test
+    void endsWithTheLogoExactlyAsItRests() {
+        SplashIntro.Pose end = SplashIntro.pose(1);
+        assertEquals(1, end.circleOpacity(), 1e-9);
+        assertEquals(1, end.circleScale(), 1e-9);
+        assertEquals(0, end.x(), 1e-9);
+        assertEquals(0, end.y(), 1e-9);
+        assertEquals(1, end.scale(), 1e-9);
+        assertEquals(0, end.rotate(), 1e-9);
+        assertEquals(1, end.opacity(), 1e-9);
+        assertEquals(0, end.glow(), 1e-9);
+    }
+
+    @Test
+    void startsWithNothingShowingAndTheEagleLowerLeft() {
+        SplashIntro.Pose start = SplashIntro.pose(0);
+        assertEquals(0, start.circleOpacity(), 1e-9);
+        assertEquals(0, start.opacity(), 1e-9);
+        assertTrue(start.x() < -100 && start.y() > 100, "lower left of its place");
+        assertTrue(start.scale() < 0.5);
+        assertTrue(start.rotate() > 20, "level at first, so turned clockwise from its climbing pose");
+    }
+
+    @Test
+    void movesSmoothlyWithNoJumps() {
+        SplashIntro.Pose last = SplashIntro.pose(0);
+        for(int i = 1; i <= 1000; i++) {
+            SplashIntro.Pose pose = SplashIntro.pose(i / 1000.0);
+            assertTrue(Math.hypot(pose.x() - last.x(), pose.y() - last.y()) < 2, "at " + i);
+            assertTrue(Math.abs(pose.rotate() - last.rotate()) < 0.5, "at " + i);
+            assertTrue(pose.scale() >= last.scale() - 1e-9, "it only grows");
+            assertTrue(pose.circleOpacity() >= last.circleOpacity() - 1e-9, "the circle only fades in");
+            last = pose;
+        }
+    }
+
+    @Test
+    void outsideTheRangeHoldsTheEnds() {
+        assertEquals(SplashIntro.pose(0), SplashIntro.pose(-1));
+        assertEquals(SplashIntro.pose(1), SplashIntro.pose(2));
+    }
+}

@@ -208,6 +208,7 @@ public class AshigaruGui extends Application {
             splashStage.setScene(splashScene);
             splashStage.setUserData(splashCtrl);
             splashStage.show();
+            splashCtrl.playIntro();
             return splashStage;
         } catch (Exception e) {
             log.warn("Could not load splash screen", e);
