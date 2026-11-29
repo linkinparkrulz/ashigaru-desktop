@@ -35,8 +35,9 @@ public class SplashRing extends Pane {
         FAILED
     }
 
-    static final Color LIT = Color.web("#E0261B");
-    static final Color GLOW = Color.rgb(224, 38, 27, 0.75);
+    /** The logo's own red (198, 21, 0 in the artwork), so the ring and the circle are one colour */
+    static final Color LIT = Color.rgb(198, 21, 0);
+    static final Color GLOW = Color.rgb(198, 21, 0, 0.75);
     static final Color SKIPPED_COLOUR = Color.web("#6B6F7A");
     static final Color FAILED_COLOUR = Color.web("#F2B53A");
     static final Color TRACK = Color.rgb(255, 255, 255, 0.08);
