@@ -9,6 +9,7 @@ import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
 import javafx.geometry.Bounds;
 import javafx.geometry.Rectangle2D;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.image.ImageView;
@@ -63,6 +64,9 @@ public class AshigaruSplashController implements Initializable {
     private SplashIntro intro;
     /** The see-through window the eagle crosses the screen in, from the corner to the logo; closed when it lands */
     private Stage flight;
+    /** The real-eagle splash's eagle, when it was chosen; and its eagle while it flies within the splash's own window */
+    private SplashRealEagle realEagle;
+    private Node inOrb;
     private boolean landed = true;
     private final List<Runnable> afterLanding = new ArrayList<>();
     private boolean finishing;
@@ -78,6 +82,10 @@ public class AshigaruSplashController implements Initializable {
         logoCircle.setOpacity(0);
         logoEagle.setOpacity(0);
         splashRoot.setAccessibleText("Ashigaru is starting");
+        //The real-eagle prototype's frames start loading now, before the window shows
+        if(SplashRealEagle.chosen()) {
+            realEagle = new SplashRealEagle(LOGO, logoEagle.getImage());
+        }
         EventManager.get().register(this);
     }
 
@@ -103,8 +111,16 @@ public class AshigaruSplashController implements Initializable {
             intro = null;
         }
         if(intro == null) {
-            logoEagle.setOpacity(1);
-            intro = new SplashIntro(logoCircle, logoEagle, LOGO, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
+            //Within the splash's own window, from its corner
+            if(realEagle != null) {
+                Node real = flier();
+                orb.getChildren().add(real);
+                inOrb = real;
+                intro = intro(real, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
+            } else {
+                logoEagle.setOpacity(1);
+                intro = intro(logoEagle, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
+            }
         }
         intro.setOnLanded(this::land);
         intro.prepare();
@@ -125,11 +141,7 @@ public class AshigaruSplashController implements Initializable {
             return null;
         }
 
-        ImageView eagle = new ImageView(logoEagle.getImage());
-        eagle.setFitWidth(LOGO);
-        eagle.setFitHeight(LOGO);
-        eagle.setPreserveRatio(true);
-        eagle.setSmooth(true);
+        Node eagle = flier();
         eagle.setLayoutX(centreX - LOGO / 2 - left);
         eagle.setLayoutY(centreY - LOGO / 2 - top);
         Pane sky = new Pane(eagle);
@@ -142,15 +154,45 @@ public class AshigaruSplashController implements Initializable {
         flight.setScene(scene);
         flight.setX(left);
         flight.setY(top);
-        SplashIntro crossing = new SplashIntro(logoCircle, eagle, LOGO, screen.getMaxX() + OFF_SCREEN - centreX, screen.getMaxY() + OFF_SCREEN - centreY);
+        SplashIntro crossing = intro(eagle, screen.getMaxX() + OFF_SCREEN - centreX, screen.getMaxY() + OFF_SCREEN - centreY);
         crossing.prepare();
         flight.show();
         return crossing;
     }
 
+    /**
+     * The eagle that flies in: the logo's silhouette, or, with the real-eagle splash chosen (SplashRealEagle), the real eagle that becomes
+     * it as it lands. Either is the logo's width, so it lands exactly on the logo.
+     */
+    private Node flier() {
+        if(realEagle != null) {
+            return realEagle.node();
+        }
+        ImageView eagle = new ImageView(logoEagle.getImage());
+        eagle.setFitWidth(LOGO);
+        eagle.setFitHeight(LOGO);
+        eagle.setPreserveRatio(true);
+        eagle.setSmooth(true);
+        return eagle;
+    }
+
+    private SplashIntro intro(Node eagle, double startX, double startY) {
+        SplashIntro flight = new SplashIntro(logoCircle, eagle, LOGO, startX, startY);
+        if(realEagle != null) {
+            //Its own wings beat in the frames, and the frames follow the flight
+            flight.setDrawnWingbeats(false);
+            flight.setOnProgress(realEagle::show);
+        }
+        return flight;
+    }
+
     /** The eagle is on the logo: from now on it is the splash's own, and the window it crossed the screen in goes */
     private void land() {
         logoEagle.setOpacity(1);
+        if(inOrb != null) {
+            orb.getChildren().remove(inOrb);
+            inOrb = null;
+        }
         closeFlight();
         landed = true;
         List<Runnable> waiting = new ArrayList<>(afterLanding);
@@ -219,6 +261,11 @@ public class AshigaruSplashController implements Initializable {
             stopped = true;
             if(intro != null) {
                 intro.skip();
+            }
+            if(inOrb != null) {
+                orb.getChildren().remove(inOrb);
+                inOrb = null;
+                logoEagle.setOpacity(1);
             }
             closeFlight();
             ring.stop();

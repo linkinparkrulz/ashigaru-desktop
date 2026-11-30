@@ -51,6 +51,10 @@ public final class SplashIntro extends Transition {
     private final double startX, startY;
     private final Affine wings = new Affine();
     private Runnable onLanded = () -> {};
+    /** Whether the wing beats are drawn by changing the wingspan: not for an eagle whose own wings move (SplashRealEagle) */
+    private boolean drawnWingbeats = true;
+    /** Told where the intro is, from 0 to 1, as it plays, so a flying eagle of frames can follow it */
+    private java.util.function.DoubleConsumer onProgress = t -> {};
     //The eagle is black, and so are many desktops and the splash's own dark square: a pale glow shows its outline on the way in, and fades as it lands
     private static final double GLOW_OPACITY = 0.7;
     private final DropShadow glow = new DropShadow(BlurType.GAUSSIAN, Color.rgb(255, 255, 255, GLOW_OPACITY), 9, 0.3, 0, 0);
@@ -79,6 +83,14 @@ public final class SplashIntro extends Transition {
             rest();
             onLanded.run();
         });
+    }
+
+    public void setDrawnWingbeats(boolean drawnWingbeats) {
+        this.drawnWingbeats = drawnWingbeats;
+    }
+
+    public void setOnProgress(java.util.function.DoubleConsumer onProgress) {
+        this.onProgress = onProgress == null ? t -> {} : onProgress;
     }
 
     /** What happens once the eagle has landed: not when the intro is skipped */
@@ -127,16 +139,19 @@ public final class SplashIntro extends Transition {
     @Override
     protected void interpolate(double frac) {
         apply(pose(frac, startX, startY, size));
+        onProgress.accept(frac);
     }
 
     /** Before it plays: the circle hidden, the eagle out of sight, so the window never shows the logo and then takes it away */
     public void prepare() {
         apply(pose(0, startX, startY, size));
+        onProgress.accept(0);
     }
 
     /** The logo as it rests, exactly: for the end of the intro, and when it is cut short */
     public void rest() {
         apply(pose(1, startX, startY, size));
+        onProgress.accept(1);
         //Exactly as drawn, with no rounding left over from the curve
         eagle.setRotate(0);
         wings.setToIdentity();
@@ -162,7 +177,7 @@ public final class SplashIntro extends Transition {
         Affine span = new Affine();
         span.appendTranslation(px, py);
         span.appendRotation(WING_ANGLE);
-        span.appendScale(pose.span(), 1);
+        span.appendScale(drawnWingbeats ? pose.span() : 1, 1);
         span.appendRotation(-WING_ANGLE);
         span.appendTranslation(-px, -py);
         wings.setToTransform(span);

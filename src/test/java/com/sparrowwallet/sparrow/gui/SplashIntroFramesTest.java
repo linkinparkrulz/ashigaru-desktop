@@ -59,6 +59,10 @@ class SplashIntroFramesTest {
     @Test
     void frames() throws Exception {
         System.setProperty("prism.order", "sw");
+        //SPLASH_VARIANT=real records the real-eagle prototype
+        if(System.getenv("SPLASH_VARIANT") != null) {
+            System.setProperty(SplashRealEagle.PROPERTY, System.getenv("SPLASH_VARIANT"));
+        }
         Files.createDirectories(out);
         Platform.startup(() -> {});
         AshigaruSplashController[] controller = new AshigaruSplashController[1];
