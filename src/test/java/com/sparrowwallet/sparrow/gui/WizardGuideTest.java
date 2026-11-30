@@ -31,7 +31,7 @@ class WizardGuideTest {
     void eachTourSaysWhatToChooseForItself() {
         assertTrue(WizardGuide.noteFor(WizardGuide.Kind.CREATE, "Choose wallet type").contains("Hot wallet"));
         assertTrue(WizardGuide.noteFor(WizardGuide.Kind.WATCH_ONLY, "Choose wallet type").contains("Watch-only"));
-        assertTrue(WizardGuide.noteFor(WizardGuide.Kind.CREATE, "Seed length").contains("24"));
+        assertTrue(WizardGuide.noteFor(WizardGuide.Kind.CREATE, "Seed length").contains("12 or 24"), "both lengths are offered");
         assertTrue(WizardGuide.noteFor(WizardGuide.Kind.RESTORE, "Seed length").contains("your backup"));
         assertTrue(WizardGuide.noteFor(WizardGuide.Kind.CREATE, "Seed words").contains("Generate New"));
         assertTrue(WizardGuide.noteFor(WizardGuide.Kind.RESTORE, "Seed words").contains("in order"));

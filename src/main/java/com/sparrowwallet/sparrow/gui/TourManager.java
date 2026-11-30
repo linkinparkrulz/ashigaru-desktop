@@ -104,6 +104,28 @@ public class TourManager {
     //The tour on screen, for tests that walk the tours
     private static volatile TourManager current;
 
+    /**
+     * Whether Ashigaru is the app in front: one of its windows has the focus and the main window is not minimised. The box is a popup
+     * window, and on macOS popups float over every app and every desktop: a tester found a step over their Signal window, on another
+     * desktop. Replaced by tests, whose virtual display has no window manager to give focus.
+     */
+    static java.util.function.BooleanSupplier appInFront = TourManager::anyStageFocused;
+    /** Checks of appInFront in a row that found Ashigaru behind; two, so focus passing between its own windows does not hide the box */
+    private static final int AWAY_CHECKS = 2;
+    private javafx.animation.Timeline presence;
+    private int awayChecks;
+    /** The step is put away while Ashigaru is behind another app, and shown again when it comes back */
+    private boolean suspended;
+
+    /**
+     * A bright green ring that closes onto the step's control, pulses and fades, so the eye finds it at once: on a large screen a
+     * tester did not see where the first box was. It is drawn on a layer over the window, so the control's own layout is untouched.
+     */
+    private javafx.scene.layout.Pane beaconLayer;
+    private Region beaconRing;
+    private javafx.animation.Timeline beacon;
+    static final Duration BEACON_DURATION = Duration.millis(2000);
+
     /** The tour last started, or null; for tests */
     static TourManager current() {
         return current;
@@ -181,7 +203,50 @@ public class TourManager {
             running.index = running.active.size();
         }
         current = this;
+        watchPresence();
         showStep(0);
+    }
+
+    private static boolean anyStageFocused() {
+        return javafx.stage.Window.getWindows().stream().anyMatch(window -> window instanceof Stage && window.isFocused());
+    }
+
+    /** Puts the step away while Ashigaru is behind another app or minimised, and brings it back when Ashigaru is in front again */
+    private void watchPresence() {
+        presence = new javafx.animation.Timeline(new javafx.animation.KeyFrame(Duration.millis(250), e -> {
+            if (finished()) {
+                presence.stop();
+                return;
+            }
+            boolean front = appInFront.getAsBoolean() && !stage.isIconified();
+            if (!front) {
+                if (!suspended && ++awayChecks >= AWAY_CHECKS) {
+                    suspended = true;
+                    hideCurrent();
+                }
+                return;
+            }
+            awayChecks = 0;
+            if (suspended) {
+                suspended = false;
+                anchorAttempts = 0;
+                repairs = 0;
+                int i = index;
+                Platform.runLater(() -> present(i));
+            }
+        }));
+        presence.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        presence.play();
+    }
+
+    /** Whether the step is put away because Ashigaru is behind another app; for tests */
+    boolean suspended() {
+        return suspended;
+    }
+
+    /** The beacon ring while it is on screen, or null; for tests */
+    Region currentBeacon() {
+        return beaconRing != null && beaconRing.getParent() != null ? beaconRing : null;
     }
 
     /**
@@ -268,7 +333,7 @@ public class TourManager {
     }
 
     private void present(int i) {
-        if (i != index) {
+        if (i != index || suspended) {
             return;
         }
 
@@ -305,6 +370,7 @@ public class TourManager {
         popOver = buildPopOver(step, i);
         popOver.setArrowLocation(arrowLocationFor(node));
         popOver.show(node);
+        beacon(node);
         watch(node, i);
     }
 
@@ -404,6 +470,14 @@ public class TourManager {
     private void finish(boolean completed) {
         hideCurrent();
         index = active.size();
+        if (presence != null) {
+            presence.stop();
+            presence = null;
+        }
+        if (beaconLayer != null && beaconLayer.getParent() instanceof javafx.scene.layout.Pane parent) {
+            parent.getChildren().remove(beaconLayer);
+        }
+        beaconLayer = null;
         if (completed && onComplete != null) {
             onComplete.run();
         }
@@ -588,6 +662,76 @@ public class TourManager {
         highlighted = node;
     }
 
+    /**
+     * The ring starts well outside the control and closes onto it as it fades in, pulses twice, then fades out: about two seconds.
+     * Its size is driven directly, not by scaling, so its line stays the same width on a long, flat control.
+     */
+    private void beacon(Node node) {
+        stopBeacon();
+        javafx.scene.layout.Pane layer = beaconLayer();
+        Bounds bounds = layer == null ? null : layer.sceneToLocal(node.localToScene(node.getLayoutBounds()));
+        if (bounds == null || bounds.getWidth() <= 0) {
+            return;
+        }
+        Region ring = new Region();
+        ring.getStyleClass().add("tour-beacon");
+        ring.setManaged(false);
+        ring.setMouseTransparent(true);
+        ring.setOpacity(0);
+        javafx.beans.property.DoubleProperty grow = new javafx.beans.property.SimpleDoubleProperty();
+        double pad = 5;
+        Runnable place = () -> {
+            double out = pad + grow.get();
+            ring.resizeRelocate(bounds.getMinX() - out, bounds.getMinY() - out, bounds.getWidth() + 2 * out, bounds.getHeight() + 2 * out);
+        };
+        grow.addListener((obs, was, now) -> place.run());
+        grow.set(18);
+        place.run();
+        layer.getChildren().add(ring);
+        beaconRing = ring;
+
+        javafx.animation.Interpolator ease = javafx.animation.Interpolator.EASE_BOTH;
+        beacon = new javafx.animation.Timeline(
+                new javafx.animation.KeyFrame(Duration.ZERO, new javafx.animation.KeyValue(grow, 18), new javafx.animation.KeyValue(ring.opacityProperty(), 0)),
+                new javafx.animation.KeyFrame(Duration.millis(320), new javafx.animation.KeyValue(grow, 0, javafx.animation.Interpolator.EASE_OUT),
+                        new javafx.animation.KeyValue(ring.opacityProperty(), 1, javafx.animation.Interpolator.EASE_OUT)),
+                new javafx.animation.KeyFrame(Duration.millis(570), new javafx.animation.KeyValue(grow, 6, ease)),
+                new javafx.animation.KeyFrame(Duration.millis(820), new javafx.animation.KeyValue(grow, 0, ease)),
+                new javafx.animation.KeyFrame(Duration.millis(1070), new javafx.animation.KeyValue(grow, 6, ease)),
+                new javafx.animation.KeyFrame(Duration.millis(1320), new javafx.animation.KeyValue(grow, 0, ease),
+                        new javafx.animation.KeyValue(ring.opacityProperty(), 1)),
+                new javafx.animation.KeyFrame(BEACON_DURATION, new javafx.animation.KeyValue(ring.opacityProperty(), 0, ease)));
+        beacon.setOnFinished(e -> stopBeacon());
+        beacon.play();
+    }
+
+    /** A see-through layer over the whole window for the beacon, added to the window's root (a stack of the content and the dialog scrim) */
+    private javafx.scene.layout.Pane beaconLayer() {
+        if (beaconLayer != null && beaconLayer.getScene() == stage.getScene()) {
+            return beaconLayer;
+        }
+        Scene scene = stage.getScene();
+        if (scene == null || !(scene.getRoot() instanceof javafx.scene.layout.StackPane root)) {
+            return null;
+        }
+        beaconLayer = new javafx.scene.layout.Pane();
+        beaconLayer.setMouseTransparent(true);
+        beaconLayer.setPickOnBounds(false);
+        root.getChildren().add(beaconLayer);
+        return beaconLayer;
+    }
+
+    private void stopBeacon() {
+        if (beacon != null) {
+            beacon.stop();
+            beacon = null;
+        }
+        if (beaconRing != null && beaconRing.getParent() instanceof javafx.scene.layout.Pane parent) {
+            parent.getChildren().remove(beaconRing);
+        }
+        beaconRing = null;
+    }
+
     private void clearHighlight() {
         if (highlighted != null) {
             highlighted.getStyleClass().remove(HIGHLIGHT_CLASS);
@@ -600,6 +744,7 @@ public class TourManager {
             watch.stop();
             watch = null;
         }
+        stopBeacon();
         clearHighlight();
         if (popOver != null) {
             popOver.hide();

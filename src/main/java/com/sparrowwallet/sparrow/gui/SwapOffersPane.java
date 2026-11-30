@@ -115,6 +115,9 @@ public class SwapOffersPane extends VBox {
         setMinWidth(0);
 
         addressField.setPromptText("4…");
+        //Guided tours point at these
+        addressField.setId("xmrAddressField");
+        tableBox.setId("offersTable");
         addressField.getStyleClass().add("offer-address");
         addressField.textProperty().addListener((observable, was, now) -> {
             updateAddressStatus();

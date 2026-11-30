@@ -1231,6 +1231,15 @@
 #tourPopover .primary-btn:armed { -fx-background-color: -ag-accent-dark; -fx-text-fill: -ag-on-accent; }
 
 /* The node currently being pointed at */
+/* Draws the eye to the step's control when its box opens, then fades (TourManager.beacon) */
+.tour-beacon {
+    -fx-background-color: transparent;
+    -fx-border-color: #39E46B;
+    -fx-border-width: 3;
+    -fx-border-radius: 8;
+    -fx-effect: dropshadow(gaussian, rgba(57, 228, 107, 0.85), 18, 0.35, 0, 0);
+}
+
 .tour-highlight {
     -fx-border-color: -ag-accent;
     -fx-border-width: 1.5;

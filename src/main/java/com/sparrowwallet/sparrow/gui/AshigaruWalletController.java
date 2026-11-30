@@ -72,6 +72,9 @@ public class AshigaruWalletController implements Initializable {
     @FXML private ToggleButton whirlpoolViewBtn;
     @FXML private WhirlpoolView whirlpoolView;
     @FXML private Label heroEyebrow;
+    /** What the ring's "private" counts, for its tooltips */
+    static final String PRIVATE_MEANS = "Private: mixed coins in Postmix. Change left over from spending mixed coins is linked to that spend, "
+            + "so it counts as unmixed, and Private can be less than Postmix's balance.";
     @FXML private Label privacyTotalLabel;
     @FXML private Label privacyPercentLabel;
     @FXML private StackPane donutPane;
@@ -149,7 +152,12 @@ public class AshigaruWalletController implements Initializable {
             legendValues[i].getStyleClass().add("legend-value");
             GridPane.setHgrow(name, Priority.ALWAYS);
             privacyLegend.addRow(i, swatch, name, legendValues[i]);
+            if(i == 0) {
+                Tooltip.install(name, new Tooltip(PRIVATE_MEANS));
+            }
         }
+        //"Private" matched no balance a tester could see: it is mixed coins only, so say so where it is shown
+        Tooltip.install(donutPane, new Tooltip(PRIVATE_MEANS));
         Icons.set(receiveBtn, FontAwesome5.Glyph.ARROW_DOWN);
         Icons.set(swapBtn, FontAwesome5.Glyph.EXCHANGE_ALT);
         Icons.set(refreshBtn, FontAwesome5.Glyph.SYNC_ALT);

@@ -383,6 +383,10 @@ class DocScreenshotsTest {
         config.setServerType(com.sparrowwallet.sparrow.net.ServerType.ELECTRUM_SERVER);
         config.setElectrumServer(new com.sparrowwallet.sparrow.io.Server("tcp://sample-server.example.org:50001", "Sample server (mainnet)"));
 
+        //The virtual display has no window manager to give a window the focus: the tour's boxes would be put away as if Ashigaru were behind
+        //another app. tours() checks that putting away and bringing back with this replaced
+        TourManager.appInFront = () -> true;
+
         //The icon font is registered by the module system in the real app; here the toolkit is started first so it can be registered by hand
         Platform.startup(() -> {});
         fx(() -> {
@@ -826,6 +830,7 @@ class DocScreenshotsTest {
     void tours() throws Exception {
         List<String> report = new java.util.ArrayList<>();
         List<String> problems = new java.util.ArrayList<>();
+        boolean beaconChecked = false;
         for(GuidedTours.Topic topic : GuidedTours.Topic.values()) {
             if(topic == GuidedTours.Topic.GETTING_STARTED
                     || System.getenv("TOUR_ONLY") != null && !topic.getId().equals(System.getenv("TOUR_ONLY"))) {
@@ -851,6 +856,10 @@ class DocScreenshotsTest {
                     break;
                 }
                 report.add(topic.getId() + " " + n + ": " + step);
+                if(!beaconChecked && !step.startsWith("no box") && fx(() -> TourManager.current().currentAnchor() != null)) {
+                    beaconChecked = true;
+                    checkBeaconAndPresence(topic.getId(), problems);
+                }
                 if(step.contains("NOT ON SCREEN") || step.startsWith("no box")) {
                     problems.add(topic.getId() + " step " + n + ": " + step);
                 }
@@ -917,10 +926,57 @@ class DocScreenshotsTest {
             String note = fx(() -> guideNote());
             assertTrue(note.contains("Hot wallet"), note);
         });
+        //A tester chose Watch-only, changed their mind, and could only cancel the whole wizard: Back goes to the screen before
+        clickLabel("Watch-only");
+        pause(1500);
+        step("tour-wizard-watch-only", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("xpub"), note);
+        });
+        fireText("Back");
+        step("tour-wizard-back-to-type", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("Hot wallet"), "back on the type screen, with the tour's note: " + note);
+        });
+        fireText("Back");
+        step("tour-wizard-back-to-name", () -> {
+            String name = fx(() -> {
+                List<Node> all = new java.util.ArrayList<>();
+                collect(topWindow().getScene().getRoot(), all);
+                return all.stream().filter(n -> n instanceof TextInputControl && n.isVisible()).map(n -> ((TextInputControl)n).getText()).findFirst().orElse(null);
+            });
+            assertEquals("Guided", name, "the name typed before is kept");
+        });
         closeDialogs();
         pause(1500);
         assertNull(fx(WizardGuide::active), "the guide ends with the wizard");
         assertTrue(problems.isEmpty(), String.join("\n", problems));
+    }
+
+    /**
+     * The green beacon draws the eye to a box's control and fades; and a box is put away while Ashigaru is behind another app (a tester
+     * found one over their Signal window, on another desktop) and comes back with Ashigaru
+     */
+    private static void checkBeaconAndPresence(String topic, List<String> problems) throws Exception {
+        if(!fx(() -> TourManager.current().currentBeacon() != null)) {
+            problems.add(topic + ": no beacon when the box opened");
+        }
+        Process grab = new ProcessBuilder("import", "-window", "root", out.resolve("tour-beacon.png").toString()).redirectErrorStream(true).start();
+        assertTrue(grab.waitFor(30, TimeUnit.SECONDS));
+        pause((long)TourManager.BEACON_DURATION.toMillis() + 600);
+        if(fx(() -> TourManager.current().currentBeacon() != null)) {
+            problems.add(topic + ": the beacon was still there after it should have faded");
+        }
+        TourManager.appInFront = () -> false;
+        pause(1000);
+        if(fx(() -> TourManager.current().currentBox() != null || !TourManager.current().suspended())) {
+            problems.add(topic + ": the box stayed up with Ashigaru behind another app");
+        }
+        TourManager.appInFront = () -> true;
+        pause(1500);
+        if(fx(() -> TourManager.current().currentBox() == null)) {
+            problems.add(topic + ": the box did not come back with Ashigaru");
+        }
     }
 
     /** The text of the guided tour's note on the wizard screen on top */

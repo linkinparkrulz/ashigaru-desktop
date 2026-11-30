@@ -63,7 +63,7 @@ public final class WizardGuide {
                 case WATCH_ONLY -> "Choose Watch-only: it holds no keys, so nothing on this computer can spend from it.";
             };
             case "Seed length" -> kind == Kind.RESTORE ? "Choose the number of words your backup has."
-                    : "Choose 24 words for a new wallet.";
+                    : "Choose 12 or 24 words. 24 is the stronger choice for a new wallet.";
             case "Seed words" -> kind == Kind.RESTORE
                     ? "Type your words into the grid in order, or paste them all at once. Each word is checked against the BIP39 list, and the last "
                             + "one checks the whole phrase."

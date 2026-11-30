@@ -140,7 +140,7 @@ public final class GuidedTours {
     static List<TourManager.TourStep> shellSteps(Navigator nav) {
         List<TourManager.TourStep> steps = new ArrayList<>();
         steps.add(new TourManager.TourStep("walletSelector", "Current wallet",
-                "Switch between your loaded wallets from this dropdown. It stays here at all times."));
+                "Switch between your loaded wallets from this dropdown, at the top of the sidebar."));
         if(!nav.hasWallet()) {
             steps.add(new TourManager.TourStep("openWalletBtn", "Open a wallet",
                     "Load an existing wallet file from disk."));
@@ -152,7 +152,7 @@ public final class GuidedTours {
                     "Everything you can do to a wallet is in this menu: view its seed words, export or import labels, lock it, open another wallet, create or restore one, or delete it."));
         }
         steps.add(new TourManager.TourStep("connectionLabel", "Connection & network",
-                "Your connection status. Click it to connect or disconnect, request a new Tor identity, restart Tor, or see who learns what. The server, block height and network sit beside it."));
+                "Your connection status. Click it to connect or disconnect, request a new Tor identity, restart Tor, or see who learns what. The server, the coordinator (while a wallet can mix), the block height and the network sit beside it."));
         return steps;
     }
 
@@ -167,13 +167,15 @@ public final class GuidedTours {
                         "Your coins move down this line: Deposit, then Premix after a Tx0, then Postmix once mixed. Badbank holds Tx0 change, kept apart. Each account shows its balance; click one to open it.",
                         nav::showWallet),
                 new TourManager.TourStep("balanceLabel", "Your balance",
-                        "Your confirmed balance for the selected account, with its UTXO count and anything pending. The ring on the right shows how much of the whole wallet is private.",
+                        "Your confirmed balance for the selected account, with its UTXO count and anything pending. The ring on the right shows how much of the whole wallet is private: mixed coins in Postmix, not counting the change left over from "
+                                + "spending them, which is linked to that spend.",
                         nav::showWallet),
                 new TourManager.TourStep("receiveBtn", "Receive funds",
                         "Generate a fresh receive address and QR code to fund your wallet.",
                         nav::showWallet),
                 new TourManager.TourStep("mixSelectedBtn", "Mixing",
-                        "Select coins and preview a Tx0, which splits them into equal outputs ready to mix. Start Mixing and Mix To, at the bottom, drive mixing from there.",
+                        "Select coins and preview a Tx0, which splits them into equal outputs ready to mix. They then wait in Premix, where Start Mixing sends them "
+                                + "to mix. The Mixing tour in Tools → Guided Tour walks through it.",
                         nav::showWallet),
                 new TourManager.TourStep("generalPrefsBtn", "General settings",
                         "This is Settings. Under General you'll find the fee-rates source, block explorer and notification options.",
@@ -226,14 +228,24 @@ public final class GuidedTours {
 
     private static List<TourManager.TourStep> mixing(Navigator nav) {
         return List.of(
+                new TourManager.TourStep("walletSelector", "Choose the wallet",
+                        "Mixing starts from a wallet's Deposit account. Pick the wallet you want to mix here: it needs confirmed coins in Deposit.",
+                        nav::showWallet),
                 new TourManager.TourStep("accountButtonsBox", "Four accounts",
                         "Coins move down this line: Deposit, a Tx0 into Premix, mixes into Postmix. Badbank holds Tx0 change, kept apart from mixed coins.",
                         nav::showWallet),
                 new TourManager.TourStep("mixSelectedBtn", "Start with a Tx0",
                         "In Deposit, tick the coins to mix and press Preview Tx0. It splits them into equal outputs for a pool and shows the fees before anything is sent.",
                         () -> nav.showAccount(Account.DEPOSIT)),
+                new TourManager.TourStep("mixSelectedBtn", "Mix safely",
+                        "A Tx0 links every coin you tick, so tick only coins you don't mind being linked, such as coins from one source. Badbank is "
+                                + "Tx0 change and traceable: never spend it with other coins. Never spend mixed coins together with unmixed ones, and "
+                                + "spend as few mixed coins together as you can.",
+                        () -> nav.showAccount(Account.DEPOSIT)),
                 new TourManager.TourStep("startMixBtn", "Start Mixing",
-                        "Premix coins wait here for a mix. Start Mixing joins them to the coordinator. Keep Ashigaru open while they mix.",
+                        "Premix coins wait here for a mix. Start Mixing joins them to the coordinator. Your coins never leave your wallet: "
+                                + "Whirlpool is non-custodial, each mix is a transaction your wallet signs for its own coins, and the coordinator "
+                                + "cannot take or move them. Keep Ashigaru open while they mix.",
                         () -> nav.showAccount(Account.PREMIX)),
                 new TourManager.TourStep("mixToBtn", "Free remixes, then Mix To",
                         "Mixed coins land in Postmix. Leave them there with Ashigaru running and they keep remixing for free: every remix adds to "
@@ -265,8 +277,11 @@ public final class GuidedTours {
                 new TourManager.TourStep("swapBtn", "Swap to XMR",
                         "In Badbank, tick one coin and press Swap to XMR. A swap always takes the whole coin, with no change.",
                         () -> nav.showAccount(Account.BADBANK)),
-                new TourManager.TourStep("offersBox", "Choose an offer",
-                        "Enter the Monero address you are receiving to, then pick an offer. Review offer asks the maker for final terms over Tor, which takes a few minutes. Nothing is locked yet.",
+                new TourManager.TourStep("xmrAddressField", "Your Monero address",
+                        "Enter the Monero address you are receiving to. It stays here until you quit Ashigaru, and it is shown again for checking before you approve.",
+                        () -> nav.showTool(ToolsController.Tool.SWAPS)),
+                new TourManager.TourStep("offersTable", "Choose an offer",
+                        "Pick an offer. Review offer asks the maker for final terms over Tor, which takes a few minutes. Nothing is locked yet.",
                         () -> nav.showTool(ToolsController.Tool.SWAPS)),
                 new TourManager.TourStep("offersBox", "Review and approve",
                         "The review shows what you send and receive, the network fee and the maker's refund terms. Verify the address matches your receiving wallet address, then approve to publish your BTC lock.",
@@ -275,7 +290,7 @@ public final class GuidedTours {
                         "Every swap and where it stands. Keep Ashigaru running until a swap finishes: if the maker never completes, Ashigaru cancels it and refunds your BTC to Badbank.",
                         () -> nav.showTool(ToolsController.Tool.SWAPS)),
                 new TourManager.TourStep("swapLightLabel", "The swap light",
-                        "Shows whether the swap engine is running, and how many swaps are unfinished.",
+                        "Green while the swap engine runs. If a swap is unfinished while the engine is off, the light says how many and turns red. Hover over it for details.",
                         STAY)
         );
     }
@@ -312,8 +327,10 @@ public final class GuidedTours {
                         "Tries the server over Tor and shows what it said below. Restart Tor is beside it.", settings),
                 new TourManager.TourStep("connectionLabel", "Your connection",
                         "Click it to connect or disconnect, ask Tor for a new identity, or see who learns what.", nav::showWallet),
-                new TourManager.TourStep("serverLabel", "Server and block height",
-                        "The server you are on and the latest block it reports, green while connected.", STAY)
+                new TourManager.TourStep("serverLabel", "Your server",
+                        "The server you are on, green while connected.", STAY),
+                new TourManager.TourStep("blockHeightLabel", "Block height",
+                        "The latest block your server reports. It goes up about every ten minutes; if it stops, the server may be stuck.", STAY)
         );
     }
 }
