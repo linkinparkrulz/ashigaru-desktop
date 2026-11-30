@@ -110,6 +110,15 @@ public final class SwapCopy {
                 + "returning up to " + refundBtc + " BTC to " + refundPlace(source) + ", minus network fees.";
     }
 
+    /**
+     * How a refund happens, for the swap screen's "If the swap stalls" before cancelling is possible. A tester asked for it there: they had
+     * not been through a refund and the screen only said when cancelling would open.
+     */
+    public static String refundProcess(SwapSource source) {
+        return "Cancelling refunds your BTC to " + refundPlace(source) + ": Ashigaru publishes a cancel transaction, then the refund, minus network "
+                + "fees, while it is running. The refund must be published within " + refundWindow() + " of the cancel confirming.";
+    }
+
     /** Why Ashigaru has to stay open until a swap finishes */
     public static String keepRunning() {
         return "Keep Ashigaru running until the swap finishes. " + keepRunningDetail();

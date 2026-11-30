@@ -18,7 +18,7 @@
 
     <VBox GridPane.columnIndex="0" GridPane.rowIndex="0" spacing="6">
         <Label text="Swaps" styleClass="preferences-section-title" />
-        <Label text="Swap Badbank coins for XMR with eigenwallet makers, through Ashigaru's Tor only."
+        <Label text="Swap one Badbank coin, or Postmix change, for XMR with eigenwallet makers. Every connection goes over Tor."
                wrapText="true" minHeight="-Infinity" styleClass="preferences-section-subtitle" />
         <!-- What "experimental" means here, said once and where it cannot be missed -->
         <VBox styleClass="warning-box" spacing="5" maxWidth="Infinity">

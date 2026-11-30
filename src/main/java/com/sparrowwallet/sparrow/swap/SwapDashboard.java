@@ -67,8 +67,12 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
      * name Badbank: its coin came from there, and a refund goes back to a new Postmix change address.
      */
     static String forSource(Input in, String text) {
-        SwapSource source = in == null || in.details() == null ? SwapSource.BADBANK : in.details().source();
-        return SwapCopy.forSource(text, source);
+        return SwapCopy.forSource(text, source(in));
+    }
+
+    /** Where the swap's coin came from, and so where a refund goes */
+    static SwapSource source(Input in) {
+        return in == null || in.details() == null || in.details().source() == null ? SwapSource.BADBANK : in.details().source();
     }
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
 
@@ -368,7 +372,8 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
                 case LOCK_PUBLISH -> "Being sent to the swap’s lock transaction on Bitcoin.";
                 case LOCK_CONFIRM -> "In the swap’s lock transaction on Bitcoin. Nobody can spend it until the swap finishes or is cancelled.";
                 case MAKER_LOCK -> "Your BTC is locked on Bitcoin. The maker is locking its XMR on Monero.";
-                case MAKER_CONFIRM -> "Your BTC is locked on Bitcoin. The maker’s XMR is locked on Monero and waiting for confirmations.";
+                case MAKER_CONFIRM -> "Your BTC is locked on Bitcoin. The maker’s XMR is locked on Monero and waiting for confirmations. "
+                        + "Once it has them, the XMR is sent to your address and the BTC goes to the maker.";
                 case RELEASE -> "Your BTC is locked while Ashigaru releases its side, now that the XMR is safely locked.";
                 case CLAIM -> "The maker has the key to the BTC. Your XMR is being sent to your address.";
                 case REFUND_WAIT -> "Still locked on Bitcoin. It is not lost.";
@@ -399,14 +404,16 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
                     : "Automatic. The refund must be published within " + SwapCopy.about(timelock.remaining()) + ", and Ashigaru does this while it is running.";
         } else if(timelock != null && timelock.phase() == SwapTimelock.Phase.BEFORE_CANCEL) {
             position = 0.5 * (1 - Math.min(1d, (double)timelock.blocksLeft() / SwapTimelock.CANCEL_BLOCKS));
-            recovery = "If the maker does not complete, cancellation becomes available in " + SwapCopy.about(timelock.remaining()) + ". "
-                    + (stopped ? "Turn swaps on or reopen Ashigaru to resume the swap before then." : "Ashigaru then cancels and refunds for you while it is running.");
+            recovery = "If the maker does not finish, you can cancel in " + SwapCopy.about(timelock.remaining()) + ". "
+                    + (stopped ? "Turn swaps on or reopen Ashigaru to resume the swap before then. " : "") + SwapCopy.refundProcess(source(in));
         } else if(timelock != null && timelock.phase() == SwapTimelock.Phase.PUNISH) {
             recovery = "The refund window has passed. If the BTC was not refunded in time, the maker can take it.";
         } else if(timelock != null) {
             recovery = "Your refund is in. The maker’s deposit can be claimed once its short timelock expires, unless the maker withholds it.";
         } else {
-            recovery = "Cancellation opens " + SwapCopy.cancelAfter() + " after your lock confirms. The exact time appears here once it does.";
+            //No timelock reading yet: the engine reports one with each block once the lock has confirmed, so the countdown comes then
+            recovery = "If the maker does not finish, you can cancel " + SwapCopy.cancelAfter() + " after your BTC lock confirms. A countdown to that "
+                    + "time appears here once Ashigaru reads the lock’s block from the chain. " + SwapCopy.refundProcess(source(in));
         }
         return new Summary(btc, complete ? "XMR sent" : "XMR expected", xmr, address, funds, closing, recoveryTitle, recovery, position, cancelMark, ids);
     }

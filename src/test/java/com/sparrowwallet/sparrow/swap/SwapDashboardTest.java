@@ -66,8 +66,9 @@ class SwapDashboardTest {
         assertEquals("Keep open", d.summary().closing().label());
         assertEquals(Tone.WARN, d.summary().closing().tone());
         assertEquals("If the swap stalls", d.summary().recoveryTitle());
-        assertTrue(d.summary().recoveryText().contains("cancellation becomes available in about 2 h 10 min"), d.summary().recoveryText());
-        assertTrue(d.summary().recoveryText().contains("Ashigaru then cancels and refunds for you"));
+        assertTrue(d.summary().recoveryText().contains("you can cancel in about 2 h 10 min"), d.summary().recoveryText());
+        assertTrue(d.summary().recoveryText().contains("Cancelling refunds your BTC to Badbank: Ashigaru publishes a cancel transaction, then the refund"));
+        assertTrue(d.summary().recoveryText().contains("within about 24 hours of the cancel confirming"));
         assertTrue(d.summary().timeline() > 0 && d.summary().timeline() < 0.5, "part-way to the cancel marker");
         //Confirmations are labelled by the transaction they belong to
         assertEquals("Bitcoin lock transaction", d.now().facts().get(0).label());
@@ -92,8 +93,29 @@ class SwapDashboardTest {
     @Test
     void withoutTimelockDataRecoveryIsStatedPlainly() {
         SwapDashboard d = of(at(Step.LOCK_CONFIRM, null), null, true, null);
-        assertTrue(d.summary().recoveryText().startsWith("Cancellation opens about 5 hours after your lock confirms."));
+        String text = d.summary().recoveryText();
+        assertTrue(text.startsWith("If the maker does not finish, you can cancel about 5 hours after your BTC lock confirms."), text);
+        //A tester asked what "the exact time" was the time of: it is a countdown to when cancelling opens
+        assertTrue(text.contains("A countdown to that time appears here"), text);
+        assertTrue(text.contains("Cancelling refunds your BTC to Badbank") && text.contains("about 24 hours"), "and how a refund happens: " + text);
         assertNull(d.summary().timeline());
+    }
+
+    @Test
+    void aPostmixChangeSwapIsRefundedToPostmixChange() {
+        SwapDetails postmix = new SwapDetails(4_998_760, 1_240, 14_816_324_640_000L, 99_975, false, TERMS.xmrAddress(), "12D3KooW…b3f9",
+                SwapSource.POSTMIX_CHANGE, null, null);
+        String waiting = of(at(Step.LOCK_CONFIRM, null), null, true, postmix).summary().recoveryText();
+        assertTrue(waiting.contains("refunds your BTC to a new Postmix change address"), waiting);
+        assertFalse(waiting.contains("Badbank"), waiting);
+        String counting = of(at(Step.LOCK_CONFIRM, null), before(13), true, postmix).summary().recoveryText();
+        assertTrue(counting.contains("refunds your BTC to a new Postmix change address"), counting);
+    }
+
+    @Test
+    void whileTheMakersXmrConfirmsItSaysWhereEachGoes() {
+        String funds = of(at(Step.MAKER_CONFIRM, null), before(20), true, TERMS).summary().funds();
+        assertTrue(funds.endsWith("Once it has them, the XMR is sent to your address and the BTC goes to the maker."), funds);
     }
 
     @Test
