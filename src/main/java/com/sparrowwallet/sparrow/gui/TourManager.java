@@ -479,6 +479,18 @@ public class TourManager {
             control.setMinWidth(Region.USE_PREF_SIZE);
         }
 
+        //An action with three other controls (the count, Back or Skip, and Next or Done) is more than the card's width holds: "Open the
+        //wizard" was cut off. Then the action takes a row of its own, under the others and to the right, where the eye ends up.
+        Region actionRow = null;
+        if (step.action() != null && controls.size() > 3) {
+            Region action = controls.remove(controls.size() - 1);
+            Region actionSpacer = new Region();
+            HBox.setHgrow(actionSpacer, Priority.ALWAYS);
+            HBox row = new HBox(actionSpacer, action);
+            row.setAlignment(Pos.CENTER_RIGHT);
+            actionRow = row;
+        }
+
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox buttons = new HBox(8);
@@ -496,6 +508,9 @@ public class TourManager {
             content.getChildren().add(title);
         }
         content.getChildren().addAll(body, buttons);
+        if (actionRow != null) {
+            content.getChildren().add(actionRow);
+        }
         // The card is keyed by id rather than style class so its rules carry ID-level specificity,
         // which outranks any number of classes. A popup's content counts as a styleable descendant
         // of the node it is anchored to, so without this a broad rule in the anchor's own stylesheet

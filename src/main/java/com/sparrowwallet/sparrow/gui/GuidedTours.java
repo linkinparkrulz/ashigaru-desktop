@@ -210,7 +210,7 @@ public final class GuidedTours {
 
     private static List<TourManager.TourStep> restoreWallet(Navigator nav) {
         return List.of(openWizard(nav, WizardGuide.Kind.RESTORE,
-                "Restoring uses the same button as creating a wallet. Have your seed words and any passphrase to hand."));
+                "Restoring uses the same button as creating a wallet. Have your seed words and any passphrase on hand."));
     }
 
     private static List<TourManager.TourStep> watchOnly(Navigator nav) {
@@ -260,7 +260,7 @@ public final class GuidedTours {
                         "Ashigaru will not swap a coin larger than this.",
                         () -> nav.showSettings(PreferenceGroup.SWAPS)),
                 new TourManager.TourStep("nodeCard", "Monero nodes",
-                        "Your BTC is released only once these nodes see the maker's XMR locked. Check nodes tests them over Tor. Add your own node to trust only yours.",
+                        "Your BTC is released only once these nodes see the maker's XMR locked. “Check nodes” tests that these nodes are online over Tor. Add your own node to trust only yours.",
                         () -> nav.showSettings(PreferenceGroup.SWAPS)),
                 new TourManager.TourStep("swapBtn", "Swap to XMR",
                         "In Badbank, tick one coin and press Swap to XMR. A swap always takes the whole coin, with no change.",
@@ -303,7 +303,7 @@ public final class GuidedTours {
         Runnable settings = () -> nav.showSettings(PreferenceGroup.SERVER);
         return List.of(
                 new TourManager.TourStep("serverTypeSegmentedButton", "Public or private",
-                        "Every connection goes through Tor. A public server, including community Dojos from Dojo Bay, can see the addresses your wallets look up. Your own Electrum server keeps that to you.", settings),
+                        "Every connection goes through Tor. A public server, including community Dojos from Dojo Bay, can see the addresses your wallets look up. Your own Electrum server keeps that to yourself.", settings),
                 new TourManager.TourStep("publicElectrumServer", "A public server",
                         "Pick a server here, or Browse Dojo Bay for a community Dojo you trust.", settings),
                 new TourManager.TourStep("electrumHost", "Your own server",
