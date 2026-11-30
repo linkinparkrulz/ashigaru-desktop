@@ -456,7 +456,7 @@ public class SwapService implements SwapHost {
     static final String OFFLINE = "Off: Ashigaru is in offline mode. Swaps start when it goes online.";
 
     /** What the status says while swaps are on and nothing needs the engine */
-    static final String ON_DEMAND = "On. The swap engine runs while Swaps is open, or while a swap is running or unfinished.";
+    static final String ON_DEMAND = "Swaps on. The swap engine starts when Swaps is open, or while a swap is running or unfinished.";
 
     /** Whether the engine must not start: Ashigaru is in offline mode */
     static boolean blockedOffline(com.sparrowwallet.sparrow.Mode mode) {
@@ -737,7 +737,7 @@ public class SwapService implements SwapHost {
             engineStartedAt = System.currentTimeMillis();
             engineRoute = route;
             scheduleProxyRecheck();
-            status.set("On. Using " + nodeUse + ".");
+            status.set("Swap engine running. Using " + nodeUse + ".");
             appendLog("Swap engine running with " + nodeUse + " (ready in " + (System.currentTimeMillis() - startedAt) / 1000 + " s)");
             if(!resumed.isEmpty()) {
                 appendLog("Resumed unfinished swaps: " + String.join(", ", resumed));

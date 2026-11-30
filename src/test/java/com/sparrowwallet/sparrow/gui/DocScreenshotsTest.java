@@ -622,7 +622,7 @@ class DocScreenshotsTest {
             java.lang.reflect.Field status = com.sparrowwallet.sparrow.swap.SwapService.class.getDeclaredField("status");
             status.setAccessible(true);
             ((javafx.beans.property.ReadOnlyStringWrapper)status.get(com.sparrowwallet.sparrow.swap.SwapService.get()))
-                    .set("On. Using 2 public Monero nodes, which must agree before a swap releases your BTC.");
+                    .set("Swap engine running. Using 2 public Monero nodes, which must agree before a swap releases your BTC.");
         } catch(ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
