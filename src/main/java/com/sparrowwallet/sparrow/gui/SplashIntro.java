@@ -21,7 +21,8 @@ import javafx.util.Duration;
  * from below reads as the wings rising and falling.
  */
 public final class SplashIntro extends Transition {
-    static final Duration DURATION = Duration.millis(1800);
+    /** Long enough for two unhurried wingbeats on the way in, about three quarters of a second each, before it soars */
+    static final Duration DURATION = Duration.millis(2600);
     /** A moment for the window to appear before anything moves */
     static final Duration DELAY = Duration.millis(120);
 

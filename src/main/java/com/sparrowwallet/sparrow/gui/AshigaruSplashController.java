@@ -66,6 +66,7 @@ public class AshigaruSplashController implements Initializable {
     private Stage flight;
     /** The eagle with beating wings (the default), and the eagle while it flies within the splash's own window */
     private SplashEagleFrames beatingEagle;
+    private javafx.animation.Animation landedBeat;
     private Node inOrb;
     private boolean landed = true;
     private final List<Runnable> afterLanding = new ArrayList<>();
@@ -202,6 +203,19 @@ public class AshigaruSplashController implements Initializable {
             later.setOnFinished(e -> crossed.close());
             later.play();
         }
+        //A third wingbeat on the logo itself, then it has landed: the ring closes and the workspace opens only after it, so it is never cut short
+        if(beatingEagle != null && !stopped) {
+            landedBeat = beatingEagle.beatOn(logoEagle);
+            landedBeat.setOnFinished(e -> settle());
+            landedBeat.play();
+        } else {
+            settle();
+        }
+    }
+
+    /** The eagle is at rest on the logo */
+    private void settle() {
+        landedBeat = null;
         landed = true;
         List<Runnable> waiting = new ArrayList<>(afterLanding);
         afterLanding.clear();
@@ -269,6 +283,10 @@ public class AshigaruSplashController implements Initializable {
             stopped = true;
             if(intro != null) {
                 intro.skip();
+            }
+            if(landedBeat != null) {
+                landedBeat.stop();
+                logoEagle.setImage(beatingEagle.restImage());
             }
             if(inOrb != null) {
                 orb.getChildren().remove(inOrb);

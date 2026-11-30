@@ -11,7 +11,8 @@ import java.util.Locale;
 /**
  * The splash's eagle with its wings really beating. The frames are the logo's own silhouette in motion, from the tester's animation of the
  * logo: one full wingbeat, from the logo's pose, the lower wing sweeping down and the upper folding in, and back to the logo's pose. While
- * the eagle flaps it plays that beat, twice and faster than the clip; when it levels out to soar it is the logo's eagle itself, as it lands.
+ * the eagle flaps it plays that beat twice, faster than the clip; when it levels out to soar it is the logo's eagle itself, and once it has
+ * landed it beats its wings a third time, slower, on the logo.
  * {@link SplashIntro} moves it along the flight; this only chooses the frame.
  *
  * <p>The default. -Dashigaru.splash=classic (or ASHIGARU_SPLASH=classic) gives the earlier eagle, whose wingbeats were drawn by shortening
@@ -61,6 +62,11 @@ final class SplashEagleFrames {
         return view;
     }
 
+    /** The logo's eagle, at rest */
+    Image restImage() {
+        return rest;
+    }
+
     /** Where the intro is, from 0 to 1 */
     void show(double t) {
         int frame = frame(SplashIntro.flight(t));
@@ -70,6 +76,28 @@ final class SplashEagleFrames {
             view.setImage(image);
             shown = image;
         }
+    }
+
+    /** The third beat, in place once the eagle has landed: slower than in flight, as it settles on the logo */
+    static final javafx.util.Duration LANDED_BEAT = javafx.util.Duration.millis(1300);
+
+    /**
+     * One wingbeat on the logo itself, drawn in {@code eagle} (the splash's own eagle), which is back in the logo's pose when it ends. The
+     * frames still loading by then are left out.
+     */
+    javafx.animation.Animation beatOn(ImageView eagle) {
+        javafx.animation.Timeline beat = new javafx.animation.Timeline();
+        double step = LANDED_BEAT.toMillis() / FRAMES;
+        for(int i = 0; i < FRAMES; i++) {
+            Image frame = frames.get(i);
+            beat.getKeyFrames().add(new javafx.animation.KeyFrame(javafx.util.Duration.millis(i * step), e -> {
+                if(frame.getProgress() >= 1 && !frame.isError()) {
+                    eagle.setImage(frame);
+                }
+            }));
+        }
+        beat.getKeyFrames().add(new javafx.animation.KeyFrame(LANDED_BEAT, e -> eagle.setImage(rest)));
+        return beat;
     }
 
     /** The frame for a point in the flight, or -1 for the logo's own pose: before it sets off, and once it soars */
