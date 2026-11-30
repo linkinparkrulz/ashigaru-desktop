@@ -43,7 +43,7 @@ public final class SplashIntro extends Transition {
     private static final int BEATS = 3;
     private static final double BEAT_DEPTH = 0.42;
     /** Up to here it flaps (three beats of about a third of a second each); from here it soars */
-    private static final double FLAP_UNTIL = 0.6;
+    static final double FLAP_UNTIL = 0.6;
 
     private final Node circle;
     private final Node eagle;
@@ -119,7 +119,7 @@ public final class SplashIntro extends Transition {
         t = clamp(t);
         double c = easeOut(clamp(t / 0.4));
         //The eagle sets off just after the circle starts to show, and slows as it comes in to land
-        double u = clamp((t - 0.04) / 0.96);
+        double u = flight(t);
         double p = 1 - Math.pow(1 - u, 1.7);
         double q = 1 - p;
         double x = q * q * q * PATH[0] + 3 * q * q * p * PATH[2] + 3 * q * p * p * PATH[4] + p * p * p * PATH[6];
@@ -188,6 +188,11 @@ public final class SplashIntro extends Transition {
         } else {
             eagle.setEffect(null);
         }
+    }
+
+    /** How far through its flight the eagle is at time t, 0 to 1: it sets off just after the circle starts to show */
+    static double flight(double t) {
+        return clamp((clamp(t) - 0.04) / 0.96);
     }
 
     private static double easeOut(double x) {

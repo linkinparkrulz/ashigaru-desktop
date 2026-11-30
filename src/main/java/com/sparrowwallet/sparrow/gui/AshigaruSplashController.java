@@ -64,8 +64,8 @@ public class AshigaruSplashController implements Initializable {
     private SplashIntro intro;
     /** The see-through window the eagle crosses the screen in, from the corner to the logo; closed when it lands */
     private Stage flight;
-    /** The real-eagle splash's eagle, when it was chosen; and its eagle while it flies within the splash's own window */
-    private SplashRealEagle realEagle;
+    /** The eagle with beating wings (the default), and the eagle while it flies within the splash's own window */
+    private SplashEagleFrames beatingEagle;
     private Node inOrb;
     private boolean landed = true;
     private final List<Runnable> afterLanding = new ArrayList<>();
@@ -82,9 +82,9 @@ public class AshigaruSplashController implements Initializable {
         logoCircle.setOpacity(0);
         logoEagle.setOpacity(0);
         splashRoot.setAccessibleText("Ashigaru is starting");
-        //The real-eagle prototype's frames start loading now, before the window shows
-        if(SplashRealEagle.chosen()) {
-            realEagle = new SplashRealEagle(LOGO, logoEagle.getImage());
+        //Its frames start loading now, before the window shows
+        if(SplashEagleFrames.chosen()) {
+            beatingEagle = new SplashEagleFrames(LOGO, logoEagle.getImage());
         }
         EventManager.get().register(this);
     }
@@ -112,11 +112,11 @@ public class AshigaruSplashController implements Initializable {
         }
         if(intro == null) {
             //Within the splash's own window, from its corner
-            if(realEagle != null) {
-                Node real = flier();
-                orb.getChildren().add(real);
-                inOrb = real;
-                intro = intro(real, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
+            if(beatingEagle != null) {
+                Node eagle = flier();
+                orb.getChildren().add(eagle);
+                inOrb = eagle;
+                intro = intro(eagle, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
             } else {
                 logoEagle.setOpacity(1);
                 intro = intro(logoEagle, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
@@ -161,12 +161,12 @@ public class AshigaruSplashController implements Initializable {
     }
 
     /**
-     * The eagle that flies in: the logo's silhouette, or, with the real-eagle splash chosen (SplashRealEagle), the real eagle that becomes
-     * it as it lands. Either is the logo's width, so it lands exactly on the logo.
+     * The eagle that flies in: the logo's silhouette with its wings beating (SplashEagleFrames), or with -Dashigaru.splash=classic the
+     * still silhouette, its wingbeats drawn by SplashIntro. Either is the logo's width, so it lands exactly on the logo.
      */
     private Node flier() {
-        if(realEagle != null) {
-            return realEagle.node();
+        if(beatingEagle != null) {
+            return beatingEagle.node();
         }
         ImageView eagle = new ImageView(logoEagle.getImage());
         eagle.setFitWidth(LOGO);
@@ -178,10 +178,10 @@ public class AshigaruSplashController implements Initializable {
 
     private SplashIntro intro(Node eagle, double startX, double startY) {
         SplashIntro flight = new SplashIntro(logoCircle, eagle, LOGO, startX, startY);
-        if(realEagle != null) {
+        if(beatingEagle != null) {
             //Its own wings beat in the frames, and the frames follow the flight
             flight.setDrawnWingbeats(false);
-            flight.setOnProgress(realEagle::show);
+            flight.setOnProgress(beatingEagle::show);
         }
         return flight;
     }
@@ -193,7 +193,15 @@ public class AshigaruSplashController implements Initializable {
             orb.getChildren().remove(inOrb);
             inOrb = null;
         }
-        closeFlight();
+        //The window it crossed the screen in goes a moment later: closed at once, it went before the splash had drawn its own eagle, and the
+        //eagle blinked out for a frame as it landed. The two are in the same place, so for that moment they draw as one
+        Stage crossed = flight;
+        flight = null;
+        if(crossed != null) {
+            javafx.animation.PauseTransition later = new javafx.animation.PauseTransition(javafx.util.Duration.millis(150));
+            later.setOnFinished(e -> crossed.close());
+            later.play();
+        }
         landed = true;
         List<Runnable> waiting = new ArrayList<>(afterLanding);
         afterLanding.clear();

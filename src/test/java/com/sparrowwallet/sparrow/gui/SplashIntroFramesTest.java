@@ -59,9 +59,9 @@ class SplashIntroFramesTest {
     @Test
     void frames() throws Exception {
         System.setProperty("prism.order", "sw");
-        //SPLASH_VARIANT=real records the real-eagle prototype
+        //SPLASH_VARIANT=classic records the earlier eagle, with drawn wingbeats
         if(System.getenv("SPLASH_VARIANT") != null) {
-            System.setProperty(SplashRealEagle.PROPERTY, System.getenv("SPLASH_VARIANT"));
+            System.setProperty(SplashEagleFrames.PROPERTY, System.getenv("SPLASH_VARIANT"));
         }
         Files.createDirectories(out);
         Platform.startup(() -> {});
