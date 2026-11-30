@@ -125,6 +125,8 @@ public class TourManager {
     private Region beaconRing;
     private javafx.animation.Timeline beacon;
     static final Duration BEACON_DURATION = Duration.millis(2000);
+    /** How far outside the control the ring starts, sweeping in, and how far each pulse takes it out again, in pixels */
+    private static final double BEACON_START = 36, BEACON_PULSE = 8;
 
     /** The tour last started, or null; for tests */
     static TourManager current() {
@@ -685,19 +687,19 @@ public class TourManager {
             ring.resizeRelocate(bounds.getMinX() - out, bounds.getMinY() - out, bounds.getWidth() + 2 * out, bounds.getHeight() + 2 * out);
         };
         grow.addListener((obs, was, now) -> place.run());
-        grow.set(18);
+        grow.set(BEACON_START);
         place.run();
         layer.getChildren().add(ring);
         beaconRing = ring;
 
         javafx.animation.Interpolator ease = javafx.animation.Interpolator.EASE_BOTH;
         beacon = new javafx.animation.Timeline(
-                new javafx.animation.KeyFrame(Duration.ZERO, new javafx.animation.KeyValue(grow, 18), new javafx.animation.KeyValue(ring.opacityProperty(), 0)),
+                new javafx.animation.KeyFrame(Duration.ZERO, new javafx.animation.KeyValue(grow, BEACON_START), new javafx.animation.KeyValue(ring.opacityProperty(), 0)),
                 new javafx.animation.KeyFrame(Duration.millis(320), new javafx.animation.KeyValue(grow, 0, javafx.animation.Interpolator.EASE_OUT),
                         new javafx.animation.KeyValue(ring.opacityProperty(), 1, javafx.animation.Interpolator.EASE_OUT)),
-                new javafx.animation.KeyFrame(Duration.millis(570), new javafx.animation.KeyValue(grow, 6, ease)),
+                new javafx.animation.KeyFrame(Duration.millis(570), new javafx.animation.KeyValue(grow, BEACON_PULSE, ease)),
                 new javafx.animation.KeyFrame(Duration.millis(820), new javafx.animation.KeyValue(grow, 0, ease)),
-                new javafx.animation.KeyFrame(Duration.millis(1070), new javafx.animation.KeyValue(grow, 6, ease)),
+                new javafx.animation.KeyFrame(Duration.millis(1070), new javafx.animation.KeyValue(grow, BEACON_PULSE, ease)),
                 new javafx.animation.KeyFrame(Duration.millis(1320), new javafx.animation.KeyValue(grow, 0, ease),
                         new javafx.animation.KeyValue(ring.opacityProperty(), 1)),
                 new javafx.animation.KeyFrame(BEACON_DURATION, new javafx.animation.KeyValue(ring.opacityProperty(), 0, ease)));

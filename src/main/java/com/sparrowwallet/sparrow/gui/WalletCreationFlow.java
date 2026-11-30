@@ -193,7 +193,8 @@ public class WalletCreationFlow {
 
     /** A Back button for a wizard screen, at the left of its buttons */
     private static ButtonType backButton() {
-        return new ButtonType("Back", ButtonBar.ButtonData.BACK_PREVIOUS);
+        //LEFT, not BACK_PREVIOUS: on Linux the button bar puts BACK_PREVIOUS after Cancel, at the far right
+        return new ButtonType("Back", ButtonBar.ButtonData.LEFT);
     }
 
     /** Entry point — call from the JavaFX UI thread. Name, then type, then that type's screens; Back steps to the screen before. */
