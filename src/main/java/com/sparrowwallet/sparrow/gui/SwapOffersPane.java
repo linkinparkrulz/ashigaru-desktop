@@ -158,6 +158,16 @@ public class SwapOffersPane extends VBox {
         return addressField.getText() == null ? "" : addressField.getText().trim();
     }
 
+    /** Fills the address in, e.g. with the one typed earlier in this run when the screen is opened again */
+    public void setAddress(String address) {
+        addressField.setText(address == null ? "" : address);
+    }
+
+    /** Called with the trimmed address whenever it is edited */
+    public void setOnAddressChanged(java.util.function.Consumer<String> onAddressChanged) {
+        addressField.textProperty().addListener((observable, was, now) -> onAddressChanged.accept(getAddress()));
+    }
+
     /** The notice above the table as it is now, or an empty text */
     public String getMessage() {
         return message.isVisible() ? message.getText() : "";
@@ -189,7 +199,7 @@ public class SwapOffersPane extends VBox {
         }
     }
 
-    /** Draws what it is given, keeping the address, the sort and which offers are expanded */
+    /** Draws what it is given, keeping the address (kept for the whole run by SwapService), the sort and which offers are expanded */
     public void show(State state) {
         this.state = state;
         renderNotice();

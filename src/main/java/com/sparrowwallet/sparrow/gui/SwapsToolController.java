@@ -156,6 +156,10 @@ public class SwapsToolController implements Initializable {
                 onRefresh();
             }
         });
+        //The address typed earlier in this run is still there: only the offers need finding again. Kept by the service, written back on each
+        //edit; a plain listener, so the service holds nothing of this screen once it is closed
+        offersPane.setAddress(service.xmrAddressProperty().get());
+        offersPane.setOnAddressChanged(address -> service.xmrAddressProperty().set(address));
         offersBox.getChildren().add(offersPane);
         offersView.managedProperty().bind(offersView.visibleProperty());
         mainView.managedProperty().bind(mainView.visibleProperty());

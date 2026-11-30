@@ -91,6 +91,11 @@ public class SwapService implements SwapHost {
     private final ReadOnlyBooleanWrapper running = new ReadOnlyBooleanWrapper(false);
     private final ReadOnlyStringWrapper status = new ReadOnlyStringWrapper("Off.");
     private final ReadOnlyObjectWrapper<Coin> coin = new ReadOnlyObjectWrapper<>();
+    /**
+     * The receiving XMR address last typed on the Swaps screen, so it is still there when the screen is opened again (each opening builds
+     * the screen anew). Kept for this run of Ashigaru only, and deliberately never saved: nothing of the user's Monero address stays on disk.
+     */
+    private final javafx.beans.property.StringProperty xmrAddress = new javafx.beans.property.SimpleStringProperty("");
     //The swap being set up: the only one Ashigaru answers wallet requests for
     private WalletSwapHost activeHost;
     private final Set<String> runningSwaps = ConcurrentHashMap.newKeySet();
@@ -258,6 +263,11 @@ public class SwapService implements SwapHost {
 
     public ReadOnlyObjectProperty<Coin> coinProperty() {
         return coin.getReadOnlyProperty();
+    }
+
+    /** The receiving XMR address for this run of Ashigaru, as last typed: see the field's note */
+    public javafx.beans.property.StringProperty xmrAddressProperty() {
+        return xmrAddress;
     }
 
     /**

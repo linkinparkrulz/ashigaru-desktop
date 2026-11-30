@@ -714,6 +714,23 @@ class DocScreenshotsTest {
             return null;
         }));
 
+        //A tester had to type the receiving address again each time Swaps was opened: it is kept for the session now
+        fx(() -> {
+            AshigaruGui.get().getMainController().openTool(ToolsController.Tool.TOUR);
+            return null;
+        });
+        pause(1000);
+        fx(() -> {
+            AshigaruGui.get().getMainController().openTool(ToolsController.Tool.SWAPS);
+            return null;
+        });
+        pause(1500);
+        String kept = fx(() -> find(SwapOffersPane.class).getAddress());
+        if(!ADDRESS.equals(kept)) {
+            failures.add("the receiving XMR address was not kept when Swaps was opened again: \"" + kept + "\"");
+        }
+        step("swap-address-kept", () -> {});
+
         step("swap-progress", () -> {}, () -> fx(() -> {
             setSwapStatus();
             SwapDashboardPane dashboard = find(SwapDashboardPane.class);
