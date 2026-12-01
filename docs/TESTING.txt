@@ -1,6 +1,7 @@
 ====================================================================
  ASHIGARU DESKTOP - TESTING CHECKLIST
- Release: 1.4.5  (branch v1.4.5)
+ Release: 1.4.5  (branch v1.4.5), plus the ux/phase-5-copy-continuity
+ branch: sections 25 to 33
 ====================================================================
 
 HOW TO USE
@@ -8,7 +9,9 @@ HOW TO USE
   - Most items need Tor + a live Electrum/Dojo connection on MAINNET.
   - The passphrase-warning and discovery tests need a real wallet
     that already has on-chain history.
-  - This is a MANUAL checklist - no automated tests were added.
+  - This is the MANUAL checklist: what needs a person, live Tor, real
+    servers or real funds. Much else is checked by machine (see NOTES at
+    the end), so spend the time here.
   - Mark each item [x] pass / [!] fail (add a note).
 
 
@@ -295,6 +298,10 @@ HOW TO USE
 --------------------------------------------------------------------
  16. SPLASH / STARTUP PROGRESS                            (new in 1.4.5)
 --------------------------------------------------------------------
+  SUPERSEDED by section 25: the splash is now the round logo with a
+  ring, with no title, step lines, status line or bar. Only the last
+  three items below (Tor failure, offline mode, no errors in Logs) still
+  apply, and section 25 restates them for the new splash.
   [ ] Splash title renders in Nikkyou Sans, not the system font.
       A wrong family name falls back silently, so check the shape.
   [ ] Cold start with Tor: the bar advances with a visible bootstrap
@@ -490,16 +497,202 @@ HOW TO USE
   [ ] With Tor on, ashigaru.log shows the lookup going to the
       paynym25chf...onion host, NOT https://paynym.rs.
 
+
+--------------------------------------------------------------------
+ 25. SPLASH: THE LOGO, THE EAGLE AND THE RING       (ux/phase-5 branch)
+--------------------------------------------------------------------
+  [ ] The splash is the round logo alone, about 420 px across, with
+      the desktop showing around it: no rectangle, no title, no bar.
+  [ ] The eagle flies in from the screen's BOTTOM-RIGHT corner, head
+      first. It beats its wings twice on the way (the logo's own
+      silhouette: lower wing down, upper wing folding in), soars, and
+      lands exactly on the logo.
+  [ ] STRONG CHECK: no blink as it lands. Watch the landing a few
+      times: the eagle must never vanish for a frame.
+  [ ] Once landed it beats its wings a third time, more slowly, on the
+      logo, and settles in the logo's pose.
+  [ ] The ring: Tor's sector (top) pulses while Tor starts and stays
+      lit once ready; the server's does the same while it connects.
+      When startup is done the last sector sweeps round, the gaps
+      close, and the circle is whole. Only then does the main window
+      open, and never before the third wingbeat has finished.
+  [ ] The ring turns slowly the whole time, and its red is the logo's
+      red (no brighter or pinker than the circle).
+  [ ] Offline mode: Tor and server sectors are grey, and the circle
+      still closes and the workspace opens.
+  [ ] Break Tor deliberately: Tor's sector turns amber, and a card under
+      the logo gives the reason with "Open without waiting" and "Retry
+      Tor". Both work.
+  [ ] Launch with -Dashigaru.splash=classic: the earlier eagle, whose
+      wingbeats are drawn by squashing it, with no third beat.
+  [ ] Linux: the splash is see-through like on macOS (no black square).
+      Launch with -Dprism.order=es2: a plain dark square instead.
+  [ ] No splash errors in Tools -> Logs after the main window opens.
+
+
+--------------------------------------------------------------------
+ 26. GUIDED TOURS                                   (ux/phase-5 branch)
+--------------------------------------------------------------------
+  [ ] Tools -> Guided Tour lists topics as cards. Each topic opens the
+      screens it talks about (Settings pages, accounts, Swaps) by
+      itself: no box ever points at nothing.
+  [ ] When each box opens, a bright GREEN ring sweeps in onto the
+      control, pulses twice and fades in about two seconds. The red
+      highlight stays.
+  [ ] STRONG CHECK (macOS especially): with a tour open, switch to
+      another app, and to another desktop/Space. The box disappears
+      within about half a second and is NOT shown over other apps.
+      Back in Ashigaru, it returns with the green pulse. Same when the
+      window is minimised and restored.
+  [ ] Starting a second tour ends the first: never two boxes at once.
+  [ ] After a tour ends (Done or Skip), nothing is left highlighted.
+  [ ] Mixing tour: starts at the wallet selector; has "Mix safely";
+      Start Mixing says your coins never leave your wallet.
+  [ ] Swaps tour: "Your Monero address" points at the address field,
+      "Choose an offer" at the offers list.
+  [ ] Server tour: "Your server" and "Block height" point at their own
+      lights in the top bar.
+  [ ] The watch-only tour's last step: "Open the wizard" is on its own
+      row and shows in full.
+
+
+--------------------------------------------------------------------
+ 27. GUIDED WIZARD (NEW / RESTORE)                  (ux/phase-5 branch)
+--------------------------------------------------------------------
+  [ ] From the Create, Restore and Watch-only tours, "Open the wizard"
+      opens the real wizard, and each screen carries the tour's note
+      under its title ("GUIDED TOUR - CREATE A NEW WALLET" etc.).
+  [ ] Opened normally (not from a tour), the screens have no notes.
+  [ ] Back: on "Choose wallet type", "Seed length" and "Watch-only
+      wallet". Pick Watch-only, press Back, change your mind: you are
+      on the type screen again, and Back once more shows the name you
+      typed. Back sits on the LEFT, apart from Cancel.
+  [ ] The seed length note offers 12 or 24 words.
+  [ ] The dice passphrase screens work start to finish.
+
+
+--------------------------------------------------------------------
+ 28. SWAPS: SETTINGS AND NODES                      (ux/phase-5 branch)
+--------------------------------------------------------------------
+  [ ] Settings -> Swaps subtitle: "Swap one Badbank coin, or Postmix
+      change, for XMR with eigenwallet makers. Every connection goes
+      over Tor."
+  [ ] Turning swaps on adds Swap to XMR to Badbank (and Postmix
+      change) and Swaps to Tools. Status reads "Swaps on. The swap
+      engine starts when Swaps is open, ..." while it waits, and "Swap
+      engine running. Using N public Monero nodes, ..." while it runs.
+  [ ] With swaps on, the node list is locked. "Edit nodes" turns swaps
+      off and unlocks it, except while a swap is running.
+  [ ] "Check nodes" works with swaps ON or OFF, without the Swaps
+      screen open. Each row shows "online - block N" or "no answer",
+      and the note names any node that did not answer.
+  [ ] STRONG CHECK: the block heights it shows agree with a Monero
+      block explorer (to within a block or two).
+  [ ] In offline mode or with Tor down, Check nodes says so instead.
+
+
+--------------------------------------------------------------------
+ 29. SWAPS: BADBANK AND POSTMIX CHANGE              (ux/phase-5 branch)
+--------------------------------------------------------------------
+  Real funds. Start with the smallest coin you have.
+  [ ] Badbank: tick one coin, press Swap to XMR: the Swaps screen opens
+      with that coin chosen. One whole coin only, no change.
+  [ ] Postmix: only CHANGE from your own spends can be swapped; a
+      mixed coin (from a mix) is refused, in the button and on the
+      Swaps screen. The screen says "One whole coin. If the swap
+      fails, the refund returns to Postmix change."
+  [ ] Starting a swap labels its refund address "Swap refund" (in
+      Badbank, or a NEW Postmix change address for Postmix change)
+      and freezes the coin until the swap ends.
+  [ ] STRONG CHECK: a refunded coin is never offered to Whirlpool, and
+      never sent to Badbank when it came from Postmix change.
+  [ ] A completed swap: the XMR arrives at the address given.
+
+
+--------------------------------------------------------------------
+ 30. SWAPS: THE ENGINE AND YOUR SERVER              (ux/phase-5 branch)
+--------------------------------------------------------------------
+  [ ] Your own Electrum server at an .onion with SSL: swaps start (no
+      "invalid peer certificate" / CaUsedAsEndEntity).
+  [ ] Your own self-signed SSL server on clearnet or your network:
+      after Ashigaru's wallet has connected to it once, swaps start too.
+  [ ] The server alias in Settings -> Server survives a restart (it
+      used to come back as tcp://<address>).
+  [ ] Close and reopen the Swaps screen quickly, several times: never
+      "...main.keys is opened by another wallet program".
+  [ ] Run a second copy of Ashigaru with swaps on: the second says
+      plainly that the swap engine's Monero wallet is open in another
+      copy of Ashigaru.
+
+
+--------------------------------------------------------------------
+ 31. SWAPS SCREEN                                   (ux/phase-5 branch)
+--------------------------------------------------------------------
+  [ ] Header: "Swap one Badbank coin, or Postmix change, for XMR. Every
+      connection goes over Tor."
+  [ ] While makers are found: a stage, a bar and the time so far
+      ("Finding makers through Tor", then "N offers so far"; "Still
+      looking for makers" after 3 minutes with none).
+  [ ] The receiving XMR address stays filled in when Swaps is closed
+      and reopened, and after a swap starts.
+  [ ] STRONG CHECK: quit and restart Ashigaru: the address box is
+      EMPTY, and the address appears nowhere in the config file.
+  [ ] Review: the destination check reads "Verify this address matches
+      your receiving wallet address"; one Next only on the terms.
+  [ ] Dashboard during a swap: "Where your funds are" says where the
+      XMR and BTC go once confirmed; "If the swap stalls" gives the
+      cancel countdown (or says one appears once the lock's block is
+      read) and how a refund works, within about 24 hours.
+
+
+--------------------------------------------------------------------
+ 32. WALLET                                         (ux/phase-5 branch)
+--------------------------------------------------------------------
+  [ ] Refresh: its tooltip says it searches 1,000 unused addresses past
+      the last one used, and a wallet with a gap in its addresses finds
+      the coins beyond it.
+  [ ] The privacy ring: hovering it (or PRIVATE in its legend) explains
+      that Private is mixed coins only, which is why it can be less
+      than Postmix's balance.
+  [ ] PayNym avatars (beside the wallet name, and on incoming BIP47
+      transactions) are sharp: no jagged edges or missing thin lines,
+      on an ordinary screen and on a Retina/HiDPI one.
+
+
+--------------------------------------------------------------------
+ 33. LINUX RENDERING                                (ux/phase-5 branch)
+--------------------------------------------------------------------
+  Linux now draws with JavaFX's software renderer by default.
+  [ ] Scrolling long transaction lists, the tours and the Swaps screen
+      stay smooth.
+  [ ] CPU use at idle is reasonable (compare with -Dprism.order=es2).
+  [ ] No black boxes on pressed/hovered buttons or updated labels.
+
+
 --------------------------------------------------------------------
  NOTES
 --------------------------------------------------------------------
   - Needs Tor + a mainnet wallet with real history for the passphrase
-    and discovery items.
-  - Manual testing only; no automated tests on this branch, EXCEPT:
-    WhirlpoolServicesTest (src/test/.../whirlpool/) now covers the
-    closeWallet() engine-cleanup logic exercised in section 12 above
-    via `./gradlew test`. Sections 12's UI-facing items still need
-    manual verification - the button-recovery behavior is FXML-bound
-    and not covered by that automated test.
+    and discovery items, and real funds for sections 29 and 31.
+  - Checked by machine, so not repeated here in full:
+      ./gradlew test (CI runs it on every pull request): about 570
+        tests, including the swap rules (Postmix change, refunds,
+        freezing), offer finding, the engine's server certificates,
+        Check nodes, the scan gap limit, the splash and ring timings,
+        the wingbeat frames, the tours' content and the wizard notes.
+      DocScreenshotsTest (on demand, under a virtual display):
+        DOC_SCREENSHOTS=/tmp/shots xvfb-run -a -s "-screen 0 1280x800x24" \
+          ./gradlew :test --tests '*DocScreenshotsTest*'
+        walks every guided tour step by step and fails if a box points
+        at nothing; checks the green beacon, the box hiding while
+        Ashigaru is behind another app, the wizard's Back, and the XMR
+        address kept for the session.
+      SwapScreenshotsTest (SWAP_SCREENSHOTS=<folder>): every swap
+        screen state.
+      The swap engine's Rust tests and clippy, in CI (swap-engine.yaml),
+        including the Monero wallet-lock wait.
+    What they cannot check: real Tor, real servers, real makers and
+    funds, macOS and Windows behaviour, and how it looks and feels.
+    That is this checklist.
 
 ====================================================================
