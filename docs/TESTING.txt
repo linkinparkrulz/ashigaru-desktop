@@ -525,8 +525,9 @@ HOW TO USE
       Tor". Both work.
   [ ] Launch with -Dashigaru.splash=classic: the earlier eagle, whose
       wingbeats are drawn by squashing it, with no third beat.
-  [ ] Linux: the splash is see-through like on macOS (no black square).
-      Launch with -Dprism.order=es2: a plain dark square instead.
+  [ ] Linux: the logo sits on a plain dark square (the graphics-card
+      renderer cannot draw a see-through window). With -Dprism.order=sw
+      it is see-through like on macOS, at a CPU cost (section 33).
   [ ] No splash errors in Tools -> Logs after the main window opens.
 
 
@@ -662,11 +663,16 @@ HOW TO USE
 --------------------------------------------------------------------
  33. LINUX RENDERING                                (ux/phase-5 branch)
 --------------------------------------------------------------------
-  Linux now draws with JavaFX's software renderer by default.
+  Linux draws with the graphics card again, as in package 113. Package
+  117 forced JavaFX's software renderer, and it held a CPU core at 100%
+  on the wallet view.
+  [ ] STRONG CHECK: CPU with the wallet view open and idle (mixing
+      badges spinning, swaps on or off) is as low as package 113's.
   [ ] Scrolling long transaction lists, the tours and the Swaps screen
       stay smooth.
-  [ ] CPU use at idle is reasonable (compare with -Dprism.order=es2).
   [ ] No black boxes on pressed/hovered buttons or updated labels.
+  [ ] Launching with -Dprism.order=sw still works (see-through splash),
+      and costs more CPU: it is an opt-in.
 
 
 --------------------------------------------------------------------

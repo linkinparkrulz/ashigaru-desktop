@@ -31,19 +31,15 @@ public class AshigaruTerminal {
     private static Instance instance;
 
     public static void main(String[] argv) {
-        //On Linux, JavaFX draws with the software renderer. Its graphics-card renderer (OpenGL) cannot draw a see-through window: the clear
-        //parts come out black, so the splash (the round logo in a see-through window) showed as a black square. The OpenGL renderer also left
-        //changed controls as black boxes on some drivers (a pressed or hovered button, a label whose text was updated). Both properties are
-        //read when the toolkit starts, so they are set before then; -Dprism.order=es2 on the command line chooses the graphics card again.
-        if(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
-            if(System.getProperty("prism.order") == null) {
-                System.setProperty("prism.order", "sw");
-            }
-            //With the graphics card chosen, its black boxes are avoided by repainting the whole window each frame, as before. The software
-            //renderer does not need that, and repainting everything each frame would cost it the most. -Dprism.dirtyopts sets it either way.
-            if(!"sw".equals(System.getProperty("prism.order")) && System.getProperty("prism.dirtyopts") == null) {
-                System.setProperty("prism.dirtyopts", "false");
-            }
+        //On some Linux graphics drivers JavaFX's partial repaints leave changed controls as black boxes (a pressed or hovered button, a
+        //label whose text was updated). Repainting the whole window each frame avoids it at little cost on the graphics card. Read when the
+        //toolkit starts, so it must be set before then; -Dprism.dirtyopts=true on the command line restores the default.
+        //Linux draws with the graphics card, JavaFX's default. Forcing its software renderer (so the round splash could be see-through)
+        //cost a full CPU core on the wallet view, with its shadows and spinning mix badges, and was undone. -Dprism.order=sw still
+        //chooses it; partial repaints stay on for it, as whole-window ones would cost it the most.
+        if(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux") && System.getProperty("prism.dirtyopts") == null
+                && !"sw".equals(System.getProperty("prism.order"))) {
+            System.setProperty("prism.dirtyopts", "false");
         }
 
         Args args = new Args();
