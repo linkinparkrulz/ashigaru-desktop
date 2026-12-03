@@ -1274,6 +1274,7 @@ public class AppServices {
                             try {
                                 copy.decrypt(key);
                             } catch(Exception e) {
+                                copy.clearPrivate();
                                 key.clear();
                                 encryptionFullKey.clear();
                                 password.get().clear();
@@ -1282,6 +1283,8 @@ public class AppServices {
                             }
                             //The request goes through Tor off the JavaFX thread; the keys are cleared once it is done, whatever the outcome
                             sendLoginInBackground("LNURL-auth", () -> lnurlAuth.sendResponse(copy), () -> {
+                                        //The decrypted copy holds the seed: wipe it along with the keys
+                                        copy.clearPrivate();
                                         key.clear();
                                         encryptionFullKey.clear();
                                         password.get().clear();

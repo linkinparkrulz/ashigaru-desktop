@@ -159,8 +159,12 @@ public class LnurlAuth {
     private URL getReturnURL(Wallet wallet) {
         try {
             ECKey linkingKey = deriveLinkingKey(wallet);
-            byte[] signature = getSignature(linkingKey);
-            return new URL(url.toString() + "&sig=" + Utils.bytesToHex(signature) + "&key=" + Utils.bytesToHex(linkingKey.getPubKey()));
+            try {
+                byte[] signature = getSignature(linkingKey);
+                return new URL(url.toString() + "&sig=" + Utils.bytesToHex(signature) + "&key=" + Utils.bytesToHex(linkingKey.getPubKey()));
+            } finally {
+                linkingKey.clear();
+            }
         } catch(MalformedURLException e) {
             throw new IllegalStateException("Malformed return URL", e);
         }
@@ -175,10 +179,14 @@ public class LnurlAuth {
             throw new IllegalArgumentException("Wallet must be decrypted.");
         }
 
+        ExtendedKey masterPrivateKey = null;
+        ECKey hashingKey = null;
+        byte[] hashingKeyBytes = null;
         try {
-            ExtendedKey masterPrivateKey = wallet.getKeystores().get(0).getExtendedMasterPrivateKey();
-            ECKey hashingKey = masterPrivateKey.getKey(List.of(LNURL_PURPOSE, ChildNumber.ZERO));
-            byte[] hash = getHmacSha256Hash(hashingKey.getPrivKeyBytes(), getDomain());
+            masterPrivateKey = wallet.getKeystores().get(0).getExtendedMasterPrivateKey();
+            hashingKey = masterPrivateKey.getKey(List.of(LNURL_PURPOSE, ChildNumber.ZERO));
+            hashingKeyBytes = hashingKey.getPrivKeyBytes();
+            byte[] hash = getHmacSha256Hash(hashingKeyBytes, getDomain());
             List<ChildNumber> pathIndexes = IntStream.range(0, 4).mapToLong(i -> ByteBuffer.wrap(hash, i * 4, 4).getInt() & 0xFFFFFFFFL)
                     .mapToObj(i -> new ChildNumber((int)i)).collect(Collectors.toList());
 
@@ -188,6 +196,17 @@ public class LnurlAuth {
             return masterPrivateKey.getKey(derivationPath);
         } catch(Exception e) {
             throw new IllegalStateException("Could not determine linking key", e);
+        } finally {
+            //Only the linking key leaves here: the master key, the hashing key and its bytes are dropped
+            if(hashingKeyBytes != null) {
+                java.util.Arrays.fill(hashingKeyBytes, (byte)0);
+            }
+            if(hashingKey != null) {
+                hashingKey.clear();
+            }
+            if(masterPrivateKey != null) {
+                masterPrivateKey.getKey().clear();
+            }
         }
     }
 
