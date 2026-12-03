@@ -42,7 +42,7 @@ git ls-files | grep -E '\.(so|dylib|dll|exe)$' | xargs sha256sum
 | `drongo/src/main/resources/native/windows/x64/libsecp256k1-0.dll` | libsecp256k1 | sparrowwallet/drongo `13059eb` | `440644944b12373a07954eeb032bbe8e3cae34c78aeda7bdc9ed3650f59a657d` |
 
 These are the only native libraries, executables or archives of native code committed to the repository (the Gradle
-wrapper jars, `gradle/wrapper/gradle-wrapper.jar` and `drongo/gradle/wrapper/gradle-wrapper.jar`, are build tooling, not
+wrapper jar, `gradle/wrapper/gradle-wrapper.jar`, is build tooling, not
 application code). Earlier versions of this file listed other prebuilt binaries; they were deleted from the repository, with their Java wrappers,
 in commit `1f76008` ("Prune unused native binaries, assets, and legacy Sparrow dependencies"), which is part of
 [PR #38](https://github.com/linkinparkrulz/ashigaru-desktop/pull/38) (`ux/phase-5-copy-continuity`), and none remains.

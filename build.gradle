@@ -135,14 +135,6 @@ compileJava {
     }
 }
 
-processResources {
-    doLast {
-        delete fileTree("$buildDir/resources/main/native").matching {
-            exclude "${osName}/${osArch}/**"
-        }
-    }
-}
-
 test {
     useJUnitPlatform()
     jvmArgs = ["--add-opens=java.base/java.io=ALL-UNNAMED", "--add-opens=java.base/java.io=com.google.gson"]
@@ -420,9 +412,6 @@ extraJavaModuleInfo {
         requires('javafx.controls')
         requires('javafx.graphics')
     }
-    module('jeromq-0.5.0.jar', 'jeromq', '0.5.0') {
-        exports('org.zeromq')
-    }
     module('json-simple-1.1.1.jar', 'json.simple', '1.1.1') {
         exports('org.json.simple')
         exports('org.json.simple.parser')
@@ -504,10 +493,6 @@ extraJavaModuleInfo {
         exports('com.sparrowwallet.nightjar.stomp')
         exports('com.sparrowwallet.nightjar.tor')
     }
-    module('throwing-supplier-1.0.3.jar', 'zeroleak.throwingsupplier', '1.0.3') {
-        exports('com.zeroleak.throwingsupplier')
-    }
-    module('jnacl-1.0.0.jar', 'eu.neilalexander.jnacl', '1.0.0')
     module('jcommander-1.81.jar', 'com.beust.jcommander', '1.81') {
         exports('com.beust.jcommander')
     }

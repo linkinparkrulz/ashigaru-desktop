@@ -61,6 +61,5 @@ extraJavaModuleInfo {
         exports('org.json.simple')
         exports('org.json.simple.parser')
     }
-    module('jnacl-1.0.0.jar', 'eu.neilalexander.jnacl', '1.0.0')
     module('jsr305-3.0.2.jar', 'com.google.code.findbugs.jsr305', '3.0.2')
 }
