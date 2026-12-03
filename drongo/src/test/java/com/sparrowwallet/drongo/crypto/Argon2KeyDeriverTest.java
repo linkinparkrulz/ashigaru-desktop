@@ -14,7 +14,7 @@ public class Argon2KeyDeriverTest {
 
         Argon2KeyDeriver.Argon2Parameters testParams = Argon2KeyDeriver.TEST_PARAMETERS;
         byte[] salt = new byte[testParams.saltLength];
-        Argon2KeyDeriver keyDeriver = new Argon2KeyDeriver(salt);
+        Argon2KeyDeriver keyDeriver = new Argon2KeyDeriver(testParams, salt);
         Key key = keyDeriver.deriveKey(password);
 
         String hex = Utils.bytesToHex(key.getKeyBytes());
@@ -48,6 +48,34 @@ public class Argon2KeyDeriverTest {
         String decryptedMessage = new String(decrypted, StandardCharsets.UTF_8);
 
         Assertions.assertEquals(message, decryptedMessage);
+    }
+
+    @Test
+    public void defaultConstructorsUseTheWalletParametersEvenUnderGradle() {
+        //The property the old downgrade keyed on is set in this very JVM: nothing may pick the weak parameters from it any more
+        Assertions.assertNotNull(System.getProperty("org.gradle.test.worker"));
+        Assertions.assertSame(Argon2KeyDeriver.SPRW1_PARAMETERS, new Argon2KeyDeriver().getParameters());
+        Assertions.assertSame(Argon2KeyDeriver.SPRW1_PARAMETERS, new Argon2KeyDeriver(new byte[16]).getParameters());
+        Assertions.assertSame(Argon2KeyDeriver.SPRW1_PARAMETERS, ((Argon2KeyDeriver)EncryptionType.Deriver.ARGON2.getKeyDeriver()).getParameters());
+        Assertions.assertSame(Argon2KeyDeriver.SPRW1_PARAMETERS, ((Argon2KeyDeriver)EncryptionType.Deriver.ARGON2.getKeyDeriver(new byte[16])).getParameters());
+    }
+
+    @Test
+    public void walletParametersStillDeriveTheKeyExistingWalletsUse() {
+        //Computed with the unpatched Argon2KeyDeriver (base b3f421a, run outside Gradle so the production parameters applied).
+        //Wallet files do not store the parameters: if this changes, every existing wallet stops opening.
+        Argon2KeyDeriver keyDeriver = new Argon2KeyDeriver(new byte[16]);
+        Key key = keyDeriver.deriveKey("kat-password");
+        Assertions.assertEquals("eef8c6775b61d38c3dc283f5cace254c68c84acbb5a52474ecf39af0b6e586c7", Utils.bytesToHex(key.getKeyBytes()));
+    }
+
+    @Test
+    public void deriveECKeyIsTheDerivedKey() {
+        byte[] salt = new byte[Argon2KeyDeriver.TEST_PARAMETERS.saltLength];
+        Argon2KeyDeriver keyDeriver = new Argon2KeyDeriver(Argon2KeyDeriver.TEST_PARAMETERS, salt);
+        ECKey ecKey = keyDeriver.deriveECKey("thisisapassword");
+        Key key = keyDeriver.deriveKey("thisisapassword");
+        Assertions.assertArrayEquals(key.getKeyBytes(), ecKey.getPrivKeyBytes());
     }
 
 //    @Test

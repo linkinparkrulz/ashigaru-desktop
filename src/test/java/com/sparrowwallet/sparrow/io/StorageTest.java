@@ -2,6 +2,7 @@ package com.sparrowwallet.sparrow.io;
 
 import com.sparrowwallet.drongo.KeyPurpose;
 import com.sparrowwallet.drongo.Utils;
+import com.sparrowwallet.drongo.crypto.Argon2KeyDeriver;
 import com.sparrowwallet.drongo.policy.PolicyType;
 import com.sparrowwallet.drongo.protocol.ScriptType;
 import com.sparrowwallet.drongo.wallet.Keystore;
@@ -14,17 +15,35 @@ import org.junit.jupiter.api.Test;
 import java.io.*;
 
 public class StorageTest extends IoTest {
+    /**
+     * These fixtures were written with the weak Argon2 test parameters, which nothing picks implicitly any more: the deriver is
+     * given to the storage explicitly, with the salt from the file's header.
+     */
+    static Storage testParameterStorage(File walletFile) throws IOException {
+        byte[] header = new byte[JsonPersistence.BINARY_HEADER_LENGTH];
+        try(InputStream in = new FileInputStream(walletFile)) {
+            if(in.read(header) != header.length) {
+                throw new IOException("Short header");
+            }
+        }
+        byte[] decoded = java.util.Base64.getDecoder().decode(header);
+        byte[] salt = java.util.Arrays.copyOfRange(decoded, JsonPersistence.HEADER_MAGIC_1.length(), decoded.length);
+        Storage storage = new Storage(walletFile);
+        storage.setKeyDeriver(new Argon2KeyDeriver(Argon2KeyDeriver.TEST_PARAMETERS, salt));
+        return storage;
+    }
+
     @Test
     public void loadWallet() throws IOException, MnemonicException, StorageException {
         System.setProperty(Wallet.ALLOW_DERIVATIONS_MATCHING_OTHER_NETWORKS_PROPERTY, "true");
-        Storage storage = new Storage(getFile("sparrow-single-wallet"));
+        Storage storage = testParameterStorage(getFile("sparrow-single-wallet"));
         Wallet wallet = storage.loadEncryptedWallet("pass").getWallet();
         Assertions.assertTrue(wallet.isValid());
     }
 
     @Test
     public void loadSeedWallet() throws IOException, MnemonicException, StorageException {
-        Storage storage = new Storage(getFile("sparrow-single-seed-wallet"));
+        Storage storage = testParameterStorage(getFile("sparrow-single-seed-wallet"));
         WalletAndKey walletAndKey = storage.loadEncryptedWallet("pass");
         Wallet wallet = walletAndKey.getWallet();
         Wallet copy = wallet.copy();
@@ -67,7 +86,7 @@ public class StorageTest extends IoTest {
     @Test
     public void saveWallet() throws IOException, MnemonicException, StorageException {
         System.setProperty(Wallet.ALLOW_DERIVATIONS_MATCHING_OTHER_NETWORKS_PROPERTY, "true");
-        Storage storage = new Storage(getFile("sparrow-single-wallet"));
+        Storage storage = testParameterStorage(getFile("sparrow-single-wallet"));
         Wallet wallet = storage.loadEncryptedWallet("pass").getWallet();
         Assertions.assertTrue(wallet.isValid());
 
@@ -79,7 +98,7 @@ public class StorageTest extends IoTest {
         tempStorage.setEncryptionPubKey(storage.getEncryptionPubKey());
         tempStorage.saveWallet(wallet);
 
-        Storage temp2Storage = new Storage(tempWallet);
+        Storage temp2Storage = testParameterStorage(tempWallet);
         wallet = temp2Storage.loadEncryptedWallet("pass").getWallet();
         Assertions.assertTrue(wallet.isValid());
     }
