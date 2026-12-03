@@ -730,10 +730,10 @@ so Sparrow-side imports (`com.sparrowwallet.nightjar.http/stomp/tor`) work uncha
 | `com.sparrowwallet.nightjar.*` | 10 | Craig Raw's nightjar glue (`JavaHttpClient`, `JavaStompClient`, `WhirlpoolTorClientService`, `JettyWebsocket*`) on Jetty |
 | `com.zeroleak.throwingsupplier` | 5 | Tiny checked-exception-supplier helper lib |
 
-**Maven dependencies** (`darkjar/build.gradle`): BouncyCastle 1.77 (RSA blinding, EC crypto), Jetty `websocket-client` 9.4.19
-(the WebSocket and HTTP client under `JavaStompClient` and `JavaHttpClientService`), Jackson `databind` 2.13.2, `org.json`,
-RxJava 2, Guava, commons-codec, commons-lang3, slf4j and logback. Several of
-these are old pins inherited from the Samourai codebase.
+**Maven dependencies** (`darkjar/build.gradle`): BouncyCastle 1.87 (RSA blinding, EC crypto), Jetty 12.1 `jetty-client` and
+`jetty-websocket-jetty-client` (the HTTP and WebSocket client under `JavaHttpClientService` and `JavaStompClient`), Jackson
+`databind` 2.21, `org.json`, RxJava 2, Guava, commons-codec, commons-lang3, slf4j and logback. All come from Maven Central and
+are checked against `gradle/verification-metadata.xml` (SHA-256) on every build.
 
 **Provenance chain:** Samourai Wallet's open-source client libraries → bundled by Sparrow's
 author as `nightjar` (so upstream Sparrow could do Whirlpool) → forked and vendored in-tree by
