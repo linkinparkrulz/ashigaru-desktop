@@ -413,6 +413,18 @@ public class AppServices {
                         Platform.runLater(() -> restartService(connectionService));
                         return;
                     }
+                } else if(tlsServerException.getCause().getCause() instanceof UnknownCertificateException unknownException) {
+                    //A clearnet server with a certificate no authority vouches for (usually a private server's self-signed one): trust it only once approved
+                    Optional<ButtonType> optButton = AppServices.showErrorDialog("Unrecognised Server Certificate", "The certificate provided by the server at " + tlsServerException.getServer().getHost() +
+                            " is not signed by a recognised authority, or is not for this name." +
+                            "\n\nThis is expected for your own server with a self-signed certificate. Otherwise it may indicate a man-in-the-middle attack." +
+                            "\n\nSHA-256 fingerprint:\n" + unknownException.getFingerprint() +
+                            "\n\nTrust this certificate for this server?", ButtonType.NO, ButtonType.YES);
+                    if(optButton.isPresent() && optButton.get() == ButtonType.YES) {
+                        Storage.saveCertificate(tlsServerException.getServer().getHost(), unknownException.getCertificate());
+                        Platform.runLater(() -> restartService(connectionService));
+                        return;
+                    }
                 }
             }
 
@@ -1230,13 +1242,13 @@ public class AppServices {
             Wallet wallet = selectWallet(List.of(PolicyType.SINGLE), scriptTypes, false, true, "login to " + auth47.getCallback().getHost(), true);
 
             if(wallet != null) {
-                try {
-                    auth47.sendResponse(wallet);
-                    EventManager.get().post(new StatusEvent("Successfully authenticated to " + auth47.getCallback().getHost()));
-                } catch(Exception e) {
-                    log.error("Could not authenticate the auth47 URI", e);
-                    showErrorDialog("Not authenticated", "Could not log in to " + auth47.getCallback().getHost() + ". See Tools → Logs for the details.");
-                }
+                //Signing and the request through Tor (up to a minute) happen off the JavaFX thread; the result is shown back on it
+                sendLoginInBackground("Auth47", () -> auth47.sendResponse(wallet), null,
+                        () -> EventManager.get().post(new StatusEvent("Successfully authenticated to " + auth47.getCallback().getHost())),
+                        e -> {
+                            log.error("Could not authenticate the auth47 URI", e);
+                            showErrorDialog("Not authenticated", "Could not log in to " + auth47.getCallback().getHost() + ". See Tools → Logs for the details.");
+                        });
             }
         } catch(Exception e) {
             log.error("Not a valid auth47 URI", e);
@@ -1263,17 +1275,23 @@ public class AppServices {
                             EventManager.get().post(new StorageEvent(storage.getWalletId(wallet), TimedEvent.Action.END, "Done"));
                             ECKey encryptionFullKey = keyDerivationService.getValue();
                             Key key = new Key(encryptionFullKey.getPrivKeyBytes(), storage.getKeyDeriver().getSalt(), EncryptionType.Deriver.ARGON2);
-                            copy.decrypt(key);
                             try {
-                                lnurlAuth.sendResponse(copy);
-                                EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain()));
+                                copy.decrypt(key);
                             } catch(Exception e) {
-                                showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage());
-                            } finally {
                                 key.clear();
                                 encryptionFullKey.clear();
                                 password.get().clear();
+                                showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage());
+                                return;
                             }
+                            //The request goes through Tor off the JavaFX thread; the keys are cleared once it is done, whatever the outcome
+                            sendLoginInBackground("LNURL-auth", () -> lnurlAuth.sendResponse(copy), () -> {
+                                        key.clear();
+                                        encryptionFullKey.clear();
+                                        password.get().clear();
+                                    },
+                                    () -> EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain())),
+                                    e -> showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage()));
                         });
                         keyDerivationService.setOnFailed(workerStateEvent -> {
                             EventManager.get().post(new StorageEvent(storage.getWalletId(wallet), TimedEvent.Action.END, "Failed"));
@@ -1290,22 +1308,56 @@ public class AppServices {
                         keyDerivationService.start();
                     }
                 } else {
-                    try {
-                        lnurlAuth.sendResponse(wallet);
-                        EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain()));
-                    } catch(LnurlAuth.LnurlAuthException e) {
-                        log.warn("Could not authenticate with LNURL-auth", e);
-                        showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
-                    } catch(Exception e) {
-                        log.error("Failed to authenticate using LNURL-auth", e);
-                        showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
-                    }
+                    sendLoginInBackground("LNURL-auth", () -> lnurlAuth.sendResponse(wallet), null,
+                            () -> EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain())),
+                            e -> {
+                                if(e instanceof LnurlAuth.LnurlAuthException) {
+                                    log.warn("Could not authenticate with LNURL-auth", e);
+                                } else {
+                                    log.error("Failed to authenticate using LNURL-auth", e);
+                                }
+                                showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
+                            });
                 }
             }
         } catch(Exception e) {
             log.error("Not a valid LNURL-auth URI", e);
             showErrorDialog("Login link not recognised", "That link is not a valid LNURL-auth URI.");
         }
+    }
+
+    /** A login's signing and request, which may wait on Tor for up to a minute */
+    interface LoginSend {
+        void send() throws Exception;
+    }
+
+    /**
+     * Runs a login send on a background thread so the JavaFX thread (the whole window) does not wait on the network. {@code cleanup} runs on that
+     * thread once the send is over, whatever the outcome; {@code onSuccess} and {@code onFailure} run back on the JavaFX thread.
+     */
+    static void sendLoginInBackground(String name, LoginSend send, Runnable cleanup, Runnable onSuccess, java.util.function.Consumer<Exception> onFailure) {
+        Thread thread = new Thread(() -> {
+            Exception failure = null;
+            try {
+                send.send();
+            } catch(Exception e) {
+                failure = e;
+            } finally {
+                if(cleanup != null) {
+                    cleanup.run();
+                }
+            }
+            Exception result = failure;
+            Platform.runLater(() -> {
+                if(result == null) {
+                    onSuccess.run();
+                } else {
+                    onFailure.accept(result);
+                }
+            });
+        }, name + " login");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static Wallet selectWallet(List<PolicyType> policyTypes, List<ScriptType> scriptTypes, boolean taprootAllowed, boolean privateKeysRequired, String actionDescription, boolean alwaysAsk) {

@@ -792,6 +792,18 @@ public class ServerPreferencesController extends PreferencesDetailController {
                         }
                     }
                 }
+            } else if(exception.getCause().getCause() instanceof UnknownCertificateException unknownException) {
+                //A clearnet server whose certificate no authority vouches for (usually a self-signed private server): pin it only once approved
+                Optional<ButtonType> optButton = AppServices.showErrorDialog("Unrecognised Server Certificate", "The certificate provided by the server at " + tlsServerException.getServer().getHost() +
+                        " is not signed by a recognised authority, or is not for this name." +
+                        "\n\nThis is expected for your own server with a self-signed certificate. Otherwise it may indicate a man-in-the-middle attack." +
+                        "\n\nSHA-256 fingerprint:\n" + unknownException.getFingerprint() +
+                        "\n\nTrust this certificate for this server?", ButtonType.NO, ButtonType.YES);
+                if(optButton.isPresent() && optButton.get() == ButtonType.YES) {
+                    Storage.saveCertificate(tlsServerException.getServer().getHost(), unknownException.getCertificate());
+                    Platform.runLater(this::startElectrumConnection);
+                    return;
+                }
             }
 
             reason = tlsServerException.getMessage() + "\n\n" + reason;
@@ -1117,6 +1129,12 @@ public class ServerPreferencesController extends PreferencesDetailController {
      */
     @FXML
     private void browseDojoBay(ActionEvent event) {
+        //Dojo Bay is only read over Tor, at its onion address: say so here rather than open a list that cannot load
+        String refusal = com.sparrowwallet.sparrow.net.TorOnly.refusal();
+        if(refusal != null) {
+            discoverNodesStatus.setText("Dojo Bay is only read through Tor: " + refusal + ".");
+            return;
+        }
         java.util.Optional<DojoBayDirectory.Listing> chosen = com.sparrowwallet.sparrow.gui.DojoBayDialog.show(browseDojoBayBtn.getScene().getWindow(),
                 () -> new Task<>() {
                     @Override
