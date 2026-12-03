@@ -12,7 +12,6 @@ import com.sparrowwallet.sparrow.whirlpool.Whirlpool;
 import javafx.concurrent.ScheduledService;
 import javafx.concurrent.Service;
 import javafx.concurrent.Task;
-import org.apache.commons.lang3.concurrent.BasicThreadFactory;
 import org.controlsfx.tools.Platform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,13 +24,9 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateEncodingException;
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -274,17 +269,6 @@ public class Storage {
 
     public void deleteBackups() {
         deleteBackups(null);
-    }
-
-    private boolean hasStartedSince(File lastBackup) {
-        try {
-            Instant date = LocalDateTime.parse(getBackupDate(lastBackup.getName()), BACKUP_DATE_FORMAT).atZone(ZoneId.systemDefault()).withLaterOffsetAtOverlap().toInstant();
-            ProcessHandle.Info processInfo = ProcessHandle.current().info();
-            return (processInfo.startInstant().isPresent() && processInfo.startInstant().get().isAfter(date));
-        } catch(Exception e) {
-            log.error("Error parsing date for backup file " + lastBackup.getName(), e);
-            return false;
-        }
     }
 
     private void deleteBackups(String prefix) {
@@ -723,8 +707,6 @@ public class Storage {
         private final Storage storage;
         private final SecureString password;
 
-        private static Executor singleThreadedExecutor;
-
         public LoadWalletService(Storage storage) {
             this.storage = storage;
             this.password = null;
@@ -755,15 +737,6 @@ public class Storage {
                     return walletAndKey;
                 }
             };
-        }
-
-        public static Executor getSingleThreadedExecutor() {
-            if(singleThreadedExecutor == null) {
-                BasicThreadFactory factory = new BasicThreadFactory.Builder().namingPattern("LoadWalletService-single").daemon(true).priority(Thread.MIN_PRIORITY).build();
-                singleThreadedExecutor = Executors.newSingleThreadScheduledExecutor(factory);
-            }
-
-            return singleThreadedExecutor;
         }
     }
 
