@@ -98,6 +98,12 @@ public class WhirlpoolServices {
         }
         if (wallet.getMasterMixConfig().getMixOnStartup() != Boolean.FALSE) {
             HostAndPort torProxy = getTorProxy();
+            if (torProxy == null) {
+                //Whirlpool is only reached at its onion address: no Tor, no start (and never the clearnet coordinator). A later connection event retries.
+                log.warn("Whirlpool not started: " + Whirlpool.TorRequiredHttpClientService.NO_TOR);
+                EventManager.get().post(new StatusEvent("Whirlpool not started: Tor is not running"));
+                return;
+            }
             if (!Objects.equals(whirlpool.getTorProxy(), torProxy)) {
                 whirlpool.setTorProxy(getTorProxy());
             }

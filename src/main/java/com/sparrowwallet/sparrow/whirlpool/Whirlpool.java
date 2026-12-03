@@ -95,7 +95,7 @@ public class Whirlpool {
 
     public Whirlpool(Network network, HostAndPort torProxy) {
         this.whirlpoolServer = whirlpoolServerFor(network);
-        this.httpClientService = new JavaHttpClientService(torProxy, TIMEOUT_MS);
+        this.httpClientService = new TorRequiredHttpClientService(torProxy, TIMEOUT_MS);
         this.stompClientService = new JavaStompClientService(httpClientService);
         this.torClientService = new SparrowTorClientService(this);
 
@@ -124,8 +124,8 @@ public class Whirlpool {
         DataPersisterFactory dataPersisterFactory = (whirlpoolWallet, bip44w) -> new SparrowDataPersister(whirlpoolWallet, config.getPersistDelaySeconds());
         DataSourceFactory dataSourceFactory = (whirlpoolWallet, bip44w, dataPersister) -> new SparrowDataSource(whirlpoolWallet, bip44w, dataPersister);
 
-        boolean onion = (torProxy != null);
-        String serverUrl = whirlpoolServer.getServerUrl(true);
+        //The coordinator is only reached at its onion address; without Tor every request is refused (see TorRequiredHttpClientService)
+        String serverUrl = whirlpoolServer.getServerUrlOnion();
         String serverUrlOutputReg = whirlpoolServer.getServerUrlOutputReg();
         ServerApi serverApi = new ServerApi(serverUrl, serverUrlOutputReg, httpClientService);
 
@@ -511,7 +511,8 @@ public class Whirlpool {
         httpClientService.shutdown();
 
         httpClientService.setTorProxy(torProxy);
-        String serverUrl = whirlpoolServer.getServerUrl(torProxy != null);
+        //Never the clearnet coordinator: with no Tor proxy the onion URL is kept and requests are refused rather than sent directly
+        String serverUrl = whirlpoolServer.getServerUrlOnion();
         String serverUrlOutputReg = whirlpoolServer.getServerUrlOutputReg();
         ServerApi serverApi = new ServerApi(serverUrl, serverUrlOutputReg, httpClientService);
         config.setServerApi(serverApi);
@@ -907,6 +908,28 @@ public class Whirlpool {
         public WalletUtxo(Wallet wallet, BlockTransactionHashIndex utxo) {
             this.wallet = wallet;
             this.utxo = utxo;
+        }
+    }
+
+    /**
+     * The Whirlpool coordinator's HTTP and websocket clients. Whirlpool only talks to the coordinator's onion address, so without a Tor proxy
+     * (Tor starting, Tor gone, offline mode) the clients handed out refuse every request: a direct client would look the onion name up
+     * locally or, with the old clearnet fallback, connect to the coordinator directly. The refusing clients are not kept, so once Tor is up
+     * (setTorProxy) real clients through the proxy are made.
+     */
+    public static class TorRequiredHttpClientService extends JavaHttpClientService {
+        public static final String NO_TOR = "Whirlpool is only reached over Tor, and Tor is not running";
+
+        public TorRequiredHttpClientService(HostAndPort torProxy, long requestTimeout) {
+            super(torProxy, requestTimeout);
+        }
+
+        @Override
+        public com.sparrowwallet.nightjar.http.JavaHttpClient getHttpClient(com.samourai.http.client.HttpUsage httpUsage) {
+            if(getTorProxy() == null) {
+                return new com.sparrowwallet.nightjar.http.RefusingHttpClient(httpUsage, NO_TOR);
+            }
+            return super.getHttpClient(httpUsage);
         }
     }
 }
