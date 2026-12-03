@@ -1,14 +1,22 @@
-# Bundled native binaries
+# Native binaries
 
-The repository commits prebuilt native libraries and executables. None are built from source in this
-repository. This file records where each one came from and its SHA-256, so a changed binary is visible
-in review: any pull request that touches a file below must update its hash here and say where the new
-file came from.
+Two kinds of native code reach an Ashigaru build, and they are handled differently:
 
-Every file below is byte-identical (same git blob) to the file at the same path in the upstream
-project it was inherited from. "Upstream match" names the latest upstream release (Sparrow) or commit
-(drongo) that ships the identical file. Upstream does not publish build recipes for these files either,
-so this records continuity with upstream, not a reproducible build.
+1. **Prebuilt libraries committed to this repository.** Only libsecp256k1 (below).
+2. **The swap engine**, a native library built from source in CI and never committed ([how it is built](#the-swap-engine-built-in-ci)).
+
+Native code that arrives as a Maven dependency (for example the Tor daemon in `kmp-tor`'s `resource-exec-tor-gpl`, and JNA's
+own native stubs) is fetched by Gradle at build time and is not committed here.
+
+## Committed binaries: libsecp256k1
+
+None of these is built from source in this repository. This file records where each one came from and its SHA-256, so a
+changed binary is visible in review: any pull request that touches a file below must update its hash here and say where
+the new file came from.
+
+Every file below is byte-identical (same git blob) to the file at the same path under `src/main/resources/native/` in
+sparrowwallet/drongo at commit `13059eb`. That records continuity with upstream, not a reproducible build; upstream does
+not publish a build recipe for these files.
 
 To re-check a file against upstream:
 
@@ -16,8 +24,14 @@ To re-check a file against upstream:
 git hash-object <file>
 ```
 
-and compare with `git ls-tree <upstream tag> -- <path>` in a clone of
-https://github.com/sparrowwallet/sparrow (or https://github.com/sparrowwallet/drongo for `drongo/`).
+and compare with `git ls-tree 13059eb -- src/main/resources/native/<os>/<arch>/<file>` in a clone of
+https://github.com/sparrowwallet/drongo.
+
+To re-check this table against the repository:
+
+```bash
+git ls-files | grep -E '\.(so|dylib|dll|exe)$' | xargs sha256sum
+```
 
 | File | Component | Upstream match | SHA-256 |
 |---|---|---|---|
@@ -26,22 +40,85 @@ https://github.com/sparrowwallet/sparrow (or https://github.com/sparrowwallet/dr
 | `drongo/src/main/resources/native/osx/aarch64/libsecp256k1.dylib` | libsecp256k1 | sparrowwallet/drongo `13059eb` | `41f7df9a64982c0b6ecb9568e11c32c3cd989690687852f853e53614853b1a86` |
 | `drongo/src/main/resources/native/osx/x64/libsecp256k1.dylib` | libsecp256k1 | sparrowwallet/drongo `13059eb` | `9d7538a3eda0823a37d056beeeb45a221d608dafbca1eaee2f60661e89c87cf6` |
 | `drongo/src/main/resources/native/windows/x64/libsecp256k1-0.dll` | libsecp256k1 | sparrowwallet/drongo `13059eb` | `440644944b12373a07954eeb032bbe8e3cae34c78aeda7bdc9ed3650f59a657d` |
-| `src/main/resources/native/linux/aarch64/hwi` | HWI 2.4.0 | Sparrow 1.8.4 | `408145187bd500882cd89ffd92d63799b484e22ec2883401d6acf052e9463ae3` |
-| `src/main/resources/native/linux/aarch64/libbwt_jni.so` | BWT JNI 0.1.8 | Sparrow 2.5.6 | `9075fed80a1002eb770b4500d5ee4a098c52ded4582733490b726c6235d0e3af` |
-| `src/main/resources/native/linux/aarch64/libzbar.so` | zbar | Sparrow 1.9.1 | `7410569872b586c662d4ac047b7dcb8c5c1a21e5d609fc4ea94618d405b31be1` |
-| `src/main/resources/native/linux/x64/hwi` | HWI 2.4.0 | Sparrow 1.8.4 | `15631dcc3020aa8d8a9b773744b61fd18f08ae862072068b795038d79f5b36b3` |
-| `src/main/resources/native/linux/x64/libbwt_jni.so` | BWT JNI 0.1.8 | Sparrow 2.5.6 | `49ea61c9cde78fe7de322cba3b5e0d0b06bbc6c41fb4c40fbc59e986479f0e16` |
-| `src/main/resources/native/linux/x64/libzbar.so` | zbar | Sparrow 1.9.1 | `6342cedd3170a88c03b45bba08a0b5a67bac7d4ec47c377ab7ee01fee86158d8` |
-| `src/main/resources/native/osx/aarch64/hwi-2.4.0-mac-aarch64-signed.tar.bz2` | HWI 2.4.0 | Sparrow 1.8.4 | `3496e4d9bf2f5dc69a103dd2fd6de31f7fad2c3429a0c5a8c49b39ec0333b10d` |
-| `src/main/resources/native/osx/aarch64/libbwt_jni.dylib` | BWT JNI 0.1.8 | Sparrow 2.5.6 | `ebe60c708f3be03aa4f4848993131da3a09dee9e883463ca112846eff5564aab` |
-| `src/main/resources/native/osx/aarch64/libzbar.dylib` | zbar | Sparrow 1.9.1 | `2216a1514741f86c151cc64502dc3db3e2a799c13ff90f0d03724ca351070112` |
-| `src/main/resources/native/osx/x64/hwi-2.4.0-mac-amd64-signed.tar.bz2` | HWI 2.4.0 | Sparrow 1.8.4 | `b627d9d7feb67190bcb52637669acf0fe7ea6a941fe591271768e4fc9244b553` |
-| `src/main/resources/native/osx/x64/libbwt_jni.dylib` | BWT JNI 0.1.8 | Sparrow 2.5.6 | `6e56671dea1faaa379c24c660292c825391045426206404da23d741e2084118c` |
-| `src/main/resources/native/osx/x64/libzbar.dylib` | zbar | Sparrow 1.9.1 | `76f90182195827663a8459d46888aa30cfa10eb6745a99a28a4dd83e9b025f51` |
-| `src/main/resources/native/windows/x64/bwt_jni.dll` | BWT JNI 0.1.8 | Sparrow 2.5.6 | `3747aaec6a4ecc5cab7fb7ba35fd452b198de748d6765c2562845fd728631478` |
-| `src/main/resources/native/windows/x64/hwi.exe` | HWI 2.4.0 | Sparrow 1.8.4 | `2541b1e7ada2640e26ef7ce3491585e1788ad9be68d4ac5e818d38d23a4a9cab` |
-| `src/main/resources/native/windows/x64/iconv-2.dll` | libiconv (zbar dependency) | Sparrow 2.2.3 | `c33c49d95e5800f47d34e0da7e32a7ae583f9e3e39b3030c5dc320c950642ff6` |
-| `src/main/resources/native/windows/x64/zbar.dll` | zbar | Sparrow 1.9.1 | `2a21cfaafa283d9e75683e14b3cc75fe0f032af8406f6e5b9650df06776e6bc3` |
 
-`iconv-2.dll` is not at this path in Sparrow releases after 2.2.3; check whether the bundled `zbar.dll`
-still needs it before the next upgrade.
+These are the only native libraries, executables or archives of native code committed to the repository (the Gradle
+wrapper jars, `gradle/wrapper/gradle-wrapper.jar` and `drongo/gradle/wrapper/gradle-wrapper.jar`, are build tooling, not
+application code). Earlier versions of this file listed other prebuilt binaries; they were deleted from the repository, with their Java wrappers,
+in commit `1f76008` ("Prune unused native binaries, assets, and legacy Sparrow dependencies"), which is part of
+[PR #38](https://github.com/linkinparkrulz/ashigaru-desktop/pull/38) (`ux/phase-5-copy-continuity`), and none remains.
+
+## The swap engine (built in CI)
+
+The swap engine is the Rust library `ashigaru-swap` (`swap-engine/ashigaru-swap/`), which embeds eigenwallet's swap code.
+It is **not committed as a binary**: `.github/workflows/swap-engine.yaml` builds it for each platform, and the package
+workflows bundle the result into the app. A build without it has no Swaps feature
+(`SwapEngine.loadBundled()` reports "This build does not include the swap engine").
+
+### Inputs
+
+| Input | What it is |
+|---|---|
+| `swap-engine/EIGENWALLET_REV` | The one eigenwallet/core commit the engine is built from |
+| `swap-engine/patches/*.patch` | Ashigaru's patches to eigenwallet, applied in file-name order (`0001`…`0009`) |
+| `swap-engine/ashigaru-swap/` | Ashigaru's own crate: the C interface (`lib.rs`, `bridge.rs`) and the engine glue |
+| `swap-engine/vendor/` | `simple-request` and `electrum-client`, which replace the crates.io versions through `[patch.crates-io]` |
+| `swap-engine/Cargo.lock.overlay` | The reviewed dependency lock for the whole workspace |
+
+`swap-engine/fetch.sh` prepares the workspace in `swap-engine/build/eigenwallet`: it clones eigenwallet/core at the pinned
+commit with the Monero submodules, applies the patches, copies in the lock overlay (when committed), adds `ashigaru-swap`
+to the workspace, and puts the vendored crates in place.
+
+### The workflow
+
+`swap-engine.yaml` runs on `workflow_call` (from the release, package and swap-package workflows) and on manual
+`workflow_dispatch`. It builds one library per target:
+
+| Target | Runner | Library | Tests run |
+|---|---|---|---|
+| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `libashigaru_swap.so` | yes |
+| `aarch64-apple-darwin` | `macos-15` | `libashigaru_swap.dylib` | yes |
+| `x86_64-apple-darwin` | `macos-15-intel` | `libashigaru_swap.dylib` | yes |
+| `x86_64-pc-windows-gnu` | `ubuntu-22.04` (MinGW cross-compile) | `ashigaru_swap.dll` | no |
+
+Each job, in order: fetches eigenwallet and applies the patches (`fetch.sh`); installs Rust 1.92.0 and checks that is the
+version in use; sets flags that remove build paths from the output and fixes `SOURCE_DATE_EPOCH` to the commit time;
+installs the system build packages; for Windows, restores or builds MinGW gcc 14.3; runs the `ashigaru-swap` and
+`simple-request` tests, the Electrum certificate-check tests, and (Linux only) `cargo clippy -- -D warnings`; then builds
+with `cargo build -p ashigaru-swap --lib --release` using `CARGO_PROFILE_RELEASE_STRIP=symbols`, thin LTO and one codegen
+unit. On macOS it records the minimum macOS version the library needs. On Windows it also ships the MinGW runtime DLLs the
+library imports (`libwinpthread-1.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll`). The files are uploaded as the artifact
+`swap-engine-<target>`. The Linux job also runs `cargo audit` (informational: `continue-on-error`) and uploads the resolved
+`Cargo.lock` as the artifact `swap-engine-cargo-lock`, to be reviewed and committed as `swap-engine/Cargo.lock.overlay`.
+
+**Locked builds.** With `swap-engine/Cargo.lock.overlay` committed, cargo runs with `--locked`. Without it the build still
+works but resolves dependencies afresh and prints a warning. The release calls the workflow with `require_lock: true`,
+which fails the build when the overlay is not committed.
+
+### How it gets into the app
+
+The package workflows (`release.yaml`, `package.yaml` when "Include the swap engine" is ticked, and `swap-package.yaml`)
+download `swap-engine-<target>` and copy the files into `src/main/resources/<jna-prefix>/` before building, where JNA
+looks on the class path:
+
+| Platform | JNA prefix | File |
+|---|---|---|
+| Windows x64 | `win32-x86-64` | `ashigaru_swap.dll` and the three MinGW DLLs |
+| Linux x64 | `linux-x86-64` | `libashigaru_swap.so` |
+| macOS Apple Silicon | `darwin-aarch64` | `libashigaru_swap.dylib` |
+| macOS Intel | `darwin-x86-64` | `libashigaru_swap.dylib` |
+
+The workflow then checks the library is inside the built jar. The release also publishes each engine file as a release
+asset named `swap-engine-<target>-<file>`, so it is covered by `SHA256SUMS` and the build attestation, and the library
+inside a package can be compared with the one the release names. Engine files built this way are not listed in the table
+above because they are not in the repository.
+
+A developer can load another engine library with `-Dashigaru.swap.engine=<path>` or the `ASHIGARU_SWAP_ENGINE`
+environment variable (`SwapService.ENGINE_PROPERTY` / `ENGINE_ENVIRONMENT`); a `swapEngineLibrary` setting in the config file
+is ignored on purpose.
+
+## The Tor daemon on macOS
+
+The Tor daemon comes from the `resource-exec-tor-gpl` Maven artifact (`vTor` in `build.gradle`). On macOS, `build.gradle`'s
+`signTorDaemon` task re-signs the daemon inside the resource jar with the allow-jit entitlement from
+`src/main/deploy/package/osx/Ashigaru.entitlements`, so Tor can compile its proof-of-work solver. It is a build step on a
+dependency, not a committed file.

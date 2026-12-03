@@ -1,5 +1,7 @@
 # What to test in this build
 
+> **Historical document.** This is the tester checklist for one development branch (`claude/funny-cannon-itky0u`, the eigenwallet 5.0.4 update). It is kept as a record and is **not** maintained. For release testing, use [TESTING.txt](TESTING.txt).
+
 Branch `claude/funny-cannon-itky0u`. Everything below came from tester reports or the eigenwallet 5.0.4 update.
 Items marked **(swaps)** need a build that includes the swap engine (the Package workflow's `swap_engine` option);
 the first build with 5.0.4 has not been compiled or run against a real maker yet.

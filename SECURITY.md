@@ -7,8 +7,8 @@ running an up-to-date build before reporting an issue.
 
 | Version | Supported |
 | ------- | --------- |
-| 1.4.x   | ✔        |
-| < 1.4   | :x:       |
+| 1.5.x   | ✔        |
+| < 1.5   | :x:       |
 
 ## Reporting a Vulnerability
 
