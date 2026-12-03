@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The release check: signature, commitment, version, artifact. The signing key is pinned in {@link ReleaseTrust}, and its private key is
- * not in the repository, so the whole chain cannot be run to success here. These cover every piece that does not need that key, and
- * show that a validly signed message from any other key is refused at the first link.
+ * not in the repository, so these cover every piece that does not need that key, and show that a validly signed message from any other
+ * key is refused at the first link. The whole chain, success included, is run with a throwaway signer in {@link ReleaseVerifierChainTest}.
  */
 class ReleaseVerifierTest {
     private static final String SUMS_HASH = "a".repeat(64);
