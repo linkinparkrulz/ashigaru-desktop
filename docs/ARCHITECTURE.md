@@ -717,7 +717,7 @@ The Whirlpool client is **not** consumed as a Maven artifact — all of it is ve
 inside `darkjar` (353 Java and Kotlin files: 351 `.java`, 6 of them `package-info.java`, and 2 `.kt`), compiled to a single jar that the root build re-badges as
 the Java module `com.sparrowwallet.nightjar` version `0.2.41`. That
 version/name impersonates the original `nightjar` Maven artifact upstream Sparrow depended on,
-so Sparrow-side imports (`com.sparrowwallet.nightjar.http/stomp/tor`) work unchanged.
+so Sparrow-side imports (`com.sparrowwallet.nightjar.http/stomp`) work unchanged.
 
 **Vendored source trees** (`darkjar/src/main/java/`):
 
