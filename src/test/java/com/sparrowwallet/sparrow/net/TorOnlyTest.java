@@ -32,7 +32,6 @@ class TorOnlyTest {
     void withoutTorTheFeeRateSourceAddsNothingAndConnectsNowhere() {
         //No Tor in a test run: the refusal comes before any request, and the server's own estimates are kept
         assertEquals(Map.of(), FeeRatesSource.MEMPOOL_SPACE.getBlockTargetFeeRates(Map.of(1, 5.0, 6, 3.0)));
-        assertEquals(Map.of(), FeeRatesSource.BITCOINFEES_EARN_COM.getBlockTargetFeeRates(Map.of(1, 5.0)));
     }
 
     //T2: the remaining services that could go out directly
@@ -109,12 +108,11 @@ class TorOnlyTest {
         //No Tor in a test run: nothing is fetched and nothing is returned
         for(ExchangeSource source : new ExchangeSource[] {ExchangeSource.COINBASE, ExchangeSource.COINGECKO}) {
             assertNull(source.getExchangeRate(java.util.Currency.getInstance("USD")), source.toString());
-            assertEquals(Map.of(), source.getHistoricalExchangeRates(java.util.Currency.getInstance("USD"), new java.util.Date(0), new java.util.Date(86_400_000L)), source.toString());
         }
-        //Every request site in ExchangeSource is preceded by the refusal: two per source
+        //Every request site in ExchangeSource is preceded by the refusal: one per source (the unused historical-rates requests went in T9)
         String text = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/sparrowwallet/sparrow/net/ExchangeSource.java"));
-        assertEquals(4, text.split("TorOnly\\.refusal\\(\\)", -1).length - 1);
-        assertEquals(4, text.split("httpClientService\\.requestJson\\(", -1).length - 1);
+        assertEquals(2, text.split("TorOnly\\.refusal\\(\\)", -1).length - 1);
+        assertEquals(2, text.split("httpClientService\\.requestJson\\(", -1).length - 1);
     }
 
     @Test

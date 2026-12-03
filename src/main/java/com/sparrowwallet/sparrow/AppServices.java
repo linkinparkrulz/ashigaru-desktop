@@ -4,7 +4,6 @@ import com.google.common.eventbus.Subscribe;
 import com.google.common.net.HostAndPort;
 import com.sparrowwallet.drongo.Network;
 import com.sparrowwallet.drongo.SecureString;
-import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.bip47.PaymentCode;
 import com.sparrowwallet.drongo.crypto.ECKey;
 import com.sparrowwallet.drongo.crypto.EncryptionType;
@@ -77,7 +76,6 @@ public class AppServices {
     private static final int SERVER_PING_PERIOD_SECS = 60;
     private static final int PUBLIC_SERVER_RETRY_PERIOD_SECS = 3;
     private static final int PRIVATE_SERVER_RETRY_PERIOD_SECS = 15;
-    public static final int ENUMERATE_HW_PERIOD_SECS = 30;
     private static final int RATES_PERIOD_SECS = 5 * 60;
     private static final int VERSION_CHECK_PERIOD_HOURS = 24;
     private static final int CONNECTION_DELAY_SECS = 2;
@@ -133,13 +131,9 @@ public class AppServices {
 
     private static CurrencyRate fiatCurrencyExchangeRate;
 
-    private static List<Device> devices;
-
     private static final List<File> argFiles = new ArrayList<>();
 
     private static final List<URI> argUris = new ArrayList<>();
-
-    private static final Map<Address, BitcoinURI> payjoinURIs = new HashMap<>();
 
     private final ChangeListener<Boolean> onlineServicesListener = new ChangeListener<>() {
         @Override
@@ -801,25 +795,6 @@ public class AppServices {
         return fiatCurrencyExchangeRate;
     }
 
-    public static List<Device> getDevices() {
-        return devices == null ? new ArrayList<>() : devices;
-    }
-
-    public static BitcoinURI getPayjoinURI(Address address) {
-        return payjoinURIs.get(address);
-    }
-
-    public static void addPayjoinURI(BitcoinURI bitcoinURI) {
-        if(bitcoinURI.getPayjoinUrl() == null) {
-            throw new IllegalArgumentException("Not a payjoin URI");
-        }
-        payjoinURIs.put(bitcoinURI.getAddress(), bitcoinURI);
-    }
-
-    public static void clearPayjoinURI(Address address) {
-        payjoinURIs.remove(address);
-    }
-
     public static void clearTransactionHistoryCache(Wallet wallet) {
         ElectrumServer.clearRetrievedScriptHashes(wallet);
 
@@ -1423,11 +1398,6 @@ public class AppServices {
             log.warn("Tor stopped by itself; restarting it");
             restartTor(false);
         });
-    }
-
-    @Subscribe
-    public void usbDevicesFound(UsbDeviceEvent event) {
-        devices = Collections.unmodifiableList(event.getDevices());
     }
 
     @Subscribe

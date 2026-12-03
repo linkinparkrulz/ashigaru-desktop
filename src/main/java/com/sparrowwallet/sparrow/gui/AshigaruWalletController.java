@@ -50,7 +50,6 @@ public class AshigaruWalletController implements Initializable {
     @FXML private HBox swapBanner;
     @FXML private Label swapBannerLabel;
     @FXML private Button receiveCta;
-    @FXML private TabPane accountTabs;
     @FXML private Label balanceLabel;
     @FXML private Label mempoolLabel;
     @FXML private Label utxoCountLabel;
@@ -185,8 +184,6 @@ public class AshigaruWalletController implements Initializable {
         AshigaruGui.get().getMainController().startGuidedTour();
     }
 
-    private ChangeListener<Tab> tabSelectionListener;
-
     // Tracks whichever Whirlpool engine's start/stop/mixing state the mix button currently
     // reflects, so its listener can be moved when the active wallet/account changes instead of
     // leaving the button's text wired to a stale or no-longer-active engine.
@@ -210,80 +207,6 @@ public class AshigaruWalletController implements Initializable {
         this.activeAccountForm = activeForm;
         // Wallet name label removed from UI - account is now shown in sidebar
 
-        refreshAccountView();
-    }
-
-    // -------------------------------------------------------------------------
-    // Tab building
-    // -------------------------------------------------------------------------
-
-    private void buildAccountTabs(WalletForm masterForm) {
-        if (accountTabs == null) return; // account switching is handled by the main sidebar
-        // Remember which tab was active
-        Tab previouslySelected = accountTabs.getSelectionModel().getSelectedItem();
-        String previousTabText = previouslySelected != null ? previouslySelected.getText() : null;
-
-        // Remove old tab selection listener before clearing
-        if (tabSelectionListener != null) {
-            accountTabs.getSelectionModel().selectedItemProperty().removeListener(tabSelectionListener);
-        }
-        accountTabs.getTabs().clear();
-
-        // Master wallet = Deposit account
-        Tab depositTab = buildAccountTab("Deposit", masterForm);
-        accountTabs.getTabs().add(depositTab);
-
-        // Child wallets (Premix, Postmix, Badbank only — skip payment codes and other accounts)
-        for (WalletForm nestedForm : masterForm.getNestedWalletForms()) {
-            Wallet wallet = nestedForm.getWallet();
-            StandardAccount accountType = wallet.getStandardAccountType();
-            if (accountType == null) continue;
-            String tabName = switch (accountType) {
-                case WHIRLPOOL_PREMIX  -> "Premix";
-                case WHIRLPOOL_POSTMIX -> "Postmix";
-                case WHIRLPOOL_BADBANK -> "Badbank";
-                default -> null;  // skip all other child accounts (payment codes, etc.)
-            };
-            if (tabName == null) continue;
-            accountTabs.getTabs().add(buildAccountTab(tabName, nestedForm));
-        }
-
-        // Restore previously selected tab, or default to first
-        Tab toSelect = accountTabs.getTabs().stream()
-                .filter(t -> t.getText().equals(previousTabText))
-                .findFirst()
-                .orElse(accountTabs.getTabs().isEmpty() ? null : accountTabs.getTabs().get(0));
-        if (toSelect != null) {
-            accountTabs.getSelectionModel().select(toSelect);
-            if (toSelect.getUserData() instanceof WalletForm form) {
-                activateAccountForm(form);
-            }
-        }
-
-        tabSelectionListener = (obs, old, tab) -> {
-            if (tab != null && tab.getUserData() instanceof WalletForm form) {
-                activateAccountForm(form);
-            }
-        };
-        accountTabs.getSelectionModel().selectedItemProperty().addListener(tabSelectionListener);
-    }
-
-    private Tab buildAccountTab(String name, WalletForm form) {
-        Tab tab = new Tab(name);
-        tab.setClosable(false);
-        tab.setUserData(form);
-        return tab;
-    }
-
-    private void activateAccountForm(WalletForm form) {
-        activeAccountForm = form;
-        // Reset coordinator-reachability tracking when switching accounts; the next mix
-        // event for the newly active account repopulates it if mixing is still stuck.
-        clearCoordinatorWarning();
-        // A freshly selected account has no in-flight sync of its own; hide the banner until
-        // a WalletHistoryStartedEvent for this account arrives.
-        activeAccountSyncing = false;
-        setSyncingBarVisible(false);
         refreshAccountView();
     }
 
@@ -1108,17 +1031,6 @@ public class AshigaruWalletController implements Initializable {
     @Subscribe
     public void openWallets(OpenWalletsEvent event) {
         Platform.runLater(this::updateMixToButton);
-    }
-
-    @Subscribe
-    public void walletOpened(WalletOpenedEvent event) {
-        Wallet opened = event.getWallet();
-        // Rebuild tabs when a nested wallet (BIP47 or Whirlpool child) is opened for the
-        // currently displayed master wallet
-        if (!opened.isNested() && !opened.isWhirlpoolChildWallet()) return;
-        if (currentWalletForm == null) return;
-        if (!opened.getMasterWallet().equals(currentWalletForm.getWallet())) return;
-        Platform.runLater(() -> buildAccountTabs(currentWalletForm));
     }
 
     // -------------------------------------------------------------------------

@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigEncodingTest {
     private static final Charset CP1252 = Charset.forName("windows-1252");
-    private static final String LEGACY_PATH = "/home/José/hwi";
+    private static final String LEGACY_PATH = "/home/José/bitcoin";
 
     @TempDir
     Path home;
@@ -56,7 +56,7 @@ class ConfigEncodingTest {
     @Test
     void aCp1252ConfigWithANonAsciiPathLoadsAndIsRewrittenAsUtf8() throws Exception {
         File configFile = new File(home.toFile(), Config.CONFIG_FILENAME);
-        byte[] legacy = ("{\n  \"hwi\": \"" + LEGACY_PATH + "\"\n}\n").getBytes(CP1252);
+        byte[] legacy = ("{\n  \"coreDataDir\": \"" + LEGACY_PATH + "\"\n}\n").getBytes(CP1252);
         Files.write(configFile.toPath(), legacy);
         assertTrue(containsByte(legacy, (byte)0xE9));
         //InputStreamReader defaults to REPLACE, so the same bytes would load as U+FFFD and not throw
@@ -76,8 +76,8 @@ class ConfigEncodingTest {
         assertThrows(CharacterCodingException.class, () -> Config.decodeStrict(legacy, StandardCharsets.UTF_8));
 
         Config config = Config.get();
-        assertEquals(new File(LEGACY_PATH), config.getHwi());
-        assertEquals("José", config.getHwi().getParentFile().getName());
+        assertEquals(new File(LEGACY_PATH), config.getCoreDataDir());
+        assertEquals("José", config.getCoreDataDir().getParentFile().getName());
 
         config.writeRemainingConfig();
 
@@ -89,7 +89,7 @@ class ConfigEncodingTest {
 
         Config.resetInstance();
         Config reloaded = Config.get();
-        assertEquals(new File(LEGACY_PATH), reloaded.getHwi());
+        assertEquals(new File(LEGACY_PATH), reloaded.getCoreDataDir());
     }
 
     private static boolean containsByte(byte[] bytes, byte value) {

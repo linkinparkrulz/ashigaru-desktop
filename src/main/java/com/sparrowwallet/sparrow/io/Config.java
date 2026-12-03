@@ -32,7 +32,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
-import static com.sparrowwallet.sparrow.AppServices.ENUMERATE_HW_PERIOD_SECS;
 import static com.sparrowwallet.sparrow.net.PagedBatchRequestBuilder.DEFAULT_PAGE_SIZE;
 import static com.sparrowwallet.sparrow.net.TcpTransport.DEFAULT_MAX_TIMEOUT;
 import static com.sparrowwallet.sparrow.wallet.WalletUtxosEntry.DUST_ATTACK_THRESHOLD_SATS;
@@ -87,14 +86,10 @@ public class Config {
     private List<File> recentWalletFiles;
     private Integer keyDerivationPeriod;
     private long dustAttackThreshold = DUST_ATTACK_THRESHOLD_SATS;
-    private File hwi;
-    private int enumerateHwPeriod = ENUMERATE_HW_PERIOD_SECS;
     private QRDensity qrDensity;
-    private Boolean hdCapture;
-    private boolean mirrorCapture = true;
-    private boolean useZbar = true;
-    private String webcamDevice;
-    private String webcamDeviceId;
+    //Removed with the hardware-wallet and webcam code: hwi, enumerateHwPeriod, hdCapture, mirrorCapture, useZbar, webcamDevice,
+    //webcamDeviceId. Gson skips JSON keys that have no field, so an existing config file with them still loads (ConfigLegacyKeysTest);
+    //they are left out of the file on the next write.
     private ServerType serverType;
     private Server publicElectrumServer;
     private List<Server> discoveredServers;
@@ -581,69 +576,12 @@ public class Config {
         return dustAttackThreshold;
     }
 
-    public File getHwi() {
-        return hwi;
-    }
-
-    public void setHwi(File hwi) {
-        this.hwi = hwi;
-        flush();
-    }
-
-    public int getEnumerateHwPeriod() {
-        return enumerateHwPeriod;
-    }
-
     public QRDensity getQrDensity() {
         return qrDensity == null ? QRDensity.NORMAL : qrDensity;
     }
 
     public void setQrDensity(QRDensity qrDensity) {
         this.qrDensity = qrDensity;
-        flush();
-    }
-
-    public Boolean getHdCapture() {
-        return hdCapture;
-    }
-
-    public Boolean isHdCapture() {
-        return hdCapture != null && hdCapture;
-    }
-
-    public void setHdCapture(Boolean hdCapture) {
-        this.hdCapture = hdCapture;
-        flush();
-    }
-
-    public boolean isUseZbar() {
-        return useZbar;
-    }
-
-    public boolean isMirrorCapture() {
-        return mirrorCapture;
-    }
-
-    public void setMirrorCapture(boolean mirrorCapture) {
-        this.mirrorCapture = mirrorCapture;
-        flush();
-    }
-
-    public String getWebcamDevice() {
-        return webcamDevice;
-    }
-
-    public void setWebcamDevice(String webcamDevice) {
-        this.webcamDevice = webcamDevice;
-        flush();
-    }
-
-    public String getWebcamDeviceId() {
-        return webcamDeviceId;
-    }
-
-    public void setWebcamDeviceId(String webcamDeviceId) {
-        this.webcamDeviceId = webcamDeviceId;
         flush();
     }
 
