@@ -6,7 +6,6 @@ import com.samourai.whirlpool.client.mix.listener.MixFailReason;
 import com.samourai.whirlpool.client.mix.listener.MixStep;
 import com.samourai.whirlpool.client.wallet.beans.MixProgress;
 import com.samourai.whirlpool.client.whirlpool.beans.Pool;
-import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.bip47.PaymentCode;
 import com.sparrowwallet.drongo.protocol.Sha256Hash;
 import com.sparrowwallet.drongo.wallet.*;
@@ -38,8 +37,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.URL;
-import java.text.DateFormat;
-import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -421,32 +418,13 @@ public class AshigaruWalletController implements Initializable {
         utxoRows.clear();
         if (utxosEntry.getChildren() == null) return;
 
-        List<Entry> sorted = new ArrayList<>(utxosEntry.getChildren());
-        sorted.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
-
-        DateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm");
         UnitFormat fmt = Config.get().getUnitFormat() == null ? UnitFormat.DOT : Config.get().getUnitFormat();
-
-        for (Entry entry : sorted) {
-            if (!(entry instanceof UtxoEntry utxoEntry)) continue;
-            BlockTransactionHashIndex hashIndex = utxoEntry.getHashIndex();
-
-            String date    = hashIndex.getDate() != null ? df.format(hashIndex.getDate()) : "Unconfirmed";
-            String output  = hashIndex.getHash().toString() + ":" + hashIndex.getIndex();
-            String address;
-            try {
-                Address addr = utxoEntry.getAddress();
-                address = addr != null ? addr.toString() : "";
-            } catch(Exception e) {
-                address = "";
-            }
-            String label   = utxoEntry.getLabel() != null ? utxoEntry.getLabel() : "";
-            String value   = fmt.formatBtcValue(hashIndex.getValue()) + " BTC";
-
-            UtxoRow row = new UtxoRow(date, output, address, label, value, utxoEntry);
+        List<UtxoRow> rows = WalletTableRows.utxoRows(utxosEntry.getChildren(), fmt);
+        for (UtxoRow row : rows) {
             row.selected.addListener((obs, o, n) -> updateActionButtons());
-            utxoRows.add(row);
         }
+        //One list change for the whole table, after the clear() above (see WalletTableRows)
+        utxoRows.addAll(rows);
     }
 
     private void refreshTransactionTable() {
@@ -458,56 +436,13 @@ public class AshigaruWalletController implements Initializable {
         txnEntry.updateTransactions();
         if (txnEntry.getChildren() == null) return;
 
-        DateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm");
         UnitFormat fmt = Config.get().getUnitFormat() == null ? UnitFormat.DOT : Config.get().getUnitFormat();
 
         // Map each BIP47 child wallet's label-base -> sender payment code, so we can
         // resolve the full payment code behind a "From <abbrev/PayNym>" transaction label.
-        Map<String, PaymentCode> senderCodes = buildSenderPaymentCodes(activeAccountForm.getWallet());
+        Map<String, PaymentCode> senderCodes = WalletTableRows.senderPaymentCodes(activeAccountForm.getWallet());
 
-        List<Entry> entries = new ArrayList<>(txnEntry.getChildren());
-        // Most recent first
-        Collections.reverse(entries);
-
-        for (Entry entry : entries) {
-            if (!(entry instanceof TransactionEntry txEntry)) continue;
-            BlockTransaction blockTx = txEntry.getBlockTransaction();
-
-            String date = blockTx.getDate() != null ? df.format(blockTx.getDate()) : "Unconfirmed";
-            String txid = blockTx.getHashAsString();
-            String label = blockTx.getLabel() != null ? blockTx.getLabel() : "";
-            long net = txEntry.getValue();
-            String amount = (net >= 0 ? "+" : "") + fmt.formatBtcValue(net) + " BTC";
-
-            PaymentCode paymentCode = null;
-            if (label.startsWith("From ")) {
-                paymentCode = senderCodes.get(label.substring("From ".length()).trim());
-            }
-
-            txnRows.add(new TxnRow(date, txid, label, amount, txEntry, paymentCode));
-        }
-    }
-
-    /**
-     * Builds a lookup from each BIP47 child wallet's label-base to its sender payment code.
-     * The label-base mirrors how the "From ..." transaction label is generated in
-     * {@code WalletNode}: the child wallet label minus its trailing " &lt;ScriptType&gt;" suffix.
-     */
-    private Map<String, PaymentCode> buildSenderPaymentCodes(Wallet wallet) {
-        Map<String, PaymentCode> codes = new HashMap<>();
-        Wallet master = wallet.isMasterWallet() ? wallet : wallet.getMasterWallet();
-        if (master == null) return codes;
-        for (Wallet child : master.getChildWallets()) {
-            if (!child.isBip47() || child.getLabel() == null || child.getKeystores().isEmpty()) continue;
-            PaymentCode externalCode = child.getKeystores().get(0).getExternalPaymentCode();
-            if (externalCode == null) continue;
-            String suffix = " " + child.getScriptType().getName();
-            String base = child.getLabel().endsWith(suffix)
-                    ? child.getLabel().substring(0, child.getLabel().length() - suffix.length())
-                    : child.getLabel();
-            codes.put(base, externalCode);
-        }
-        return codes;
+        txnRows.addAll(WalletTableRows.txnRows(txnEntry.getChildren(), fmt, senderCodes));
     }
 
     private void configureMixButtons(Wallet wallet) {
