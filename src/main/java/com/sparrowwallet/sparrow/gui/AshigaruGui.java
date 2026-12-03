@@ -395,6 +395,12 @@ public class AshigaruGui extends Application {
             if (form.getWallet().isValid()) {
                 AppServices.clearTransactionHistoryCache(form.getWallet());
             }
+            // Premix/Postmix/Badbank are child (not nested) wallets, so the master's clear above does not reach their script hashes
+            for (WalletForm nested : form.getNestedWalletForms()) {
+                if (nested.getWallet().isValid()) {
+                    AppServices.clearTransactionHistoryCache(nested.getWallet());
+                }
+            }
         }
 
         // Sync AppServices.walletWindows — without this, getOpenWallets() returns a stale

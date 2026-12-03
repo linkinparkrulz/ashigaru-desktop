@@ -690,6 +690,10 @@ public class WalletForm {
                 EventManager.get().unregister(this);
                 for(WalletForm nestedWalletForm : nestedWalletForms) {
                     EventManager.get().unregister(nestedWalletForm);
+                    //Clear the nested accounts' retrieved script hashes too, so a closed wallet leaves none behind
+                    if(nestedWalletForm.getWallet().isValid()) {
+                        AppServices.clearTransactionHistoryCache(nestedWalletForm.getWallet());
+                    }
                 }
             }
         }

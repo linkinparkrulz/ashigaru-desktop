@@ -29,13 +29,18 @@ public class SubscriptionService {
         if(existingStatuses == null) {
             log.debug("Received script hash status update for unsubscribed script hash: " + scriptHash);
             ElectrumServer.updateSubscribedScriptHashStatus(scriptHash, status);
-        } else if(status != null && existingStatuses.contains(status)) {
-            log.debug("Received script hash status update, but status has not changed");
-            return;
         } else {
-            String oldStatus = Iterables.getLast(existingStatuses);
+            String oldStatus;
+            synchronized(existingStatuses) {
+                if(status != null && existingStatuses.contains(status)) {
+                    log.debug("Received script hash status update, but status has not changed");
+                    return;
+                }
+                oldStatus = existingStatuses.isEmpty() ? null : Iterables.getLast(existingStatuses);
+            }
             log.debug("Status updated for script hash " + scriptHash + ", was " + oldStatus + " now " + status);
-            existingStatuses.add(status);
+            //Through ElectrumServer so the list stays capped
+            ElectrumServer.updateSubscribedScriptHashStatus(scriptHash, status);
         }
 
         Platform.runLater(() -> EventManager.get().post(new WalletNodeHistoryChangedEvent(scriptHash)));
