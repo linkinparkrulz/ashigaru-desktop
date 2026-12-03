@@ -26,6 +26,10 @@ import java.util.Map;
  */
 public final class ProxiedHttp {
     static final int MAX_REDIRECTS = 5;
+    /** The most header lines a response may have, and separately the most trailer lines after a chunked body */
+    static final int MAX_HEADER_LINES = 256;
+    /** Request headers that carry credentials, dropped when a redirect leaves the origin they were meant for */
+    static final java.util.Set<String> CREDENTIAL_HEADERS = java.util.Set.of("authorization", "cookie", "proxy-authorization");
     /** The body cap when the caller does not set one: 16 MiB */
     public static final long DEFAULT_MAX_BODY_BYTES = 16L * 1024 * 1024;
 
@@ -87,15 +91,67 @@ public final class ProxiedHttp {
             throw new IOException("Not sent: a request to " + url.getHost() + " only goes through a SOCKS proxy (Tor)");
         }
         URL current = url;
+        Map<String, String> currentHeaders = headers;
         for(int redirects = 0; ; redirects++) {
-            Response response = once(method, current, headers, body, proxy, ssl, connectTimeoutMillis, readTimeoutMillis, maxBodyBytes, opened);
+            Response response = once(method, current, currentHeaders, body, proxy, ssl, connectTimeoutMillis, readTimeoutMillis, maxBodyBytes, opened);
             String location = response.headers().get("location");
-            if(!"GET".equals(method) || !isRedirect(response.status()) || location == null || redirects >= MAX_REDIRECTS) {
+            if(!"GET".equals(method) || !isRedirect(response.status()) || location == null) {
                 return response;
             }
             response.close();
-            current = redirectTarget(current, location);
+            if(redirects >= MAX_REDIRECTS) {
+                throw new IOException("Too many redirects (more than " + MAX_REDIRECTS + ") from " + url.getHost());
+            }
+            URL target = redirectTarget(current, location);
+            if(!sameOrigin(url, target)) {
+                currentHeaders = withoutCredentials(currentHeaders);
+            }
+            current = target;
         }
+    }
+
+    /** Whether two URLs share scheme, host and port */
+    static boolean sameOrigin(URL a, URL b) {
+        int portA = a.getPort() > 0 ? a.getPort() : a.getDefaultPort();
+        int portB = b.getPort() > 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol()) && a.getHost().equalsIgnoreCase(b.getHost()) && portA == portB;
+    }
+
+    /** The headers without Authorization, Cookie and Proxy-Authorization (any case) */
+    static Map<String, String> withoutCredentials(Map<String, String> headers) {
+        if(headers == null) {
+            return null;
+        }
+        Map<String, String> kept = new LinkedHashMap<>();
+        headers.forEach((name, value) -> {
+            if(!CREDENTIAL_HEADERS.contains(name.trim().toLowerCase(Locale.ROOT))) {
+                kept.put(name, value);
+            }
+        });
+        return kept;
+    }
+
+    /** Refuses a URL whose host or path would break the request head: line breaks and other control characters */
+    static void checkUrl(URL url) throws IOException {
+        if(hasControl(url.getHost()) || hasControl(url.getFile())) {
+            throw new IOException("Not sent: the address contains a line break or control character");
+        }
+        if(url.getHost() == null || url.getHost().isEmpty()) {
+            throw new IOException("Not sent: the address has no host");
+        }
+    }
+
+    private static boolean hasControl(String text) {
+        if(text == null) {
+            return false;
+        }
+        for(int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if(c < 0x20 || c == 0x7f) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isRedirect(int status) {
@@ -122,6 +178,7 @@ public final class ProxiedHttp {
     private static Response once(String method, URL url, Map<String, String> headers, byte[] body, Proxy proxy, SSLSocketFactory ssl,
                                  int connectTimeoutMillis, int readTimeoutMillis, long maxBodyBytes,
                                  java.util.function.Consumer<Socket> opened) throws IOException {
+        checkUrl(url);
         boolean https = url.getProtocol().equalsIgnoreCase("https");
         String host = url.getHost();
         int port = url.getPort() > 0 ? url.getPort() : url.getDefaultPort();
@@ -156,7 +213,11 @@ public final class ProxiedHttp {
             InputStream in = new BufferedInputStream(socket.getInputStream());
             int status = parseStatus(readLine(in));
             Map<String, String> responseHeaders = new LinkedHashMap<>();
+            int headerLines = 0;
             for(String line = readLine(in); !line.isEmpty(); line = readLine(in)) {
+                if(++headerLines > MAX_HEADER_LINES) {
+                    throw new IOException("Too many response headers (more than " + MAX_HEADER_LINES + ")");
+                }
                 int colon = line.indexOf(':');
                 if(colon > 0) {
                     responseHeaders.merge(line.substring(0, colon).trim().toLowerCase(Locale.ROOT), line.substring(colon + 1).trim(), (a, b) -> a + ", " + b);
@@ -171,6 +232,9 @@ public final class ProxiedHttp {
 
     static String requestHead(String method, URL url, String host, int port, boolean https, Map<String, String> headers, byte[] body) {
         String path = url.getFile() == null || url.getFile().isEmpty() ? "/" : url.getFile();
+        if(hasControl(path) || hasControl(host) || hasControl(method)) {
+            throw new IllegalArgumentException("The request line may not contain a line break or control character");
+        }
         boolean defaultPort = port == (https ? 443 : 80);
         StringBuilder head = new StringBuilder();
         head.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
@@ -214,11 +278,16 @@ public final class ProxiedHttp {
         }
         String length = headers.get("content-length");
         if(length != null) {
+            long declared;
             try {
-                return new BoundedInputStream(in, Long.parseLong(length.trim()));
+                declared = Long.parseLong(length.trim());
             } catch(NumberFormatException e) {
                 throw new IOException("Bad Content-Length: " + length);
             }
+            if(declared < 0) {
+                throw new IOException("Bad Content-Length: " + length);
+            }
+            return new BoundedInputStream(in, declared);
         }
         return in;
     }
@@ -363,10 +432,16 @@ public final class ProxiedHttp {
                 } catch(NumberFormatException e) {
                     throw new IOException("Bad chunk size: " + sizeLine);
                 }
+                if(chunkLeft < 0) {
+                    throw new IOException("Bad chunk size: " + sizeLine);
+                }
                 if(chunkLeft == 0) {
-                    //Trailers, up to the empty line
+                    //Trailers, up to the empty line, and no more of them than headers
+                    int trailerLines = 0;
                     while(!readLine(in).isEmpty()) {
-                        //ignored
+                        if(++trailerLines > MAX_HEADER_LINES) {
+                            throw new IOException("Too many trailers (more than " + MAX_HEADER_LINES + ")");
+                        }
                     }
                     done = true;
                     return false;

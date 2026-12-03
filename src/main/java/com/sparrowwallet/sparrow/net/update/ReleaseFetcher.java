@@ -30,7 +30,9 @@ public class ReleaseFetcher {
     private static final int CONNECT_TIMEOUT = 30000;
     private static final int READ_TIMEOUT = 60000;
     /** The most any one response may hold through the proxy: the release packages are a few hundred MB; each caller checks its own size too */
-    private static final long MAX_DOWNLOAD_BYTES = 2L * 1024 * 1024 * 1024;
+    static final long MAX_DOWNLOAD_BYTES = 2L * 1024 * 1024 * 1024;
+    /** The most release metadata (the GitHub API's JSON) that is read into memory */
+    static final long MAX_METADATA_BYTES = 16L * 1024 * 1024;
 
     /** A release as published on GitHub. */
     public record Release(String tag, List<ReleaseAsset> assets) {
@@ -152,8 +154,12 @@ public class ReleaseFetcher {
 
     private static String get(String url) throws IOException {
         Opened connection = open(url, "application/vnd.github+json");
+        if(connection.contentLength() > MAX_METADATA_BYTES) {
+            connection.close();
+            throw new IOException("Release information at " + url + " is larger than expected");
+        }
         StringBuilder builder = new StringBuilder();
-        try(BufferedReader reader = new BufferedReader(new InputStreamReader(connection.in(), StandardCharsets.UTF_8))) {
+        try(BufferedReader reader = new BufferedReader(new InputStreamReader(capped(connection.in(), MAX_METADATA_BYTES), StandardCharsets.UTF_8))) {
             String line;
             while((line = reader.readLine()) != null) {
                 builder.append(line).append('\n');
@@ -207,7 +213,52 @@ public class ReleaseFetcher {
             throw new IOException("HTTP " + code + " for " + url);
         }
 
-        return new Opened(connection.getInputStream(), connection.getContentLengthLong(), connection::disconnect);
+        //The same cap as through the proxy: a declared length over it is refused at once, and a body that runs past it fails when it does
+        long contentLength = connection.getContentLengthLong();
+        if(contentLength > MAX_DOWNLOAD_BYTES) {
+            connection.disconnect();
+            throw new IOException("Response too large: " + contentLength + " bytes for " + url);
+        }
+        return new Opened(capped(connection.getInputStream(), MAX_DOWNLOAD_BYTES), contentLength, connection::disconnect);
+    }
+
+    /** A stream that fails once more than {@code cap} bytes have been read from it */
+    static InputStream capped(InputStream in, long cap) {
+        return new java.io.FilterInputStream(in) {
+            private long count;
+
+            private void counted(long n) throws IOException {
+                count += n;
+                if(count > cap) {
+                    throw new IOException("Response too large: more than " + cap + " bytes");
+                }
+            }
+
+            @Override
+            public int read() throws IOException {
+                int c = super.read();
+                if(c != -1) {
+                    counted(1);
+                }
+                return c;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                int n = super.read(b, off, len);
+                if(n > 0) {
+                    counted(n);
+                }
+                return n;
+            }
+
+            @Override
+            public long skip(long n) throws IOException {
+                long skipped = super.skip(n);
+                counted(skipped);
+                return skipped;
+            }
+        };
     }
 
     private ReleaseFetcher() {}

@@ -44,6 +44,7 @@ public class LnurlAuth {
         byte[] urlBytes = Bech32.convertBits(bech32.data, 0, bech32.data.length, 5, 8, false);
         String strUrl = new String(urlBytes, StandardCharsets.UTF_8);
         this.url = new URL(strUrl);
+        requireSecureCallback(url);
 
         Map<String, String> parameterMap = new LinkedHashMap<>();
         String query = url.getQuery();
@@ -79,6 +80,21 @@ public class LnurlAuth {
         }
 
         this.action = parameterMap.get("action") == null ? "login" : parameterMap.get("action").toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * A login callback must be https, or plain http only to an onion service (whose address already authenticates it and whose traffic Tor
+     * encrypts), as LNURL requires: over plain http to anything else the signed login could be read or altered on the way.
+     */
+    static void requireSecureCallback(URL callback) {
+        String protocol = callback.getProtocol().toLowerCase(Locale.ROOT);
+        if(protocol.equals("https")) {
+            return;
+        }
+        if(protocol.equals("http") && Protocol.isOnionHost(callback.getHost())) {
+            return;
+        }
+        throw new IllegalArgumentException("The login address must use https (or be an onion address): " + callback.getProtocol() + "://" + callback.getHost());
     }
 
     public String getDomain() {
@@ -124,7 +140,8 @@ public class LnurlAuth {
         }
 
         if(log.isDebugEnabled()) {
-            log.debug("Received from " + callback + ": " + res);
+            //Only the host: the callback url carries the linking key and signature
+            log.debug("Received from " + callback.getHost() + ": " + res);
         }
 
         JsonObject result = JsonParser.parseString(res.toString()).getAsJsonObject();

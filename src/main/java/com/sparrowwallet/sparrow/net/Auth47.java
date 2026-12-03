@@ -67,6 +67,9 @@ public class Auth47 {
             this.callback = new URL(strCallback);
         }
 
+        //https, or http only to an onion service: a signed login never goes out over plain http on the clearnet
+        LnurlAuth.requireSecureCallback(callback);
+
         this.expiry = parameterMap.get("e");
         this.resource = parameterMap.get("r");
         if(resource == null) {
