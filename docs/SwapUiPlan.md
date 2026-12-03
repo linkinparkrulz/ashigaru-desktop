@@ -1,5 +1,7 @@
 # Swap UI refinement plan
 
+> **Historical document.** This is the plan for reworking the swap screens before the `xmr-swap` branch was merged into `main` (the merge is in the repository history). It is kept for the reasoning behind the decisions and is **not** kept up to date; the code is the source of truth. For what the swap screens do now, see [FEATURES.md](FEATURES.md).
+
 How the swap screens are being reworked ahead of merging `xmr-swap` into `main`. The aim is not more
 features. It is making the swap easier to read, harder to misunderstand, and honest about recovery.
 

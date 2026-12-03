@@ -1,5 +1,7 @@
 # Swap engine spike: embedding eigenwallet for Badbank → XMR
 
+> **Historical document.** This is a design spike written on 2026-10-24 against eigenwallet `4.16.1`, before the swap engine was built. It is kept for the reasoning behind the design and is **not** kept up to date: the engine now builds from the revision pinned in `swap-engine/EIGENWALLET_REV` with the patches in `swap-engine/patches/`, and the code is the source of truth (see [ARCHITECTURE.md](ARCHITECTURE.md) §9 and [NativeBinaries.md](NativeBinaries.md)). Where this page and the code disagree, the code is right.
+
 *Draft, 2026-10-24. Read against [eigenwallet/core](https://github.com/eigenwallet/core) tag `4.16.1`
 (GPL-3.0). Paths below are relative to that repository. Nothing was built; this is a source reading.*
 
