@@ -134,6 +134,11 @@ public class DojoBayDirectory {
      * Refused directories return a result with no listings and the reason.
      */
     public static Result fetch(HttpClientService http) throws Exception {
+        //Never directly, never offline: the refusal comes before any request (PR #38 review)
+        com.sparrowwallet.sparrow.net.TorOnly.require("Dojo Bay");
+        if(http == null || http.getTorProxy() == null) {
+            throw new java.io.IOException("Dojo Bay not fetched: there is no Tor proxy to fetch it through.");
+        }
         String operatorJson = fetchText(http, OPERATOR_URL);
         if(operatorJson.length() > MAX_OPERATOR_CHARS) {
             return remember(new Result(List.of(), Problem.TOO_LARGE, Instant.now()));

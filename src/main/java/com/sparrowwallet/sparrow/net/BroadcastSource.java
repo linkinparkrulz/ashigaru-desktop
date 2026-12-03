@@ -145,8 +145,17 @@ public enum BroadcastSource {
     protected abstract URL getURL(HostAndPort proxy) throws MalformedURLException;
 
     public Sha256Hash postTransactionData(String data) throws BroadcastException {
+        //A transaction is only ever pushed to these services over Tor, at their onion addresses: never directly, never in offline mode
+        String refusal = TorOnly.refusal();
+        if(refusal != null) {
+            throw new BroadcastException("Not broadcast via " + getName() + ": " + refusal + ".");
+        }
+
         //If a Tor proxy is configured, ensure we use a new circuit by configuring a random proxy password
         HttpClientService httpClientService = AppServices.getHttpClientService();
+        if(httpClientService.getTorProxy() == null) {
+            throw new BroadcastException("Not broadcast via " + getName() + ": there is no Tor proxy to send it through.");
+        }
         httpClientService.changeIdentity();
 
         try {

@@ -62,6 +62,12 @@ public enum ExchangeSource {
                 return new CoinbaseRates();
             }
 
+            String refusal = TorOnly.refusal();
+            if(refusal != null) {
+                log.info("Exchange rates not requested from " + this + ": " + refusal);
+                return new CoinbaseRates();
+            }
+
             if(log.isInfoEnabled()) {
                 log.info("Requesting exchange rates from " + url);
             }
@@ -82,6 +88,11 @@ public enum ExchangeSource {
         @Override
         public Map<Date, Double> getHistoricalExchangeRates(Currency currency, Date start, Date end) {
             Map<Date, Double> historicalRates = new TreeMap<>();
+            String refusal = TorOnly.refusal();
+            if(refusal != null) {
+                log.info("Historical exchange rates not requested from " + this + ": " + refusal);
+                return historicalRates;
+            }
             DateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd");
 
             Instant currentInstant = start.toInstant();
@@ -157,6 +168,12 @@ public enum ExchangeSource {
                 return new CoinGeckoRates();
             }
 
+            String refusal = TorOnly.refusal();
+            if(refusal != null) {
+                log.info("Exchange rates not requested from " + this + ": " + refusal);
+                return new CoinGeckoRates();
+            }
+
             if(log.isInfoEnabled()) {
                 log.info("Requesting exchange rates from " + url);
             }
@@ -176,6 +193,11 @@ public enum ExchangeSource {
 
         @Override
         public Map<Date, Double> getHistoricalExchangeRates(Currency currency, Date start, Date end) {
+            String refusal = TorOnly.refusal();
+            if(refusal != null) {
+                log.info("Historical exchange rates not requested from " + this + ": " + refusal);
+                return new TreeMap<>();
+            }
             long startDate = start.getTime() / 1000;
             long endDate = end.getTime() / 1000;
 
