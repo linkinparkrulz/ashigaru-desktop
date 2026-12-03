@@ -3,6 +3,7 @@ package com.sparrowwallet.sparrow;
 import com.beust.jcommander.JCommander;
 import com.sparrowwallet.drongo.Drongo;
 import com.sparrowwallet.drongo.Network;
+import com.sparrowwallet.drongo.log.ConsoleEnabledFilter;
 import com.sparrowwallet.sparrow.event.RequestConnectEvent;
 import com.sparrowwallet.sparrow.instance.InstanceException;
 import com.sparrowwallet.sparrow.instance.InstanceList;
@@ -13,6 +14,7 @@ import com.sparrowwallet.sparrow.net.ServerType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.bridge.SLF4JBridgeHandler;
+import org.slf4j.event.Level;
 
 import java.io.File;
 import java.util.List;
@@ -57,6 +59,10 @@ public class AshigaruTerminal {
 
         if(args.level != null) {
             Drongo.setRootLogLevel(args.level);
+            //The same gate as -Dashigaru.log.console=true; FILE logging already follows the level
+            if(args.level == Level.DEBUG || args.level == Level.TRACE) {
+                System.setProperty(ConsoleEnabledFilter.PROPERTY, "true");
+            }
         }
 
         if(args.dir != null) {
