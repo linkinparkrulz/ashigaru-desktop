@@ -43,11 +43,6 @@ public class NodeEntry extends Entry implements Comparable<NodeEntry> {
         return node.getOutputDescriptor();
     }
 
-    public void refreshChildren() {
-        getChildren().clear();
-        getChildren().addAll(createChildren(getWallet(), node));
-    }
-
     private static List<Entry> createChildren(Wallet wallet, WalletNode node) {
         return !node.getChildren().isEmpty() ?
                 node.getChildren().stream().filter(childNode -> !Config.get().isHideEmptyUsedAddresses() || childNode.getTransactionOutputs().isEmpty() || !childNode.getUnspentTransactionOutputs().isEmpty()).map(childNode -> new NodeEntry(wallet, childNode)).collect(Collectors.toList()) :

@@ -1022,12 +1022,6 @@ public class AshigaruWalletController implements Initializable {
         coordinatorWarningBar.setManaged(unreachable);
     }
 
-    private void clearCoordinatorWarning() {
-        connectingSince.clear();
-        coordinatorWarningBar.setVisible(false);
-        coordinatorWarningBar.setManaged(false);
-    }
-
     @Subscribe
     public void openWallets(OpenWalletsEvent event) {
         Platform.runLater(this::updateMixToButton);
