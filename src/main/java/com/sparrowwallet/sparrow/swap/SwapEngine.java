@@ -16,8 +16,14 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
@@ -36,11 +42,18 @@ public class SwapEngine {
     private static final String BUNDLED_NAME = "ashigaru_swap";
 
     private final SwapEngineLibrary library;
-    private final ExecutorService requests = Executors.newCachedThreadPool(runnable -> {
-        Thread thread = new Thread(runnable, "SwapEngine-request");
-        thread.setDaemon(true);
-        return thread;
-    });
+    /** Host requests (sign, fee rate, proofs...) run on a few threads at once; the engine asks one thing at a time per swap */
+    static final int REQUEST_THREADS = 4;
+    /** Requests beyond the busy threads wait here; past it a request is declined at once rather than piling up */
+    static final int REQUEST_QUEUE = 64;
+    /** Notifications (progress, log lines) waiting for the host. The engine's forwarder thread waits when it is full, which is its backpressure */
+    static final int NOTIFICATION_QUEUE = 1024;
+    private static final long NOTIFICATION_OFFER_SECONDS = 5;
+
+    //Notifications run on one thread, in the order the engine sent them (a swap's progress must not be shown out of order);
+    //requests on a small bounded pool, so a slow signing prompt does not hold up progress. Both made on start, stopped on shutdown.
+    private volatile ThreadPoolExecutor notifications;
+    private volatile ThreadPoolExecutor requests;
     //Held for as long as the engine lives: native code keeps calling it, and a collected JNA
     //callback crashes the JVM
     private SwapEngineLibrary.RequestCallback callback;
@@ -73,22 +86,88 @@ public class SwapEngine {
      * modules already in the process. libwinpthread comes first, as the other two import it.
      */
     private static void loadWindowsRuntime() throws java.io.IOException {
-        java.nio.file.Path dir = null;
+        Map<String, byte[]> dlls = new LinkedHashMap<>();
         for(String dll : List.of("libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll")) {
             try(java.io.InputStream in = SwapEngine.class.getClassLoader().getResourceAsStream(com.sun.jna.Platform.RESOURCE_PREFIX + "/" + dll)) {
-                if(in == null) {
-                    continue;
+                if(in != null) {
+                    dlls.put(dll, in.readAllBytes());
                 }
-                if(dir == null) {
-                    dir = java.nio.file.Files.createTempDirectory("ashigaru-swap");
-                    dir.toFile().deleteOnExit();
-                }
-                java.nio.file.Path file = dir.resolve(dll);
-                java.nio.file.Files.copy(in, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                file.toFile().deleteOnExit();
-                System.load(file.toAbsolutePath().toString());
-                log.debug("Loaded " + dll + " for the swap engine");
             }
+        }
+        if(dlls.isEmpty()) {
+            return;
+        }
+        for(java.nio.file.Path file : installRuntime(com.sparrowwallet.sparrow.io.Storage.getSparrowHome().toPath().resolve(RUNTIME_DIR), dlls)) {
+            System.load(file.toAbsolutePath().toString());
+            log.debug("Loaded " + file.getFileName() + " for the swap engine");
+        }
+    }
+
+    /** Under the app's home folder: one folder per set of MinGW runtime DLLs, named by their hash */
+    static final String RUNTIME_DIR = "swap-runtime";
+
+    /**
+     * Puts the runtime DLLs in {@code base}/&lt;hash of their names and contents&gt;/ and returns their paths, in the order given. The folder
+     * is the same every run of the same build, so nothing is left in the temp folder each start (Windows cannot delete a loaded DLL on
+     * exit, so deleteOnExit never worked), and a different build gets its own folder. A file already there is used only when it is
+     * byte for byte the shipped one; anything else is replaced before it is loaded. Folders of other builds are removed when possible.
+     */
+    static List<java.nio.file.Path> installRuntime(java.nio.file.Path base, Map<String, byte[]> dlls) throws java.io.IOException {
+        java.security.MessageDigest digest = sha256();
+        for(Map.Entry<String, byte[]> dll : dlls.entrySet()) {
+            digest.update(dll.getKey().getBytes(StandardCharsets.UTF_8));
+            digest.update((byte)0);
+            digest.update(dll.getValue());
+        }
+        String hash = Utils.bytesToHex(digest.digest()).substring(0, 16);
+        java.nio.file.Path dir = base.resolve(hash);
+        java.nio.file.Files.createDirectories(dir);
+
+        List<java.nio.file.Path> files = new ArrayList<>();
+        for(Map.Entry<String, byte[]> dll : dlls.entrySet()) {
+            java.nio.file.Path file = dir.resolve(dll.getKey());
+            if(!java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    || !java.util.Arrays.equals(java.nio.file.Files.readAllBytes(file), dll.getValue())) {
+                java.nio.file.Path temp = java.nio.file.Files.createTempFile(dir, dll.getKey(), ".tmp");
+                try {
+                    java.nio.file.Files.write(temp, dll.getValue());
+                    java.nio.file.Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } finally {
+                    java.nio.file.Files.deleteIfExists(temp);
+                }
+            }
+            files.add(file);
+        }
+
+        try(java.nio.file.DirectoryStream<java.nio.file.Path> others = java.nio.file.Files.newDirectoryStream(base)) {
+            for(java.nio.file.Path other : others) {
+                if(!other.equals(dir) && java.nio.file.Files.isDirectory(other, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    deleteQuietly(other);
+                }
+            }
+        } catch(java.io.IOException e) {
+            log.debug("Could not tidy " + base, e);
+        }
+        return files;
+    }
+
+    private static void deleteQuietly(java.nio.file.Path dir) {
+        //An older build's DLLs may still be loaded by another running Ashigaru; then they stay until a later start
+        try(java.nio.file.DirectoryStream<java.nio.file.Path> files = java.nio.file.Files.newDirectoryStream(dir)) {
+            for(java.nio.file.Path file : files) {
+                java.nio.file.Files.deleteIfExists(file);
+            }
+            java.nio.file.Files.deleteIfExists(dir);
+        } catch(java.io.IOException e) {
+            log.debug("Could not remove " + dir, e);
+        }
+    }
+
+    private static java.security.MessageDigest sha256() {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256");
+        } catch(java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -123,6 +202,7 @@ public class SwapEngine {
             throw new IllegalArgumentException("Swap seed must be 32 bytes");
         }
 
+        startExecutors();
         if(host != null) {
             this.host = host;
             callback = this::onRequest;
@@ -156,14 +236,79 @@ public class SwapEngine {
 
     /** Stops the engine. Unfinished swaps resume when an engine with the same data directory starts. */
     public void shutdown() throws SwapEngineException {
-        call(library::as_shutdown);
+        try {
+            call(library::as_shutdown);
+        } finally {
+            //After the engine: it sends nothing more once stopped. Queued notifications still reach the host; requests in hand finish,
+            //and their answers are refused by the stopped engine as they would be after a timeout
+            stopExecutors();
+        }
+    }
+
+    private synchronized void startExecutors() {
+        if(notifications == null || notifications.isShutdown()) {
+            notifications = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(NOTIFICATION_QUEUE),
+                    daemon("SwapEngine-notify"), (task, executor) -> waitForRoom(task, executor));
+        }
+        if(requests == null || requests.isShutdown()) {
+            requests = new ThreadPoolExecutor(REQUEST_THREADS, REQUEST_THREADS, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(REQUEST_QUEUE),
+                    daemon("SwapEngine-request"), new ThreadPoolExecutor.AbortPolicy());
+            requests.allowCoreThreadTimeOut(true);
+        }
+    }
+
+    private synchronized void stopExecutors() {
+        if(notifications != null) {
+            notifications.shutdown();
+        }
+        if(requests != null) {
+            requests.shutdown();
+        }
+    }
+
+    /** Whether both executors have stopped, for tests */
+    boolean executorsStopped() {
+        return (notifications == null || notifications.isShutdown()) && (requests == null || requests.isShutdown());
+    }
+
+    private static ThreadFactory daemon(String name) {
+        return runnable -> {
+            Thread thread = new Thread(runnable, name);
+            thread.setDaemon(true);
+            return thread;
+        };
+    }
+
+    /**
+     * A full notification queue makes the caller (the engine's single forwarder thread, never an engine worker) wait for room, so nothing
+     * is dropped and the order holds; after {@value #NOTIFICATION_OFFER_SECONDS} s, or once stopped, the notification is dropped.
+     */
+    private static void waitForRoom(Runnable task, ThreadPoolExecutor executor) {
+        try {
+            if(executor.isShutdown() || !executor.getQueue().offer(task, NOTIFICATION_OFFER_SECONDS, TimeUnit.SECONDS)) {
+                log.debug("Dropped a swap engine notification: the host is not keeping up");
+            }
+        } catch(InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void onRequest(long requestId, Pointer kindPointer, Pointer payloadPointer) {
         //Copy now: the strings are only valid during this call
         String kind = kindPointer.getString(0, StandardCharsets.UTF_8.name());
         String payloadJson = payloadPointer.getString(0, StandardCharsets.UTF_8.name());
-        requests.execute(() -> dispatch(requestId, kind, payloadJson));
+        ExecutorService executor = requestId == 0 ? notifications : requests;
+        try {
+            if(executor == null) {
+                throw new RejectedExecutionException("not started");
+            }
+            executor.execute(() -> dispatch(requestId, kind, payloadJson));
+        } catch(RejectedExecutionException e) {
+            if(requestId != 0) {
+                log.info("Declined swap engine request " + kind + ": too many requests waiting");
+                answer(requestId, null, "Ashigaru is busy; try again");
+            }
+        }
     }
 
     private void dispatch(long requestId, String kind, String payloadJson) {
