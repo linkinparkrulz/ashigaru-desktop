@@ -7,7 +7,7 @@ here breaks verifiers, so `ReleaseFormatTest` fails if `release.yaml` stops matc
 
 | File | What it is |
 |---|---|
-| the binaries (`Ashigaru-<version>-<arch>.AppImage`, `.dmg`, `.exe`, `.deb`...) | the payload |
+| the binaries (`Ashigaru-<version>-x86_64.AppImage`, `Ashigaru-<version>-aarch64.dmg`, `Ashigaru-<version>-x86_64.dmg`, `Ashigaru-<version>.exe`, and the `swap-engine-<target>-…` library files) | the payload |
 | `SHA256SUMS` | `sha256sum` lines, `<64 hex>  <file name>`, sorted by file name, one per payload file, file names without a path |
 | `MESSAGE.txt` | the text that is signed (below) |
 | `RELEASE-BIP47-SIGNATURE.txt` | a Bitcoin signed-message block over the exact bytes of `MESSAGE.txt` |

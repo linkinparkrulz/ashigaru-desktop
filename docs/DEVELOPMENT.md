@@ -17,7 +17,7 @@ the filterjar plugin in `build.gradle` keeps only the build platform's Tor binar
 ./gradlew jar          # build
 ./gradlew test         # run tests (JUnit 5)
 ./gradlew run          # launch the GUI from source
-./gradlew jpackage     # full platform installer (see §10 of ARCHITECTURE.md)
+./gradlew jpackage     # platform installer (see §11 of ARCHITECTURE.md; on Linux this is a local .deb, while releases ship an AppImage)
 ```
 
 The application plugin runs main class `com.sparrowwallet.sparrow.AshigaruTerminal` in module
@@ -31,7 +31,6 @@ The application plugin runs main class `com.sparrowwallet.sparrow.AshigaruTermin
 | `--network` / `-n` | `mainnet` (default), `testnet`, `testnet4`, `signet`, `regtest` |
 | `--dir` / `-d` | Override the home folder (useful for throwaway test profiles) |
 | `--level` / `-l` | Log level (`DEBUG`, `INFO`, …) |
-| `--terminal` / `-t` | Lanterna TUI instead of the JavaFX GUI |
 | `--version`, `--help` | As expected |
 
 With `./gradlew run`, pass flags as `./gradlew run --args="--network testnet --level DEBUG"`.
@@ -205,19 +204,17 @@ treat darkjar as vendored upstream (below).
 5. **Coordinator protocol version** (`WhirlpoolProtocol.PROTOCOL_VERSION = "0.23"`) must match
    the live coordinator; it is not a value to touch client-side.
 
-## 7. Current State (as of 2026-08, v1.4.5)
+## 7. Current State (as of v1.5.1)
 
-- Version `1.4.5` (`build.gradle`), developed on branch `v1.4.5`. 1.4.1 is the newest
-  *published* release. See the root `RELEASE_NOTES.md` for what changed, rather than
-  duplicating it here.
+- Version `1.5.1` (`ashigaruTerminalVersion` in `build.gradle` and `AshigaruTerminal.APP_VERSION`).
+  See the root `RELEASE_NOTES.md` for what changed, rather than duplicating it here.
 - All four original PLAN.md features are implemented (`receiveBtn`, `badbankInfoLabel`,
   `txnTable` toggle, post-Tx0 navigation all present in `AshigaruWalletController`); PLAN.md
   itself is historical (kept at `docs/PLAN.md`).
 - See the root `README.md` "Future Features" section for the current roadmap (not duplicated
   here to avoid this doc drifting out of sync with it).
-- Known code TODOs: zeroleak change-index revert and BIP69 output sorting remain unimplemented
-  in the vendored darkjar Tx0 construction path (inherited from upstream Samourai code, not
-  fixable in-tree without diverging from the vendored source); the `TESTNET4` enum mismatch
+- Known code TODOs: `BasicUtxoSupplier.java:155` ("zeroleak revert change index") and two TODOs
+  in `PremixHandler` (inherited from upstream Samourai code); the `TESTNET4` enum mismatch
   (§4) is still present as of this release.
 - Docs: `docs/ARCHITECTURE.md` (system breakdown), this file,
   `docs/ReproducibleBuilds.md`, `docs/SeedEntropyAnalysis.md`, the historical `docs/PLAN.md`,
@@ -298,18 +295,19 @@ Observe progress by registering on the client's own bus:
 - `Tx0Config`'s change account should be `WhirlpoolAccount.BADBANK` unless you have a
   deliberate reason otherwise.
 - Run everything through Tor; the coordinator endpoints are onion-only in practice.
-- The library is RxJava2/`streamsupport`-era Java (Android heritage) — it runs fine on modern
+- The library is RxJava 2-era Java (Android heritage) — it runs fine on modern
   JVMs but expect Java-8 idioms at the API surface.
 
 ### 8.5 Upstream references (and why you don't need them)
 
-The historical provenance: Samourai's `whirlpool-client` / `extlibj` / `soroban-client` lived
+The historical provenance: Samourai's `whirlpool-client` and `extlibj` lived
 on Samourai's own GitLab (offline since the 2024 takedown); Sparrow's `nightjar` bundle lives
 on the Sparrow Gitea (`code.sparrowwallet.com`). Neither is required: **the complete client
 source is vendored in this repo** under `darkjar/src/main/java/` — the repositories in the
-build files only serve prebuilt third-party artifacts for the *app* module, not any
-Whirlpool code. The build no longer uses the Sparrow Gitea at all: `bwt-jni`, `bokmakierie`
-and `fxsvgimage` come from Maven Central (`com.sparrowwallet:*`), as in Sparrow itself. Reading darkjar *is* reading the upstream client, pinned at
+build files only serve prebuilt third-party artifacts, not any
+Whirlpool code. The build does not use the Sparrow Gitea. The one remaining `com.sparrowwallet`
+Maven artifact is `toucan` (Maven Central); `bwt-jni`, `bokmakierie` and `fxsvgimage` are no
+longer dependencies. Reading darkjar *is* reading the upstream client, pinned at
 the exact revision this app runs. `whirlpool-client-cli` (Samourai's standalone CLI embedder)
 was the canonical example of using this library outside a wallet GUI; if unreachable, the
 Sparrow bridge classes in `sparrow/whirlpool/` serve the same illustrative purpose.
@@ -326,7 +324,5 @@ Sparrow bridge classes in `sparrow/whirlpool/` serve the same illustrative purpo
 | **Bordereau** | Random one-time token, blind-signed by the coordinator, that authorizes an output registration without linking it to an input |
 | **SCODE** | Partner/promo code embedded in the Tx0 fee payload (can discount the coordinator fee) |
 | **Doxxic change** | Change from Tx0 that remains linkable to the deposit — what Badbank holds |
-| **Cahoots** | Two-party collaborative transactions (StonewallX2 = 2-person coinjoin spend, Stowaway = payjoin variant), negotiated over Soroban |
-| **Soroban** | BIP47-encrypted RPC-over-Tor mailbox used as Cahoots transport (not part of the mix protocol) |
 | **PayNym** | Directory/social layer for BIP47 payment codes |
 | **Mix To** | Routing postmix outputs directly into a different (possibly offline) wallet after N mixes |

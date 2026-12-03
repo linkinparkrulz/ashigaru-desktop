@@ -1,7 +1,9 @@
 ====================================================================
  ASHIGARU DESKTOP - TESTING CHECKLIST
- Release: 1.4.5  (branch v1.4.5), plus the ux/phase-5-copy-continuity
- branch: sections 25 to 33
+ Release: 1.5.1  (branch hardening/wave-1, cut from
+ ux/phase-5-copy-continuity). Sections 1-24 began as the 1.4.5
+ checklist; 25 to 33 were added on the ux/phase-5 branch. Packaging
+ items in 15 and 17 match 1.5.x: one package per platform.
 ====================================================================
 
 HOW TO USE
@@ -267,15 +269,14 @@ HOW TO USE
         testing the newest release itself, set APP_VERSION lower in a
         local build to make an existing release appear as an update.
 
-  [ ] The package matching this install is preselected; the others are
-      still selectable. On Linux check the guess per install method:
-      AppImage -> .AppImage, Debian/Ubuntu -> .deb, Fedora -> .rpm.
-  [ ] The headless "ashigaru-server" build is never preselected, but
-      can still be chosen manually.
-  [ ] Fedora/RHEL/openSUSE preselects the .rpm rather than falling back
-      to the tarball (needs a release that actually ships one).
-  [ ] Windows lists the portable -windows.zip alongside the .exe and
-      .msi, with the .exe still preselected.
+  [ ] The package matching this install is preselected
+      (ReleaseArtifactSelector): Windows .exe, macOS the .dmg for this
+      chip (-aarch64 or -x86_64), Linux .AppImage. Releases ship one
+      package per platform, so there is usually nothing else to pick.
+      If a release ever carries another file of the same type, it is
+      still listed, not preselected. .deb, .rpm, .msi, .zip and
+      ashigaru-server packages are no longer published, and are not
+      offered.
   [ ] Download shows progress and can be cancelled; after cancelling,
       no stray .part file is left in <app home>/updates/.
   [ ] All four verification links show as they pass: signature,
@@ -322,14 +323,13 @@ HOW TO USE
 --------------------------------------------------------------------
  17. PACKAGING                                            (new in 1.4.5)
 --------------------------------------------------------------------
-  [ ] The release carries a desktop .rpm and a headless
-      ashigaru-server .rpm, alongside the .deb packages.
-  [ ] The release carries an .msi alongside the .exe installer.
-  [ ] SHA256SUMS lists every one of them.
-  [ ] On Windows, Settings -> Update lists the portable -windows.zip
-      alongside .exe and .msi, with .exe still preselected.
-  [ ] On Fedora/RHEL/openSUSE, Settings -> Update preselects the .rpm
-      rather than falling back to the tarball.
+  [ ] The release carries one package per platform: the Windows .exe,
+      a macOS .dmg per architecture, and the Linux .AppImage, plus the
+      swap-engine library files (see docs/ReleaseFormat.md).
+  [ ] SHA256SUMS lists every payload file (packages and engine files).
+  [ ] Settings -> Update lists only this platform's package type
+      (.exe / .dmg / .AppImage) and preselects the match. It does not
+      offer .deb, .rpm, .msi, .zip or ashigaru-server.
 
 
 --------------------------------------------------------------------
