@@ -19,7 +19,17 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import static com.sparrowwallet.sparrow.AppServices.ENUMERATE_HW_PERIOD_SECS;
@@ -114,7 +124,27 @@ public class Config {
 
     private static Config INSTANCE;
 
-    private static Gson getGson() {
+    //One Gson: adapters are stateless, and building it on every load or flush was wasted work
+    private static final Gson GSON = createGson();
+    private static final long FLUSH_DELAY_MS = 100;
+    private final AtomicBoolean configDirty = new AtomicBoolean();
+    private final AtomicBoolean flushScheduled = new AtomicBoolean();
+    private static final ScheduledExecutorService CONFIG_FLUSH_EXECUTOR = Executors.newSingleThreadScheduledExecutor(thread -> {
+        Thread flushThread = new Thread(thread, "config-flush");
+        flushThread.setDaemon(true);
+        return flushThread;
+    });
+
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Config config = INSTANCE;
+            if(config != null) {
+                config.writeRemainingConfig();
+            }
+        }, "config-flush-shutdown"));
+    }
+
+    private static Gson createGson() {
         GsonBuilder gsonBuilder = new GsonBuilder();
         gsonBuilder.registerTypeAdapter(File.class, new FileSerializer());
         gsonBuilder.registerTypeAdapter(File.class, new FileDeserializer());
@@ -130,24 +160,62 @@ public class Config {
 
     private static Config load() {
         File configFile = getConfigFile();
-        if(configFile.exists()) {
-            try {
-                Reader reader = new FileReader(configFile);
-                Config config = getGson().fromJson(reader, Config.class);
-                reader.close();
+        if(!configFile.exists()) {
+            return new Config();
+        }
 
+        try {
+            byte[] bytes = Files.readAllBytes(configFile.toPath());
+            try {
+                Config config = GSON.fromJson(decodeStrict(bytes, StandardCharsets.UTF_8), Config.class);
                 if(config != null) {
                     return config;
                 }
-            } catch(Exception e) {
-                log.error("Error opening " + configFile.getAbsolutePath(), e);
-                //Keep the unreadable file rather than letting the next flush overwrite it - it is the
-                //only copy of the user's settings, and a truncated one can still be read by hand
-                preserveCorruptConfig(configFile);
+            } catch(CharacterCodingException e) {
+                Config config = GSON.fromJson(decodeStrict(bytes, legacyCharset()), Config.class);
+                if(config != null) {
+                    //A legacy encoding: rewrite as UTF-8 on the next flush, including the one we schedule now
+                    config.configDirty.set(true);
+                    config.scheduleFlush();
+                    return config;
+                }
             }
+            //Keep the unreadable file rather than letting the next flush overwrite it - it is the
+            //only copy of the user's settings, and a truncated one can still be read by hand
+            log.error("Error opening " + configFile.getAbsolutePath() + ": could not parse");
+            preserveCorruptConfig(configFile);
+        } catch(Exception e) {
+            log.error("Error opening " + configFile.getAbsolutePath(), e);
+            preserveCorruptConfig(configFile);
         }
 
         return new Config();
+    }
+
+    /** Strict decode: malformed or unmappable input fails, it is not replaced */
+    static String decodeStrict(byte[] bytes, Charset charset) throws CharacterCodingException {
+        CharsetDecoder decoder = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        return decoder.decode(ByteBuffer.wrap(bytes)).toString();
+    }
+
+    /**
+     * The charset a pre-UTF-8 config was written in: windows-1252 on Windows, otherwise the platform
+     * default, except when that default is already UTF-8, in which case windows-1252 (an older Windows
+     * config is what a strict UTF-8 decode would have just rejected).
+     */
+    static Charset legacyCharset() {
+        if(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            return Charset.forName("windows-1252");
+        }
+        Charset platform = Charset.defaultCharset();
+        return platform.equals(StandardCharsets.UTF_8) ? Charset.forName("windows-1252") : platform;
+    }
+
+    /** For tests that need to load a fresh config from a temp home */
+    static synchronized void resetInstance() {
+        INSTANCE = null;
     }
 
     private static void preserveCorruptConfig(File configFile) {
@@ -910,24 +978,56 @@ public class Config {
         flush();
     }
 
+    /** Marks the in-memory config dirty and coalesces a write onto a short delay, so a burst of setters is one file write */
+    private void flush() {
+        configDirty.set(true);
+        scheduleFlush();
+    }
+
+    private void scheduleFlush() {
+        if(flushScheduled.compareAndSet(false, true)) {
+            CONFIG_FLUSH_EXECUTOR.schedule(this::writeConfigIfDirty, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private synchronized void writeConfigIfDirty() {
+        flushScheduled.set(false);
+        if(!configDirty.getAndSet(false)) {
+            return;
+        }
+        try {
+            writeConfig();
+        } finally {
+            if(configDirty.get()) {
+                scheduleFlush();
+            }
+        }
+    }
+
+    /** On exit, keep writing until a write starts with no further setters, so a delayed flush is not lost */
+    synchronized void writeRemainingConfig() {
+        flushScheduled.set(false);
+        while(configDirty.getAndSet(false)) {
+            writeConfig();
+        }
+    }
+
     /**
      * Writes the config by building it alongside the real file and moving it into place, so that a
      * crash or a second process writing at the same time leaves either the whole previous file or
      * the whole new one. Writing directly truncates the file before the first byte is written, which
      * is how a half-written config that no longer parses comes about.
      */
-    private synchronized void flush() {
-        Gson gson = getGson();
+    private void writeConfig() {
+        File configFile = getConfigFile();
+        File tempFile = new File(configFile.getParentFile(), CONFIG_TEMP_FILENAME);
         try {
-            File configFile = getConfigFile();
-            File tempFile = new File(configFile.getParentFile(), CONFIG_TEMP_FILENAME);
-
             //createOwnerOnlyFile fails if the path already exists, so clear anything a previous run left
             Files.deleteIfExists(tempFile.toPath());
             Storage.createOwnerOnlyFile(tempFile);
 
-            try(Writer writer = new FileWriter(tempFile)) {
-                gson.toJson(this, writer);
+            try(Writer writer = new OutputStreamWriter(new FileOutputStream(tempFile), StandardCharsets.UTF_8)) {
+                GSON.toJson(this, writer);
                 writer.flush();
             }
 
@@ -937,8 +1037,8 @@ public class Config {
                 //Not every filesystem can do this; a plain replace is still better than truncating in place
                 Files.move(tempFile.toPath(), configFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (IOException e) {
-            //Ignore
+        } catch(IOException e) {
+            log.error("Error writing " + configFile.getAbsolutePath(), e);
         }
     }
 

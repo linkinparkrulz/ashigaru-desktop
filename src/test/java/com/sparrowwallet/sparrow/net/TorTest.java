@@ -44,4 +44,16 @@ class TorTest {
         assertFalse(Tor.carriesJitEntitlement("a hardened runtime signature with no entitlements".getBytes(StandardCharsets.ISO_8859_1)));
         assertFalse(Tor.carriesJitEntitlement(null));
     }
+
+    @Test
+    void aJitEntitlementSpanningAScanBufferBoundaryIsStillFound() {
+        byte[] needle = "com.apple.security.cs.allow-jit".getBytes(StandardCharsets.ISO_8859_1);
+        //First read is SHIPPED_DAEMON_SCAN_BUFFER + needle.length - 1, so a needle starting at that
+        //buffer length minus (needle.length - 1) sits across the join with the next read
+        byte[] daemon = new byte[Tor.SHIPPED_DAEMON_SCAN_BUFFER + needle.length];
+        System.arraycopy(needle, 0, daemon, Tor.SHIPPED_DAEMON_SCAN_BUFFER, needle.length);
+        assertTrue(Tor.carriesJitEntitlement(daemon));
+        daemon[Tor.SHIPPED_DAEMON_SCAN_BUFFER + needle.length - 1] ^= 1;
+        assertFalse(Tor.carriesJitEntitlement(daemon));
+    }
 }
