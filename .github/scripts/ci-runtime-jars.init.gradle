@@ -1,0 +1,11 @@
+// CI only (security.yaml): copies the app's resolved runtime classpath, which takes in drongo's and darkjar's, into build/ci-runtime-jars, so
+// the dependency scan and SpotBugs see exactly the jars that ship. It resolves nothing the build does not already resolve, so the dependency
+// verification (gradle/verification-metadata.xml) applies to it like to the build, and build.gradle is unchanged.
+rootProject {
+    afterEvaluate { project ->
+        project.tasks.register('ciRuntimeJars', Sync) {
+            from project.configurations.named('runtimeClasspath')
+            into project.layout.buildDirectory.dir('ci-runtime-jars')
+        }
+    }
+}

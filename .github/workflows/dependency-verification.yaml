@@ -1,0 +1,65 @@
+name: Dependency verification
+
+# Resolves the app's compile and runtime dependencies on Windows and on both macOS architectures, where Gradle picks that platform's JavaFX
+# jars, so a gap in gradle/verification-metadata.xml shows in the pull request that causes it rather than in a release. Linux is covered by
+# test.yaml, which also checks the other platforms' JavaFX jars from Linux (resolveAllPlatformArtifacts). Only when the build changes.
+on:
+  pull_request:
+    paths:
+      - '**/*.gradle'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'buildSrc/**'
+      - '.github/workflows/dependency-verification.yaml'
+      - '.github/scripts/ci-runtime-jars.init.gradle'
+  push:
+    branches: [main]
+    paths:
+      - '**/*.gradle'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'buildSrc/**'
+      - '.github/workflows/dependency-verification.yaml'
+      - '.github/scripts/ci-runtime-jars.init.gradle'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  resolve:
+    name: Resolve (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15, macos-15-intel]
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21 (Temurin 21.0.13.1+2)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          # Exactly Temurin 21.0.13.1+2 (Adoptium's semver for it), not whatever is newest: the next step still stops the build below 21.0.13.1
+          java-version: '21.0.13+100000002.0.LTS'
+          check-latest: false
+
+      - name: Require the patched Java runtime
+        run: bash .github/scripts/require-java.sh 21.0.13.1
+
+      # No Gradle cache here on purpose: every artifact is downloaded and checked, as on a fresh machine
+      - name: Compile and resolve the runtime classpath
+        run: ./gradlew --init-script .github/scripts/ci-runtime-jars.init.gradle classes testClasses ciRuntimeJars
