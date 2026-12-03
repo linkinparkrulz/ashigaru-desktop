@@ -91,6 +91,15 @@ class TcpOverTlsTransportTest {
         System.setProperty("javax.net.ssl.trustStore", authorities.toString());
         System.setProperty("javax.net.ssl.trustStoreType", "PKCS12");
         System.setProperty("javax.net.ssl.trustStorePassword", "changeit");
+
+        //Each test starts with no saved pins (a previous test may have approved a certificate for localhost)
+        java.io.File certs = new java.io.File(tempDir.resolve("home").toFile(), com.sparrowwallet.sparrow.io.Storage.CERTS_DIR);
+        java.io.File[] saved = certs.listFiles();
+        if(saved != null) {
+            for(java.io.File file : saved) {
+                file.delete();
+            }
+        }
     }
 
     @AfterEach
@@ -160,7 +169,7 @@ class TcpOverTlsTransportTest {
     private Path pem(String name) throws IOException {
         Path file = tempDir.resolve(name);
         try(InputStream in = resource(name)) {
-            Files.copy(in, file);
+            Files.copy(in, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
         return file;
     }
@@ -215,6 +224,8 @@ class TcpOverTlsTransportTest {
                 transport.close();
             }
             assertTrue(server.handshake.get(10, TimeUnit.SECONDS));
+            assertFalse(transport.shouldSaveCertificate(), "a CA-checked handshake is not pinned");
+            assertNull(Storage.getCertificateFile("localhost"), "no cert file is saved after a CA-valid clearnet connection");
         }
     }
 
@@ -276,6 +287,49 @@ class TcpOverTlsTransportTest {
             assertEquals(ONION, requested.get(10, TimeUnit.SECONDS));
             assertTrue(server.handshake.get(10, TimeUnit.SECONDS));
         }
+    }
+
+    @Test
+    void aYesOnTheApprovalPromptSavesTheCertificateAndAConfiguredFileIsStillHonoured() throws Exception {
+        //The unrecognised-certificate dialog's Yes (AppServices / Server Preferences) calls Storage.saveCertificate, as here
+        Certificate selfSigned = certificate(pem("self-signed.pem"));
+        assertNull(Storage.getCertificateFile("private.example"));
+        Storage.saveCertificate("private.example", selfSigned);
+        assertNotNull(Storage.getCertificateFile("private.example"), "Yes on the prompt saves a pin");
+
+        //A cert file the user configured is still the only certificate trusted (existing pin path)
+        try(TlsServer server = new TlsServer("self-signed.p12")) {
+            java.io.File configured = pem("self-signed.pem").toFile();
+            TcpOverTlsTransport transport = new TcpOverTlsTransport(HostAndPort.fromParts("localhost", server.port()), configured);
+            assertFalse(transport.verifiesHostname(), "a configured cert file is a pin");
+            try {
+                transport.connect();
+            } finally {
+                transport.close();
+            }
+            assertTrue(server.handshake.get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void theApprovalDialogDoesNotCallAHostnameMismatchExpected() throws Exception {
+        Certificate selfSigned = certificate(pem("self-signed.pem"));
+        UnknownCertificateException unknown = new UnknownCertificateException("not signed", selfSigned, new java.security.cert.CertificateException("name"));
+        String message = unknown.approvalMessage("electrum.example");
+        assertTrue(message.startsWith("The certificate provided by the server at electrum.example is not signed by a recognised authority, or is not for this name."), message);
+        assertTrue(message.contains("If this is your own server with a self-signed certificate, that is expected."), message);
+        assertTrue(message.contains("If you chose a public or CA-signed server, or the name does not match, do not continue."), message);
+        assertTrue(message.contains("SHA-256 of the certificate:\n" + unknown.getFingerprint()), message);
+        assertTrue(message.contains("Yes pins this exact certificate. Later connections will require it, and will warn if it changes."), message);
+        assertTrue(message.contains("Trust this certificate for this server?"), message);
+        assertFalse(message.contains("This is expected for your own server"), "must not call a hostname mismatch expected as the first fact");
+        //Both dialogs use this text
+        String app = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/sparrowwallet/sparrow/AppServices.java"));
+        String prefs = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/sparrowwallet/sparrow/preferences/ServerPreferencesController.java"));
+        assertTrue(app.contains("unknownException.approvalMessage("));
+        assertTrue(prefs.contains("unknownException.approvalMessage("));
+        assertFalse(app.contains("This is expected for your own server"));
+        assertFalse(prefs.contains("This is expected for your own server"));
     }
 
     @Test

@@ -221,8 +221,10 @@ facade:
 - **TLS trust** (`TcpOverTlsTransport`): a pinned certificate (configured, or saved for the host) is the only one trusted. With
   no pin, an onion server's certificate is not checked against authorities (the onion address authenticates it); a clearnet
   server's must chain to a recognised authority and match the host name. Otherwise the connection fails with
-  `UnknownCertificateException`, and the user is shown the certificate's SHA-256 fingerprint and asked whether to trust it;
-  approving saves (pins) it, which is how a private server with a self-signed certificate is added.
+  `UnknownCertificateException`, and the user is shown the certificate's SHA-256 fingerprint and asked whether to trust it.
+  A certificate is saved only when the user answers Yes (trust on first use), or when they configured a cert file themselves.
+  A successful CA-checked handshake is not pinned: those certificates renew often, and a silent pin would treat every renewal as
+  a change. Approving a self-signed certificate pins that exact one; later connections require it and warn if it changes.
 - **RPC** is JSON-RPC 2.0 (`SimpleElectrumServerRpc` / `BatchedElectrumServerRpc`, the latter
   batching with retry: 5 attempts, 1s delay).
 - **Subscriptions:** script-hash subscriptions feed `WalletHistoryChangedEvent`s;
