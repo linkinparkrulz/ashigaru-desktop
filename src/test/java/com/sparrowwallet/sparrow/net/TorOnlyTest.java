@@ -63,6 +63,48 @@ class TorOnlyTest {
     }
 
     @Test
+    void whirlpoolLosingItsTorProxyRefusesEveryRequestAndKeepsTheOnionCoordinator() throws Exception {
+        //T2: setTorProxy(null), as when Tor stops, must not fall back to direct requests or to the clearnet coordinator
+        com.sparrowwallet.sparrow.whirlpool.Whirlpool whirlpool = new com.sparrowwallet.sparrow.whirlpool.Whirlpool(com.sparrowwallet.drongo.Network.MAINNET, TOR);
+        whirlpool.setTorProxy(null);
+        Object serverApi = serverApi(whirlpool);
+        String url = (String)field(serverApi, "urlServer");
+        assertEquals(com.samourai.whirlpool.client.wallet.beans.WhirlpoolServer.MAINNET.getServerUrlOnion(), url);
+        assertEquals(com.samourai.whirlpool.client.wallet.beans.WhirlpoolServer.MAINNET.getServerUrlOutputReg(), field(serverApi, "urlServerOutputReg"));
+        for(String client : new String[] {"httpClientRest", "httpClientRegOutput"}) {
+            Object http = field(serverApi, client);
+            assertTrue(http instanceof com.sparrowwallet.nightjar.http.RefusingHttpClient, client);
+        }
+        java.io.IOException refused = assertThrows(java.io.IOException.class, ((com.samourai.whirlpool.client.whirlpool.ServerApi)serverApi)::fetchPools);
+        assertEquals(com.sparrowwallet.sparrow.whirlpool.Whirlpool.TorRequiredHttpClientService.NO_TOR, refused.getMessage());
+
+        //And back through Tor once a proxy is set again: real clients, still the onion
+        whirlpool.setTorProxy(TOR);
+        Object again = serverApi(whirlpool);
+        assertEquals(com.samourai.whirlpool.client.wallet.beans.WhirlpoolServer.MAINNET.getServerUrlOnion(), field(again, "urlServer"));
+        assertFalse(field(again, "httpClientRest") instanceof com.sparrowwallet.nightjar.http.RefusingHttpClient);
+        whirlpool.setTorProxy(null);
+    }
+
+    private static Object serverApi(com.sparrowwallet.sparrow.whirlpool.Whirlpool whirlpool) throws Exception {
+        Object config = field(whirlpool, "config");
+        return config.getClass().getMethod("getServerApi").invoke(config);
+    }
+
+    private static Object field(Object target, String name) throws Exception {
+        for(Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch(NoSuchFieldException e) {
+                //look in the superclass
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    @Test
     void exchangeRatesWithoutTorAreNotRequested() throws Exception {
         //No Tor in a test run: nothing is fetched and nothing is returned
         for(ExchangeSource source : new ExchangeSource[] {ExchangeSource.COINBASE, ExchangeSource.COINGECKO}) {
