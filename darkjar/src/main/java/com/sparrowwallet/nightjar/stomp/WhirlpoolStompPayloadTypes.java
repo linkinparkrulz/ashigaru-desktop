@@ -1,11 +1,7 @@
 package com.sparrowwallet.nightjar.stomp;
 
-import com.samourai.whirlpool.protocol.websocket.messages.ConfirmInputRequest;
 import com.samourai.whirlpool.protocol.websocket.messages.ConfirmInputResponse;
 import com.samourai.whirlpool.protocol.websocket.messages.ErrorResponse;
-import com.samourai.whirlpool.protocol.websocket.messages.RegisterInputRequest;
-import com.samourai.whirlpool.protocol.websocket.messages.RevealOutputRequest;
-import com.samourai.whirlpool.protocol.websocket.messages.SigningRequest;
 import com.samourai.whirlpool.protocol.websocket.messages.SubscribePoolResponse;
 import com.samourai.whirlpool.protocol.websocket.notifications.ConfirmInputMixStatusNotification;
 import com.samourai.whirlpool.protocol.websocket.notifications.FailMixStatusNotification;
@@ -24,7 +20,12 @@ import static java.util.Map.entry;
  * <p>
  * Enumerated from the protocol sources on the classpath:
  * {@code darkjar/src/main/java/com/samourai/whirlpool/protocol/websocket/messages}
- * and {@code .../notifications}. Abstract types ({@code MixStatusNotification})
+ * and {@code .../notifications}. The list is receive-only: it holds what the coordinator
+ * sends on the private queue ({@code SubscribePoolResponse}, {@code ConfirmInputResponse},
+ * {@code ErrorResponse} and the concrete mix status notifications). Client-to-server request
+ * types ({@code RegisterInputRequest}, {@code ConfirmInputRequest}, {@code RevealOutputRequest},
+ * {@code SigningRequest}) are only ever serialized by the client and are not accepted inbound.
+ * Abstract types ({@code MixStatusNotification})
  * and the {@code MixStatus} enum are omitted because they are not instantiable
  * wire messages. Types are referenced by class literal so this class never calls
  * {@code Class.forName} on a coordinator-supplied name.
@@ -35,12 +36,8 @@ public final class WhirlpoolStompPayloadTypes {
     private static final int LOG_TYPE_MAX_CHARS = 128;
 
     public static final Map<String, Class<?>> ALLOWED = Map.ofEntries(
-            entry(ConfirmInputRequest.class.getName(), ConfirmInputRequest.class),
             entry(ConfirmInputResponse.class.getName(), ConfirmInputResponse.class),
             entry(ErrorResponse.class.getName(), ErrorResponse.class),
-            entry(RegisterInputRequest.class.getName(), RegisterInputRequest.class),
-            entry(RevealOutputRequest.class.getName(), RevealOutputRequest.class),
-            entry(SigningRequest.class.getName(), SigningRequest.class),
             entry(SubscribePoolResponse.class.getName(), SubscribePoolResponse.class),
             entry(ConfirmInputMixStatusNotification.class.getName(), ConfirmInputMixStatusNotification.class),
             entry(FailMixStatusNotification.class.getName(), FailMixStatusNotification.class),

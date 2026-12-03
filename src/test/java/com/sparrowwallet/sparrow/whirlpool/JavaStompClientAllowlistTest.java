@@ -62,18 +62,10 @@ class JavaStompClientAllowlistTest {
     private static final Map<String, String> FIXTURES = Map.ofEntries(
             Map.entry(SubscribePoolResponse.class.getName(),
                     "{\"networkId\":\"main\",\"denomination\":1000000,\"mustMixBalanceMin\":1,\"mustMixBalanceCap\":2,\"mustMixBalanceMax\":3}"),
-            Map.entry(ConfirmInputRequest.class.getName(),
-                    "{\"mixId\":\"mix\",\"blindedBordereau64\":\"Yg==\",\"userHash\":\"hash\"}"),
             Map.entry(ConfirmInputResponse.class.getName(),
                     "{\"mixId\":\"mix\",\"signedBordereau64\":\"Yg==\"}"),
             Map.entry(ErrorResponse.class.getName(),
                     "{\"message\":\"rejected\"}"),
-            Map.entry(RegisterInputRequest.class.getName(),
-                    "{\"poolId\":\"0.01btc\",\"utxoHash\":\"aa\",\"utxoIndex\":0,\"signature\":\"sig\",\"liquidity\":false}"),
-            Map.entry(RevealOutputRequest.class.getName(),
-                    "{\"mixId\":\"mix\",\"receiveAddress\":\"bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqxwbgws\"}"),
-            Map.entry(SigningRequest.class.getName(),
-                    "{\"mixId\":\"mix\",\"witnesses64\":[\"YQ==\"]}"),
             Map.entry(ConfirmInputMixStatusNotification.class.getName(),
                     "{\"mixId\":\"mix\",\"status\":\"CONFIRM_INPUT\",\"publicKey64\":\"YQ==\"}"),
             Map.entry(FailMixStatusNotification.class.getName(),
@@ -91,12 +83,8 @@ class JavaStompClientAllowlistTest {
     @Test
     void allowlistCoversEveryConcreteMessagesAndNotificationsType() {
         Set<String> expected = Set.of(
-                ConfirmInputRequest.class.getName(),
                 ConfirmInputResponse.class.getName(),
                 ErrorResponse.class.getName(),
-                RegisterInputRequest.class.getName(),
-                RevealOutputRequest.class.getName(),
-                SigningRequest.class.getName(),
                 SubscribePoolResponse.class.getName(),
                 ConfirmInputMixStatusNotification.class.getName(),
                 FailMixStatusNotification.class.getName(),
@@ -133,6 +121,10 @@ class JavaStompClientAllowlistTest {
                 "com.zaxxer.hikari.HikariConfig",
                 "java.lang.ProcessBuilder",
                 "java.lang.Runtime$Version",
+                ConfirmInputRequest.class.getName(),
+                RegisterInputRequest.class.getName(),
+                RevealOutputRequest.class.getName(),
+                SigningRequest.class.getName(),
                 "com.samourai.whirlpool.protocol.websocket.messages.SubscribePoolResponse$Evil")) {
             assertNull(WhirlpoolStompPayloadTypes.resolve(messageType), messageType);
         }
