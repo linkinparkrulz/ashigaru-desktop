@@ -127,8 +127,10 @@ public class Config {
     //One Gson: adapters are stateless, and building it on every load or flush was wasted work
     private static final Gson GSON = createGson();
     private static final long FLUSH_DELAY_MS = 100;
-    private final AtomicBoolean configDirty = new AtomicBoolean();
-    private final AtomicBoolean flushScheduled = new AtomicBoolean();
+    //Transient: these are runtime flags, not settings. If they are written to the file, a saved
+    //flushScheduled=true stops scheduleFlush from ever arming another write.
+    private transient AtomicBoolean configDirty = new AtomicBoolean();
+    private transient AtomicBoolean flushScheduled = new AtomicBoolean();
     private static final ScheduledExecutorService CONFIG_FLUSH_EXECUTOR = Executors.newSingleThreadScheduledExecutor(thread -> {
         Thread flushThread = new Thread(thread, "config-flush");
         flushThread.setDaemon(true);
@@ -169,12 +171,14 @@ public class Config {
             try {
                 Config config = GSON.fromJson(decodeStrict(bytes, StandardCharsets.UTF_8), Config.class);
                 if(config != null) {
+                    config.resetFlushState();
                     return config;
                 }
             } catch(CharacterCodingException e) {
                 Config config = GSON.fromJson(decodeStrict(bytes, legacyCharset()), Config.class);
                 if(config != null) {
                     //A legacy encoding: rewrite as UTF-8 on the next flush, including the one we schedule now
+                    config.resetFlushState();
                     config.configDirty.set(true);
                     config.scheduleFlush();
                     return config;
@@ -216,6 +220,16 @@ public class Config {
     /** For tests that need to load a fresh config from a temp home */
     static synchronized void resetInstance() {
         INSTANCE = null;
+    }
+
+    /**
+     * Drop any deserialized flush flags (including from a file written before these fields were
+     * transient) and start from a clean, unscheduled state. Called after every successful load;
+     * do not rely only on Gson skipping transient fields.
+     */
+    void resetFlushState() {
+        configDirty = new AtomicBoolean(false);
+        flushScheduled = new AtomicBoolean(false);
     }
 
     private static void preserveCorruptConfig(File configFile) {
