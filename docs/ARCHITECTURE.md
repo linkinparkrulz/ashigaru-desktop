@@ -705,7 +705,7 @@ same proxy via a localhost forwarder. How the library is built and bundled is in
   image the AppImage is made from), but no workflow publishes it.
 - The swap engine is built outside Gradle by `.github/workflows/swap-engine.yaml` and bundled into the jar by the package
   workflows; see [NativeBinaries.md](NativeBinaries.md).
-- On macOS the build ad-hoc signs the app bundle and the Tor daemon with `Ashigaru.entitlements` (`signTorDaemon`).
+- On macOS the build ad-hoc signs the app bundle with `Ashigaru.entitlements` and the Tor daemon with its own, minimal `Tor.entitlements` (`signTorDaemon`).
 - Reproducible-build flags (`preserveFileTimestamps=false`, `reproducibleFileOrder=true`);
   see `docs/ReproducibleBuilds.md`. Releases ship `SHA256SUMS`, `MESSAGE.txt` and a BIP47-signed `RELEASE-BIP47-SIGNATURE.txt`.
 

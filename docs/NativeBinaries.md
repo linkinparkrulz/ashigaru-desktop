@@ -120,5 +120,5 @@ is ignored on purpose.
 
 The Tor daemon comes from the `resource-exec-tor-gpl` Maven artifact (`vTor` in `build.gradle`). On macOS, `build.gradle`'s
 `signTorDaemon` task re-signs the daemon inside the resource jar with the allow-jit entitlement from
-`src/main/deploy/package/osx/Ashigaru.entitlements`, so Tor can compile its proof-of-work solver. It is a build step on a
+`src/main/deploy/package/osx/Tor.entitlements` (allow-jit and allow-unsigned-executable-memory, nothing else), so Tor can compile its proof-of-work solver. It is a build step on a
 dependency, not a committed file.
