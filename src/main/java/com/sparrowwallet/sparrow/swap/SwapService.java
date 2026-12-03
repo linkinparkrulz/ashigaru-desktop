@@ -34,8 +34,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -56,7 +54,6 @@ import java.util.function.Consumer;
  */
 public class SwapService implements SwapHost {
     private static final Logger log = LoggerFactory.getLogger(SwapService.class);
-    private static final int MAX_LOG_CHARS = 200_000;
     private static final int MAX_EVENT_CHARS = 600;
     //Tor stopping by itself this soon after the engine started is put down to the engine
     static final long TOR_LOSS_WINDOW_MILLIS = 90_000;
@@ -138,8 +135,8 @@ public class SwapService implements SwapHost {
     //Earlier identities' records, read only: a finished swap stays in the list under the identity it ran as
     private volatile List<SwapDetails.Store> pastDetailsStores = List.of();
     private String currentSwapId;
-    private final StringBuilder logText = new StringBuilder();
-    private final List<Consumer<String>> logListeners = new CopyOnWriteArrayList<>();
+    //The in-app swap log and its listeners (see SwapLog)
+    private final SwapLog swapLog = new SwapLog();
     private final List<Runnable> swapListeners = new CopyOnWriteArrayList<>();
 
     public static synchronized SwapService get() {
@@ -285,15 +282,15 @@ public class SwapService implements SwapHost {
     }
 
     public String getLog() {
-        return logText.toString();
+        return swapLog.text();
     }
 
     public void addLogListener(Consumer<String> listener) {
-        logListeners.add(listener);
+        swapLog.addListener(listener);
     }
 
     public void removeLogListener(Consumer<String> listener) {
-        logListeners.remove(listener);
+        swapLog.removeListener(listener);
     }
 
     /** Told when a swap starts or stops, so a swap list can refresh */
@@ -1082,52 +1079,13 @@ public class SwapService implements SwapHost {
         return engineLeftLoaded && torGone;
     }
 
-    /**
-     * Why these hosts must not be reached through this route, or null. Ashigaru's own Tor reaches anything; through a Settings proxy only onion
-     * hosts (and hosts on the user's own network or computer) are allowed, so nothing on the clearnet depends on that proxy being Tor.
-     */
+    /** Why these hosts must not be reached through this route, or null (see SwapRoutePolicy) */
     static String clearnetOverSettingsProxy(TorRoute.Route route, List<String> electrumUrls, List<String> moneroNodes) {
-        if(route == null || route.internal()) {
-            return null;
-        }
-        for(String url : electrumUrls) {
-            String host = hostOf(url.replaceFirst("^[a-z]+://", ""));
-            if(!onionOrLocal(host)) {
-                return "The Bitcoin server " + host + " is not an onion address, and the swap engine would reach it through the proxy in Settings. "
-                        + "With that proxy, swaps only use onion servers and nodes (or ones on your own network).";
-            }
-        }
-        for(String node : moneroNodes) {
-            String host = hostOf(node);
-            if(!onionOrLocal(host)) {
-                return "The Monero node " + host + " is not an onion address, and the swap engine would reach it through the proxy in Settings. "
-                        + "With that proxy, swaps only use onion servers and nodes (or ones on your own network).";
-            }
-        }
-        return null;
-    }
-
-    private static String hostOf(String hostAndPort) {
-        try {
-            return HostAndPort.fromString(hostAndPort.replaceFirst("/.*$", "")).getHost().toLowerCase(java.util.Locale.ROOT);
-        } catch(IllegalArgumentException e) {
-            return hostAndPort;
-        }
+        return SwapRoutePolicy.clearnetOverSettingsProxy(route, electrumUrls, moneroNodes);
     }
 
     static boolean onionOrLocal(String host) {
-        if(host == null) {
-            return false;
-        }
-        if(host.endsWith(".onion") || host.equals("localhost") || host.endsWith(".local") || host.endsWith(".localhost")) {
-            return true;
-        }
-        if(!com.google.common.net.InetAddresses.isInetAddress(host)) {
-            return false;
-        }
-        java.net.InetAddress address = com.google.common.net.InetAddresses.forString(host);
-        return address.isLoopbackAddress() || address.isSiteLocalAddress() || address.isLinkLocalAddress()
-                || address instanceof java.net.Inet6Address && (address.getAddress()[0] & 0xfe) == 0xfc;
+        return SwapRoutePolicy.onionOrLocal(host);
     }
 
     /** Every ten minutes while the engine runs on a Settings proxy, that proxy is checked again; on failure the engine stops (AD-24) */
@@ -1763,19 +1721,7 @@ public class SwapService implements SwapHost {
 
     /** Several lines at once: added to the in-app log together, and the log view is told once */
     private void appendLogs(List<String> lines) {
-        String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-        StringBuilder stamped = new StringBuilder();
-        for(String line : lines) {
-            stamped.append(time).append("  ").append(line).append(System.lineSeparator());
-            //The in-app swap log keeps the line as it is; the file, which people send around, gets it redacted
-            log.info(forLogFile(line));
-        }
-        logText.append(stamped);
-        if(logText.length() > MAX_LOG_CHARS) {
-            logText.delete(0, logText.length() - MAX_LOG_CHARS);
-        }
-        String text = stamped.toString();
-        logListeners.forEach(listener -> listener.accept(text));
+        swapLog.append(lines);
     }
 
     private SwapEngine loadEngine() {
