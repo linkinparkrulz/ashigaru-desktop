@@ -197,9 +197,26 @@ public class Whirlpool {
             HD_WalletFactoryGeneric hdWalletFactory = HD_WalletFactoryGeneric.getInstance();
             byte[] seed = hdWalletFactory.computeSeedFromWords(words);
             this.walletId = walletId;
+            HD_Wallet previous = hdWallet;
             hdWallet = new HD_Wallet(purpose, words, config.getNetworkParameters(), seed, passphrase);
+            //An open WhirlpoolWallet holds its own copy of the seed, so the one this replaces is not needed
+            if(previous != null && previous.getSeed() != null && previous.getSeed() != seed) {
+                Arrays.fill(previous.getSeed(), (byte)0);
+            }
         } catch(Exception e) {
             throw new IllegalStateException("Could not create Whirlpool HD wallet ", e);
+        }
+    }
+
+    /**
+     * Forgets the HD wallet once its wallet is closed: zeroes the seed bytes and drops the reference, so the keys derived from it
+     * become unreachable. Not part of {@link #shutdown()}, which also stops mixing that may be started again on the same wallet.
+     */
+    public void clearHDWallet() {
+        HD_Wallet cleared = hdWallet;
+        hdWallet = null;
+        if(cleared != null && cleared.getSeed() != null) {
+            Arrays.fill(cleared.getSeed(), (byte)0);
         }
     }
 

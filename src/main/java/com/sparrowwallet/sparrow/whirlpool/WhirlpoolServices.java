@@ -324,16 +324,22 @@ public class WhirlpoolServices {
                     Whirlpool.ShutdownService shutdownService = new Whirlpool.ShutdownService(whirlpool);
                     shutdownService.setOnSucceeded(workerStateEvent -> {
                         WhirlpoolEventService.getInstance().unregister(whirlpool);
+                        //The wallet is closed: its seed has no reason to stay in memory
+                        whirlpool.clearHDWallet();
                     });
                     shutdownService.setOnFailed(workerStateEvent -> {
                         log.error("Failed to shutdown whirlpool", workerStateEvent.getSource().getException());
                         WhirlpoolEventService.getInstance().unregister(whirlpool);
+                        //The wallet is closed: its seed has no reason to stay in memory
+                        whirlpool.clearHDWallet();
                     });
                     shutdownService.start();
                 } else {
                     //Ensure http clients are shutdown
                     whirlpool.shutdown();
                     WhirlpoolEventService.getInstance().unregister(whirlpool);
+                    //The wallet is closed: its seed has no reason to stay in memory
+                    whirlpool.clearHDWallet();
                 }
             }
 
@@ -359,16 +365,22 @@ public class WhirlpoolServices {
                         Whirlpool.ShutdownService shutdownService = new Whirlpool.ShutdownService(whirlpool);
                         shutdownService.setOnSucceeded(workerStateEvent -> {
                             WhirlpoolEventService.getInstance().unregister(whirlpool);
+                            //The wallet is closed: its seed has no reason to stay in memory
+                            whirlpool.clearHDWallet();
                         });
                         shutdownService.setOnFailed(workerStateEvent -> {
                             log.error("Failed to shutdown whirlpool", workerStateEvent.getSource().getException());
                             WhirlpoolEventService.getInstance().unregister(whirlpool);
+                            //The wallet is closed: its seed has no reason to stay in memory
+                            whirlpool.clearHDWallet();
                         });
                         shutdownService.start();
                     } else {
                         //Ensure http clients are shutdown
                         whirlpool.shutdown();
                         WhirlpoolEventService.getInstance().unregister(whirlpool);
+                        //The wallet is closed: its seed has no reason to stay in memory
+                        whirlpool.clearHDWallet();
                     }
                 }
 
