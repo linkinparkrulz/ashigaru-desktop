@@ -4,11 +4,11 @@ import com.samourai.http.client.HttpUsage;
 import com.samourai.http.client.JacksonHttpClient;
 import com.samourai.wallet.api.backend.beans.HttpException;
 import com.samourai.whirlpool.client.utils.ClientUtils;
+import org.eclipse.jetty.client.ContentResponse;
+import org.eclipse.jetty.client.FormRequestContent;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.util.FormContentProvider;
-import org.eclipse.jetty.client.util.StringContentProvider;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.util.Fields;
@@ -115,7 +115,7 @@ public class JavaHttpClient extends JacksonHttpClient {
     protected String requestJsonPost(String urlStr, Map<String, String> headers, String jsonBody) throws Exception {
         log.debug("POST " + urlStr);
         Request req = computeHttpRequest(urlStr, HttpMethod.POST, headers);
-        req.content(new StringContentProvider("application/json", jsonBody, StandardCharsets.UTF_8));
+        req.body(new StringRequestContent("application/json", jsonBody, StandardCharsets.UTF_8));
         return makeRequest(req);
     }
 
@@ -123,7 +123,7 @@ public class JavaHttpClient extends JacksonHttpClient {
     protected String requestJsonPostUrlEncoded(String urlStr, Map<String, String> headers, Map<String, String> body) throws Exception {
         log.debug("POST " + urlStr);
         Request req = computeHttpRequest(urlStr, HttpMethod.POST, headers);
-        req.content(new FormContentProvider(computeBodyFields(body)));
+        req.body(new FormRequestContent(computeBodyFields(body)));
         return makeRequest(req);
     }
 
@@ -146,7 +146,8 @@ public class JavaHttpClient extends JacksonHttpClient {
     protected String requestPostString(String urlStr, Map<String, String> headers, String contentType, String content) throws Exception {
         log.debug("POST " + urlStr);
         Request req = computeHttpRequest(urlStr, HttpMethod.POST, headers);
-        req.content(new StringContentProvider(content), contentType);
+        //As on Jetty 9: the given content type, or text/plain;charset=UTF-8 when there is none
+        req.body(contentType != null ? new StringRequestContent(contentType, content, StandardCharsets.UTF_8) : new StringRequestContent(content));
         return makeRequest(req);
     }
 
@@ -195,9 +196,11 @@ public class JavaHttpClient extends JacksonHttpClient {
         Request req = getJettyHttpClient().newRequest(url);
         req.method(method);
         if(headers != null) {
-            for(Map.Entry<String, String> entry : headers.entrySet()) {
-                req.header(entry.getKey(), entry.getValue());
-            }
+            req.headers(fields -> {
+                for(Map.Entry<String, String> entry : headers.entrySet()) {
+                    fields.add(entry.getKey(), entry.getValue());
+                }
+            });
         }
         req.timeout(requestTimeout, TimeUnit.MILLISECONDS);
         return req;

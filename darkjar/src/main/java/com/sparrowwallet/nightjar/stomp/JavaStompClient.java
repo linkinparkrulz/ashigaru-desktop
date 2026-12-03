@@ -9,8 +9,8 @@ import com.samourai.whirlpool.client.utils.ClientUtils;
 import com.samourai.whirlpool.protocol.WhirlpoolProtocol;
 import com.sparrowwallet.nightjar.http.JavaHttpClient;
 import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
-import org.eclipse.jetty.websocket.api.WebSocketAdapter;
 import org.eclipse.jetty.websocket.client.ClientUpgradeRequest;
 import org.eclipse.jetty.websocket.client.WebSocketClient;
 import org.slf4j.Logger;
@@ -22,10 +22,12 @@ import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -38,6 +40,8 @@ public class JavaStompClient implements IStompClient {
     private static final Logger log = LoggerFactory.getLogger(JavaStompClient.class);
     private static final long HEARTBEAT_DELAY_MS = 20_000L;
     private static final long CONNECT_TIMEOUT_SECONDS = 60L;
+    //Jetty 12 has no blocking send; a frame not written in this time fails the connection like a write error
+    private static final long SEND_TIMEOUT_SECONDS = 60L;
     private static final String SESSION_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
@@ -74,13 +78,13 @@ public class JavaStompClient implements IStompClient {
             HttpClient jettyHttpClient = httpClient.getJettyHttpClient();
             WebSocketClient wsClient = new WebSocketClient(jettyHttpClient);
             wsClient.setStopAtShutdown(false);
-            wsClient.getPolicy().setMaxTextMessageSize(StompFrame.MAX_SOCKJS_TEXT_BYTES);
-            wsClient.getPolicy().setMaxBinaryMessageSize(StompFrame.MAX_SOCKJS_TEXT_BYTES);
+            wsClient.setMaxTextMessageSize(StompFrame.MAX_SOCKJS_TEXT_BYTES);
+            wsClient.setMaxBinaryMessageSize(StompFrame.MAX_SOCKJS_TEXT_BYTES);
             wsClient.start();
             this.webSocketClient = wsClient;
 
             URI sockJsUri = buildSockJsWebSocketUri(url);
-            ClientUpgradeRequest upgradeRequest = new ClientUpgradeRequest();
+            ClientUpgradeRequest upgradeRequest = new ClientUpgradeRequest(sockJsUri);
             upgradeRequest.setHeader("User-Agent", ClientUtils.USER_AGENT);
 
             if (log.isDebugEnabled()) {
@@ -88,7 +92,7 @@ public class JavaStompClient implements IStompClient {
             }
 
             SockJsStompSocket socket = new SockJsStompSocket(stompHeaders, connectedFuture);
-            wsClient.connect(socket, sockJsUri, upgradeRequest).get(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            wsClient.connect(socket, upgradeRequest).get(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             connectedFuture.get(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             disconnect();
@@ -153,8 +157,8 @@ public class JavaStompClient implements IStompClient {
         webSocketClient = null;
         if (wsClient != null) {
             try {
-                // Keep the shared Jetty HttpClient alive; only stop the WebSocketClient wrapper
-                wsClient.removeBean(wsClient.getHttpClient());
+                // Keep the shared Jetty HttpClient alive; only stop the WebSocketClient wrapper. The HttpClient was started
+                // before the wrapper was made, so Jetty holds it as an unmanaged bean and stop() leaves it running.
                 wsClient.stop();
             } catch (Exception ignored) {
             }
@@ -192,7 +196,18 @@ public class JavaStompClient implements IStompClient {
 
     private synchronized void sendSockJsFrameDirect(Session session, String stompFrame) throws IOException {
         String encoded = OBJECT_MAPPER.writeValueAsString(new String[]{stompFrame});
-        session.getRemote().sendString(encoded);
+        Callback.Completable sent = new Callback.Completable();
+        session.sendText(encoded, sent);
+        try {
+            sent.get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted sending STOMP frame", e);
+        } catch (ExecutionException e) {
+            throw new IOException("Failed to send STOMP frame", e.getCause());
+        } catch (TimeoutException e) {
+            throw new IOException("Timed out sending STOMP frame", e);
+        }
     }
 
     private void startHeartbeats(String serverHeartbeatHeader) {
@@ -269,7 +284,8 @@ public class JavaStompClient implements IStompClient {
         }
     }
 
-    private final class SockJsStompSocket extends WebSocketAdapter {
+    /** Public because Jetty 12 calls the listener methods through a public method-handle lookup; a private class fails at connect */
+    public final class SockJsStompSocket extends Session.Listener.AbstractAutoDemanding {
         private final Map<String, String> connectHeaders;
         private final CompletableFuture<Void> connectedFuture;
 
@@ -279,8 +295,8 @@ public class JavaStompClient implements IStompClient {
         }
 
         @Override
-        public void onWebSocketConnect(Session session) {
-            super.onWebSocketConnect(session);
+        public void onWebSocketOpen(Session session) {
+            super.onWebSocketOpen(session);
             wsSession = session;
             lastReceivedAt.set(System.currentTimeMillis());
         }
@@ -423,8 +439,8 @@ public class JavaStompClient implements IStompClient {
         }
 
         @Override
-        public void onWebSocketClose(int statusCode, String reason) {
-            super.onWebSocketClose(statusCode, reason);
+        public void onWebSocketClose(int statusCode, String reason, Callback callback) {
+            callback.succeed();
             IOException closeEx = new IOException("WebSocket closed (" + statusCode + "): " + reason);
             failConnect(closeEx);
             if (!closed.get()) {
@@ -435,7 +451,14 @@ public class JavaStompClient implements IStompClient {
 
         @Override
         public void onWebSocketError(Throwable cause) {
-            super.onWebSocketError(cause);
+            if (closed.get()) {
+                //Our own disconnect: Jetty 12 reports the channel it closes while stopping (ClosedChannelException), as onWebSocketClose does
+                if (log.isDebugEnabled()) {
+                    log.debug("WebSocket error after disconnect: " + cause);
+                }
+                failConnect(cause);
+                return;
+            }
             log.error(" ! transportError: " + cause.getClass().getName() + ": " + cause.getMessage());
             failConnect(cause);
             disconnect();
