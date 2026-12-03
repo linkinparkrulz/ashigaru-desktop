@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class JavaHttpClient extends JacksonHttpClient {
     private Logger log = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
@@ -28,6 +29,10 @@ public class JavaHttpClient extends JacksonHttpClient {
     private final HttpUsage httpUsage;
     private final HttpClient httpClient;
     private final long requestTimeout;
+
+    //Restarts, stops and starts are made one at a time: several requests failing together used to each stop and start the same Jetty client concurrently
+    private final ReentrantLock lifecycleLock = new ReentrantLock();
+    private volatile boolean stopped;
 
     public JavaHttpClient(HttpUsage httpUsage, HttpClient httpClient, long requestTimeout) {
         super();
@@ -39,12 +44,35 @@ public class JavaHttpClient extends JacksonHttpClient {
 
     @Override
     public void connect() throws Exception {
-        if(!httpClient.isRunning()) {
-            httpClient.start();
+        if(httpClient.isRunning()) {
+            return;
+        }
+
+        lifecycleLock.lock();
+        try {
+            if(!httpClient.isRunning()) {
+                httpClient.start();
+            }
+        } finally {
+            lifecycleLock.unlock();
         }
     }
 
     public void restart() {
+        lifecycleLock.lock();
+        try {
+            doRestart();
+        } finally {
+            lifecycleLock.unlock();
+        }
+    }
+
+    private void doRestart() {
+        if(stopped) {
+            //Stopped for good (the service shut down): restarting would only leak a running client
+            return;
+        }
+
         try {
             if(log.isDebugEnabled()) {
                 log.debug("restart");
@@ -59,7 +87,9 @@ public class JavaHttpClient extends JacksonHttpClient {
     }
 
     public void stop() {
+        lifecycleLock.lock();
         try {
+            stopped = true;
             if(httpClient.isRunning()) {
                 httpClient.stop();
                 Executor executor = httpClient.getExecutor();
@@ -69,6 +99,8 @@ public class JavaHttpClient extends JacksonHttpClient {
             }
         } catch(Exception e) {
             log.error("Error stopping client", e);
+        } finally {
+            lifecycleLock.unlock();
         }
     }
 
@@ -174,7 +206,16 @@ public class JavaHttpClient extends JacksonHttpClient {
     @Override
     protected void onRequestError(Exception e) {
         super.onRequestError(e);
-        restart();
+        //A restart already under way for another failed request serves this one too: requests failing together cause one restart, not one each
+        if(lifecycleLock.tryLock()) {
+            try {
+                doRestart();
+            } finally {
+                lifecycleLock.unlock();
+            }
+        } else if(log.isDebugEnabled()) {
+            log.debug("restart already in progress");
+        }
     }
 
     public HttpUsage getHttpUsage() {

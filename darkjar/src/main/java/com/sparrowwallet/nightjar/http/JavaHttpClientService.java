@@ -48,15 +48,13 @@ public class JavaHttpClientService implements IHttpClientService {
 
     @Override
     public JavaHttpClient getHttpClient(HttpUsage httpUsage) {
-        JavaHttpClient httpClient = httpClients.get(httpUsage);
-        if(httpClient == null) {
+        //Atomic: two threads asking at once for the same usage both get the one client, rather than one of them a second client that is never stopped
+        return httpClients.computeIfAbsent(httpUsage, usage -> {
             if(log.isDebugEnabled()) {
-                log.debug("+httpClient[" + httpUsage + "]");
+                log.debug("+httpClient[" + usage + "]");
             }
-            httpClient = computeHttpClient(httpUsage);
-            httpClients.put(httpUsage, httpClient);
-        }
-        return httpClient;
+            return computeHttpClient(usage);
+        });
     }
 
     private JavaHttpClient computeHttpClient(HttpUsage httpUsage) {

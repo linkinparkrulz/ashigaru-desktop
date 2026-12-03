@@ -378,15 +378,8 @@ public class WhirlpoolServices {
         });
     }
 
-    @Subscribe
-    public void walletHistoryChanged(WalletHistoryChangedEvent event) {
-        Platform.runLater(() -> {
-            Whirlpool whirlpool = getWhirlpool(event.getWallet());
-            if (whirlpool != null) {
-                whirlpool.refreshUtxos();
-            }
-        });
-    }
+    //No WalletHistoryChangedEvent handler here: SparrowDataSource already refreshes the Whirlpool wallet for its own accounts,
+    //off the FX thread; refreshing here as well ran the same fetchWalletResponse() a second time, on the FX thread
 
     @Subscribe
     public void whirlpoolIndexHighFrequency(WhirlpoolIndexHighFrequencyEvent event) {
