@@ -1,0 +1,223 @@
+name: Package platforms
+
+# The four-platform packaging job shared by Package (package.yaml), Swap build (swap-package.yaml) and Release (release.yaml): one job per
+# platform builds the Windows installer, a DMG per macOS architecture or the AppImage, optionally with the swap engine inside, and uploads it.
+# The callers differ only in the inputs below. A release (release: true) stamps no build number, runs the workflow checks, also uploads the
+# engine files as release assets, names the DMGs by version and architecture, and builds without the Gradle cache.
+on:
+  workflow_call:
+    inputs:
+      swap_engine:
+        description: Bundle the swap engine built by swap-engine.yaml in the same run (artifact swap-engine-<target>)
+        type: boolean
+        default: false
+      release:
+        description: Build release packages from a v* tag (see above)
+        type: boolean
+        default: false
+      artifact_prefix:
+        description: Artifact name before the platform name
+        type: string
+        required: true
+      artifact_suffix:
+        description: Artifact name after the platform name
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      # One runner's network hiccup should not cancel the other platforms; a release stops at the first failure, as it cannot ship anyway
+      fail-fast: ${{ inputs.release }}
+      matrix:
+        include:
+          # target, prefix and lib locate the swap engine: the artifact it was built as, the folder JNA looks in on the class path, and the library's file name
+          - os: windows-2022
+            artifact-name: Windows
+            target: x86_64-pc-windows-gnu
+            prefix: win32-x86-64
+            lib: ashigaru_swap.dll
+          - os: ubuntu-22.04
+            artifact-name: Linux
+            target: x86_64-unknown-linux-gnu
+            prefix: linux-x86-64
+            lib: libashigaru_swap.so
+          - os: macos-15
+            artifact-name: macOS-arm64
+            target: aarch64-apple-darwin
+            prefix: darwin-aarch64
+            lib: libashigaru_swap.dylib
+          - os: macos-15-intel
+            artifact-name: macOS-x64
+            target: x86_64-apple-darwin
+            prefix: darwin-x86-64
+            lib: libashigaru_swap.dylib
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Test and nightly builds carry the run number and commit; a release carries its tag's version
+      - name: Stamp the build with its version
+        if: ${{ !inputs.release }}
+        shell: bash
+        run: bash .github/scripts/set-build-version.sh "${{ github.run_number }}" "${{ github.sha }}"
+
+      - name: Download the swap engine
+        if: ${{ inputs.swap_engine }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: swap-engine-${{ matrix.target }}
+          path: engine
+
+      # JNA looks for a bundled library under <os>-<arch>/ on the class path
+      - name: Bundle the swap engine
+        if: ${{ inputs.swap_engine }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "src/main/resources/${{ matrix.prefix }}"
+          # The library, and on Windows the MinGW runtime DLLs it needs
+          cp engine/* "src/main/resources/${{ matrix.prefix }}/"
+          ls -l "src/main/resources/${{ matrix.prefix }}"
+          test -f "src/main/resources/${{ matrix.prefix }}/${{ matrix.lib }}"
+
+      - name: Set up JDK 21 (Temurin 21.0.13.1+2)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          # Exactly Temurin 21.0.13.1+2 (Adoptium's semver for it), not whatever is newest: the next step still stops the build below 21.0.13.1
+          java-version: '21.0.13+100000002.0.LTS'
+          check-latest: false
+
+      - name: Require the patched Java runtime
+        shell: bash
+        run: bash .github/scripts/require-java.sh 21.0.13.1
+
+      # Downloaded dependencies and the Gradle distribution, per OS. Not for a release, which builds from a clean Gradle home. Gradle checks
+      # every dependency it resolves against gradle/verification-metadata.xml whether it comes from this cache or the network, so a cache cannot
+      # put a different jar into a package; the file is in the key, so a changed set of dependencies starts a new cache.
+      - name: Cache Gradle dependencies
+        if: ${{ !inputs.release }}
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
+          restore-keys: gradle-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Show Build Versions (Windows)
+        if: ${{ !inputs.release && runner.os == 'Windows' }}
+        shell: pwsh
+        run: .\gradlew.bat -v
+
+      - name: Show Build Versions (Linux/macOS)
+        if: ${{ !inputs.release && runner.os != 'Windows' }}
+        run: ./gradlew -v
+
+      - name: Extract version (Windows)
+        if: ${{ inputs.release && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          "VERSION=$($env:GITHUB_REF_NAME -replace '^v','')" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Extract version (Linux/macOS)
+        if: ${{ inputs.release && runner.os != 'Windows' }}
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      # The checks on the workflows themselves (pinned actions, timeouts, asset names, the release format), run by the release that relies on them
+      - name: Check the release workflows
+        if: ${{ inputs.release && runner.os == 'Linux' }}
+        # :test, the app's own: a bare "test" also runs drongo's, which fails with "No tests found" for this filter
+        run: ./gradlew :test --tests 'com.sparrowwallet.sparrow.net.update.ReleaseFormatTest'
+
+      - name: Build installer (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: .\gradlew.bat jpackage
+
+      - name: Build DMG (macOS)
+        if: ${{ runner.os == 'macOS' }}
+        run: ./gradlew jpackage
+
+      - name: Build AppImage (Linux)
+        if: ${{ runner.os == 'Linux' }}
+        run: ./gradlew packageAppImage
+
+      - name: Check the engine is in the app
+        if: ${{ inputs.swap_engine }}
+        shell: bash
+        run: |
+          jar=$(find build/libs -name '*.jar' | head -1)
+          unzip -l "$jar" | grep "${{ matrix.prefix }}/${{ matrix.lib }}"
+
+      # The engine files are also release assets, named by platform so that no two share a name, so that they get the checksum manifest and the
+      # build attestation like the packages do, and anyone can compare the library inside a package with the one the release names.
+      - name: Collect the engine files as release assets
+        if: ${{ inputs.release }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p engine-assets
+          for file in engine/*; do
+            # Only letters, digits, dot, underscore and dash: GitHub renames other characters in asset names (libstdc++-6.dll), and the
+            # renamed asset would no longer match its line in SHA256SUMS
+            name=$(printf '%s' "swap-engine-${{ matrix.target }}-$(basename "$file")" | LC_ALL=C sed 's/[^A-Za-z0-9._-]/_/g')
+            cp "$file" "engine-assets/$name"
+          done
+          ls -l engine-assets
+
+      - name: Rename macOS DMG (arm64)
+        if: ${{ inputs.release && matrix.artifact-name == 'macOS-arm64' }}
+        run: mv build/jpackage/*.dmg "build/jpackage/Ashigaru-${VERSION}-aarch64.dmg"
+
+      - name: Rename macOS DMG (x64)
+        if: ${{ inputs.release && matrix.artifact-name == 'macOS-x64' }}
+        run: mv build/jpackage/*.dmg "build/jpackage/Ashigaru-${VERSION}-x86_64.dmg"
+
+      # One package per platform: the .exe installer, a .dmg per macOS architecture and the AppImage.
+      # The in-app updater (ReleaseArtifactSelector) expects exactly these in a release.
+      # One more try after a pause before giving up, as for the engine (swap-engine.yaml): a single upload timeout should not lose a build.
+      # The retry's own failure fails the job.
+      # engine-assets/* is only listed for a release: an extra pattern would change the folder the other artifacts are rooted at (an empty line
+      # is skipped).
+      - name: Upload artifacts
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact_prefix }}${{ matrix.artifact-name }}${{ inputs.artifact_suffix }}
+          if-no-files-found: error
+          path: |
+            build/jpackage/*.exe
+            build/jpackage/*.dmg
+            build/distributions/*.AppImage
+            ${{ inputs.release && 'engine-assets/*' || '' }}
+
+      - name: Wait before trying the upload again
+        if: steps.upload.outcome == 'failure'
+        shell: bash
+        run: sleep 30
+
+      - name: Upload artifacts (second try)
+        if: steps.upload.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact_prefix }}${{ matrix.artifact-name }}${{ inputs.artifact_suffix }}
+          if-no-files-found: error
+          overwrite: true
+          path: |
+            build/jpackage/*.exe
+            build/jpackage/*.dmg
+            build/distributions/*.AppImage
+            ${{ inputs.release && 'engine-assets/*' || '' }}
