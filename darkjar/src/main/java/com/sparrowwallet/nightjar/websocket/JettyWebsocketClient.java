@@ -41,6 +41,7 @@ public class JettyWebsocketClient implements IWebsocketClient {
     @Override
     public void disconnect() {
         try {
+            //The Jetty HttpClient is shared with the REST client and was started before this wrapper, so stopping the wrapper leaves it running
             webSocketClient.stop();
         } catch(Exception e) {
             log.error("Error disconnecting", e);

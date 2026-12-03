@@ -1,16 +1,18 @@
 package com.sparrowwallet.nightjar.websocket;
 
+import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.api.annotations.OnWebSocketClose;
-import org.eclipse.jetty.websocket.api.annotations.OnWebSocketConnect;
+import org.eclipse.jetty.websocket.api.annotations.OnWebSocketOpen;
+import org.eclipse.jetty.websocket.api.annotations.WebSocket;
 
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+@WebSocket
 public class JettyWebsocket {
-    private Session session;
+    private volatile Session session;
 
-    @OnWebSocketConnect
+    @OnWebSocketOpen
     public void onConnect(Session session) {
         this.session = session;
     }
@@ -22,9 +24,9 @@ public class JettyWebsocket {
 
     public void sendMessage(String msg) {
         try {
-            Future<Void> fut;
-            fut = session.getRemote().sendStringByFuture(msg);
-            fut.get(2, TimeUnit.SECONDS);
+            Callback.Completable sent = new Callback.Completable();
+            session.sendText(msg, sent);
+            sent.get(2, TimeUnit.SECONDS);
         } catch(Throwable t) {
             t.printStackTrace();
         }
