@@ -1,0 +1,114 @@
+name: Security checks
+
+# Known vulnerabilities in the Java dependencies the app ships (Trivy) and static analysis of its own code (SpotBugs). Both fail only on what
+# is new: a HIGH or CRITICAL CVE not accepted in .github/security/trivyignore, or a SpotBugs finding (rank 1-14) not in
+# .github/security/spotbugs-baseline.xml. Weekly as well, since new CVEs are published against unchanged jars.
+# The tools are downloaded from their GitHub releases and checked against the SHA-256 written here (no third-party action).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 11 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  TRIVY_VERSION: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  SPOTBUGS_VERSION: 4.10.5
+  SPOTBUGS_SHA256: cce3244900cc215ccd9f5a8db29ed9468fc47824faf662f4fad005343d96007e
+
+jobs:
+  java:
+    name: Java dependency scan and SpotBugs
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21 (Temurin 21.0.13.1+2)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          # Exactly Temurin 21.0.13.1+2 (Adoptium's semver for it), not whatever is newest: the next step still stops the build below 21.0.13.1
+          java-version: '21.0.13+100000002.0.LTS'
+          check-latest: false
+
+      - name: Require the patched Java runtime
+        run: bash .github/scripts/require-java.sh 21.0.13.1
+
+      # The same cache as test.yaml; Gradle checks every dependency against gradle/verification-metadata.xml whichever way it arrives
+      - name: Cache Gradle dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
+          restore-keys: gradle-${{ runner.os }}-${{ runner.arch }}-
+
+      # The compiled classes for SpotBugs, and the resolved runtime classpath (the jars that ship) for both tools
+      - name: Build the classes and collect the runtime jars
+        run: ./gradlew --init-script .github/scripts/ci-runtime-jars.init.gradle classes :drongo:classes :darkjar:classes ciRuntimeJars
+
+      - name: Install Trivy ${{ env.TRIVY_VERSION }}
+        run: |
+          set -euo pipefail
+          file="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$file" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$file"
+          echo "$TRIVY_SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # Every finding, any severity, in the run summary; then the gate on HIGH and CRITICAL. Held until the end, so SpotBugs runs either way.
+      - name: Scan the runtime jars (Trivy)
+        id: trivy
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          trivy --version
+          trivy rootfs --quiet --scanners vuln --format table --ignorefile .github/security/trivyignore -o "$RUNNER_TEMP/trivy-all.txt" build/ci-runtime-jars
+          {
+            echo "### Java dependencies (Trivy ${TRIVY_VERSION}), all severities, accepted entries left out"
+            echo '```'
+            grep -v -E '│ +0 +│|^├|^│ +Target|^┌|^└' "$RUNNER_TEMP/trivy-all.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          trivy rootfs --quiet --skip-db-update --skip-java-db-update --scanners vuln --severity HIGH,CRITICAL \
+            --ignorefile .github/security/trivyignore --exit-code 1 build/ci-runtime-jars
+
+      - name: Install SpotBugs ${{ env.SPOTBUGS_VERSION }}
+        run: |
+          set -euo pipefail
+          file="spotbugs-${SPOTBUGS_VERSION}.tgz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$file" "https://github.com/spotbugs/spotbugs/releases/download/${SPOTBUGS_VERSION}/$file"
+          echo "$SPOTBUGS_SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
+          echo "SPOTBUGS_HOME=$RUNNER_TEMP/spotbugs-${SPOTBUGS_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Static analysis (SpotBugs)
+        id: spotbugs
+        continue-on-error: true
+        run: bash .github/scripts/spotbugs.sh check
+
+      - name: Fail on new findings
+        if: ${{ steps.trivy.outcome == 'failure' || steps.spotbugs.outcome == 'failure' }}
+        run: |
+          [ "${{ steps.trivy.outcome }}" != failure ] || echo "::error::Trivy: a HIGH or CRITICAL vulnerability not accepted in .github/security/trivyignore (see its step)"
+          [ "${{ steps.spotbugs.outcome }}" != failure ] || echo "::error::SpotBugs: a finding not in .github/security/spotbugs-baseline.xml (see its step)"
+          exit 1
