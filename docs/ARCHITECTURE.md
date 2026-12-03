@@ -714,7 +714,7 @@ same proxy via a localhost forwarder. How the library is built and bundled is in
 ## 12. darkjar: Dependencies & Provenance
 
 The Whirlpool client is **not** consumed as a Maven artifact — all of it is vendored source
-inside `darkjar` (411 Java and Kotlin files), compiled to a single jar that the root build re-badges as
+inside `darkjar` (353 Java and Kotlin files: 351 `.java`, 6 of them `package-info.java`, and 2 `.kt`), compiled to a single jar that the root build re-badges as
 the Java module `com.sparrowwallet.nightjar` version `0.2.41`. That
 version/name impersonates the original `nightjar` Maven artifact upstream Sparrow depended on,
 so Sparrow-side imports (`com.sparrowwallet.nightjar.http/stomp/tor`) work unchanged.
@@ -723,12 +723,16 @@ so Sparrow-side imports (`com.sparrowwallet.nightjar.http/stomp/tor`) work uncha
 
 | Package | Files | Origin |
 |---|---|---|
-| `com.samourai.whirlpool.client` / `.protocol` | 159 | Samourai's `whirlpool-client` + `whirlpool-protocol` libraries |
-| `com.samourai.wallet.*` (api, bip47, bip69, client, crypto, hd, segwit, send, util) | 103 | The parts of Samourai's `extlibj` the client needs — includes `SendFactoryGeneric` and `BoltzmannUtil` |
-| `com.samourai.http/stomp/tor/websocket` | 12 | Samourai's transport abstraction interfaces (`IHttpClient`, `IStompClient`, …) |
-| `org.bitcoinj` | 122 | A vendored, Samourai-patched **bitcoinj** — the whirlpool client's own Bitcoin stack |
-| `com.sparrowwallet.nightjar.*` | 10 | Craig Raw's nightjar glue (`JavaHttpClient`, `JavaStompClient`, `WhirlpoolTorClientService`, `JettyWebsocket*`) on Jetty |
-| `com.zeroleak.throwingsupplier` | 5 | Tiny checked-exception-supplier helper lib |
+| `com.samourai.whirlpool.client` / `.protocol` | 155 | Samourai's `whirlpool-client` + `whirlpool-protocol` libraries |
+| `com.samourai.wallet.*` (api, bip47, client, crypto, hd, segwit, send, util) | 72 | The parts of Samourai's `extlibj` the client needs — includes `SendFactoryGeneric` and `BoltzmannUtil` |
+| `com.samourai.http/stomp/tor` | 10 | Samourai's transport abstraction interfaces (`IHttpClient`, `IStompClient`, …) |
+| `org.bitcoinj` | 104 | A vendored, Samourai-patched **bitcoinj** — the whirlpool client's own Bitcoin stack |
+| `com.sparrowwallet.nightjar.*` | 9 | Craig Raw's nightjar glue (`JavaHttpClient`, `JavaHttpClientService`, `JavaStompClient`) on Jetty |
+| `com.zeroleak.throwingsupplier` | 3 | Tiny checked-exception-supplier helper lib |
+
+Classes nothing reaches (from the app, drongo or any test) were removed in T11: 60 files, among them the
+`JettyWebsocket*` wrappers, `WhirlpoolTorClientService`, the `com.samourai.websocket` interfaces, unused backend beans,
+pairing/explorer helpers and unused bitcoinj utilities.
 
 **Maven dependencies** (`darkjar/build.gradle`): BouncyCastle 1.87 (RSA blinding, EC crypto), Jetty 12.1 `jetty-client` and
 `jetty-websocket-jetty-client` (the HTTP and WebSocket client under `JavaHttpClientService` and `JavaStompClient`), Jackson
@@ -751,6 +755,21 @@ model, PSBTs, and Electrum sync, while the vendored bitcoinj drives Whirlpool tr
 construction and signing. The `SparrowDataSource` bridge (§8.7) is what keeps them consistent,
 converting drongo UTXOs/transactions into the bitcoinj-shaped structures whirlpool-client
 expects.
+
+**Where the boundary is.** darkjar does not depend on drongo, and no app class imports `org.bitcoinj`: the vendored bitcoinj
+is reached only through darkjar's own `com.samourai.*` types. The app crosses into darkjar in these places only:
+- `whirlpool/` (`Whirlpool`, `WhirlpoolServices`, `dataSource/*`, `dataPersister/*`, `tor/SparrowTorClientService`): the
+  §8.7 bridge. `Whirlpool` hands the wallet's seed words, passphrase and network to a darkjar `HD_Wallet` (bitcoinj keys
+  and `NetworkParameters` from then on); `SparrowDataSource` turns drongo UTXOs and transactions into whirlpool-client's
+  `WalletResponse`/`UnspentOutput` beans.
+- `net/HttpClientService` (implements darkjar's `IHttpClient`/`HttpUsage` for the client's REST calls).
+- Read-only use of darkjar beans for display: `wallet/UtxoEntry`, `wallet/WalletUtxosEntry`, `event/WhirlpoolMix*Event`,
+  and the `gui/Ashigaru*` controllers (`MixStep`, `MixProgress`, `Pool`, `Tx0` previews).
+- `gui/SentinelPairing` (darkjar's `AESUtil`/`CharSequenceX` for the pairing payload).
+
+Everything else in the app (wallet model, PSBTs, signing outside Whirlpool, Electrum sync, the swap engine host) is
+drongo only. Coins and transactions cross the boundary as txid strings and output indexes (for example
+`findUtxo(utxo.getHashAsString(), index)` and `Sha256Hash.wrap(tx0.getTxid())` in `Whirlpool`), never as bitcoinj objects.
 
 ---
 

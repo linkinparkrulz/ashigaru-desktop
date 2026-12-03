@@ -240,9 +240,10 @@ none of the Whirlpool code itself is fetched from anywhere; it is all in-tree so
 - `JavaHttpClientService` — Jetty-based `IHttpClientService` with per-usage client pooling
   and SOCKS proxy support. Construct with your Tor proxy `HostAndPort`.
 - `JavaStompClientService` — STOMP-over-WebSocket for the mix session.
-- `WhirlpoolTorClientService` — no-op Tor identity hooks; subclass to wire `changeIdentity()`
-  to your Tor controller's NEWNYM (see Sparrow's `SparrowTorClientService` for the pattern —
-  ~20 lines). **Do this**: without circuit rotation the dual-identity privacy model degrades.
+- `TorClientService` (`com.samourai.tor.client`) — the abstract Tor identity hook; extend it to wire
+  `changeIdentity()` to your Tor controller's NEWNYM (see Sparrow's `SparrowTorClientService` for the pattern —
+  ~20 lines). **Do this**: without circuit rotation the dual-identity privacy model degrades. (nightjar's no-op
+  `WhirlpoolTorClientService` was unused and went in T11.)
 
 **You implement** (this is the real integration work):
 
