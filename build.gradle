@@ -491,7 +491,6 @@ extraJavaModuleInfo {
         exports('com.samourai.whirlpool.client.wallet.data.walletState')
         exports('com.sparrowwallet.nightjar.http')
         exports('com.sparrowwallet.nightjar.stomp')
-        exports('com.sparrowwallet.nightjar.tor')
     }
     module('jcommander-1.81.jar', 'com.beust.jcommander', '1.81') {
         exports('com.beust.jcommander')
