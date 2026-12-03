@@ -794,11 +794,7 @@ public class ServerPreferencesController extends PreferencesDetailController {
                 }
             } else if(exception.getCause().getCause() instanceof UnknownCertificateException unknownException) {
                 //A clearnet server whose certificate no authority vouches for (usually a self-signed private server): pin it only once approved
-                Optional<ButtonType> optButton = AppServices.showErrorDialog("Unrecognised Server Certificate", "The certificate provided by the server at " + tlsServerException.getServer().getHost() +
-                        " is not signed by a recognised authority, or is not for this name." +
-                        "\n\nThis is expected for your own server with a self-signed certificate. Otherwise it may indicate a man-in-the-middle attack." +
-                        "\n\nSHA-256 fingerprint:\n" + unknownException.getFingerprint() +
-                        "\n\nTrust this certificate for this server?", ButtonType.NO, ButtonType.YES);
+                Optional<ButtonType> optButton = AppServices.showErrorDialog("Unrecognised Server Certificate", unknownException.approvalMessage(tlsServerException.getServer().getHost()), ButtonType.NO, ButtonType.YES);
                 if(optButton.isPresent() && optButton.get() == ButtonType.YES) {
                     Storage.saveCertificate(tlsServerException.getServer().getHost(), unknownException.getCertificate());
                     Platform.runLater(this::startElectrumConnection);

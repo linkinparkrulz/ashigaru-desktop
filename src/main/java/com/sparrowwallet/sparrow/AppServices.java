@@ -415,11 +415,7 @@ public class AppServices {
                     }
                 } else if(tlsServerException.getCause().getCause() instanceof UnknownCertificateException unknownException) {
                     //A clearnet server with a certificate no authority vouches for (usually a private server's self-signed one): trust it only once approved
-                    Optional<ButtonType> optButton = AppServices.showErrorDialog("Unrecognised Server Certificate", "The certificate provided by the server at " + tlsServerException.getServer().getHost() +
-                            " is not signed by a recognised authority, or is not for this name." +
-                            "\n\nThis is expected for your own server with a self-signed certificate. Otherwise it may indicate a man-in-the-middle attack." +
-                            "\n\nSHA-256 fingerprint:\n" + unknownException.getFingerprint() +
-                            "\n\nTrust this certificate for this server?", ButtonType.NO, ButtonType.YES);
+                    Optional<ButtonType> optButton = AppServices.showErrorDialog("Unrecognised Server Certificate", unknownException.approvalMessage(tlsServerException.getServer().getHost()), ButtonType.NO, ButtonType.YES);
                     if(optButton.isPresent() && optButton.get() == ButtonType.YES) {
                         Storage.saveCertificate(tlsServerException.getServer().getHost(), unknownException.getCertificate());
                         Platform.runLater(() -> restartService(connectionService));

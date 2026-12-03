@@ -19,6 +19,19 @@ public class UnknownCertificateException extends CertificateException {
         return certificate;
     }
 
+    /**
+     * The unrecognised-certificate dialog: it does not call a hostname mismatch "expected", says that Yes pins this exact
+     * certificate, and labels the fingerprint so it can be checked against the operator's published one.
+     */
+    public String approvalMessage(String host) {
+        return "The certificate provided by the server at " + host +
+                " is not signed by a recognised authority, or is not for this name." +
+                "\n\nIf this is your own server with a self-signed certificate, that is expected. If you chose a public or CA-signed server, or the name does not match, do not continue." +
+                "\n\nSHA-256 of the certificate:\n" + getFingerprint() +
+                "\n\nYes pins this exact certificate. Later connections will require it, and will warn if it changes." +
+                "\n\nTrust this certificate for this server?";
+    }
+
     /** The certificate's SHA-256 fingerprint (colon separated hex), for the user to compare with the server's own */
     public String getFingerprint() {
         try {

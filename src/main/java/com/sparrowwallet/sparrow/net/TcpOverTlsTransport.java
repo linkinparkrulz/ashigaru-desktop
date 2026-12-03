@@ -51,8 +51,8 @@ public class TcpOverTlsTransport extends TcpTransport {
      * <li>a pinned certificate (configured by the user, or approved / first seen earlier) is the only certificate trusted;</li>
      * <li>with no pin, an onion server's certificate is not checked against authorities: the onion address already authenticates the server;</li>
      * <li>with no pin, a clearnet server's certificate must chain to a recognised authority and be for the server's name. One that does not is
-     *     refused with an {@link UnknownCertificateException}, so the user can approve it (it is then pinned) - this is how a private server with
-     *     a self-signed certificate is added.</li>
+     *     refused with an {@link UnknownCertificateException}, so the user can approve it. Approving (Yes) pins that exact certificate;
+     *     a successful CA-checked handshake is not pinned. This is how a private server with a self-signed certificate is added.</li>
      * </ul>
      */
     private TrustManager[] getTrustManagers(File crtFile) throws IOException, CertificateException, NoSuchAlgorithmException, KeyStoreException {
@@ -271,14 +271,10 @@ public class TcpOverTlsTransport extends TcpTransport {
     }
 
     protected boolean shouldSaveCertificate() {
-        //Avoid saving the certificates for public servers - they change often, encourage approval complacency, and there is little a user can do to check
-        for(PublicElectrumServer publicElectrumServer : PublicElectrumServer.getServers()) {
-            if(publicElectrumServer.getServer().getHost().equals(server.getHost())) {
-                return false;
-            }
-        }
-
-        return Storage.getCertificateFile(server.getHost()) == null;
+        //Never on a successful handshake. A CA-checked clearnet certificate renews often; silently pinning it would treat every
+        //renewal as a change and train the user to click through. A certificate is saved only when the user answers Yes on the
+        //unrecognised or expired dialog (trust on first use), or when they configured a cert file themselves.
+        return false;
     }
 
     @Override
