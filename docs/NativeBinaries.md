@@ -96,8 +96,8 @@ which fails the build when the overlay is not committed.
 
 ### How it gets into the app
 
-The package workflows (`release.yaml`, `package.yaml` when "Include the swap engine" is ticked, and `swap-package.yaml`)
-download `swap-engine-<target>` and copy the files into `src/main/resources/<jna-prefix>/` before building, where JNA
+The package workflows (`release.yaml`, `package.yaml` when "Include the swap engine" is ticked, and `swap-package.yaml`, all through
+their shared packaging job `package-platforms.yaml`) download `swap-engine-<target>` and copy the files into `src/main/resources/<jna-prefix>/` before building, where JNA
 looks on the class path:
 
 | Platform | JNA prefix | File |
