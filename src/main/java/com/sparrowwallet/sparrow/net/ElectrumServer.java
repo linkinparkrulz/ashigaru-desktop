@@ -29,8 +29,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -60,20 +58,10 @@ public class ElectrumServer {
     /** How many recent statuses each subscribed script hash keeps: only the latest is read, and the rest only dedupe repeat notifications */
     static final int MAX_SUBSCRIBED_STATUSES = 16;
 
-    /** Script hashes by output script, so a 1,000-address refresh does not hash and hex-encode the same scripts over and over */
-    static final int MAX_CACHED_SCRIPT_HASHES = 50_000;
-
-    private static final Map<ByteBuffer, String> scriptHashCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(1024, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<ByteBuffer, String> eldest) {
-                    return size() > MAX_CACHED_SCRIPT_HASHES;
-                }
-            });
+    /** Script hashes by output script (see ScriptHashCache) */
+    static final int MAX_CACHED_SCRIPT_HASHES = ScriptHashCache.MAX_CACHED_SCRIPT_HASHES;
 
     private static Server previousServer;
-
-    private static Map<String, String> retrievedScriptHashes = Collections.synchronizedMap(new HashMap<>());
 
     private static final int MAX_CACHED_TRANSACTIONS = 500;
 
@@ -84,8 +72,6 @@ public class ElectrumServer {
                     return size() > MAX_CACHED_TRANSACTIONS;
                 }
             });
-
-    private static Set<String> sameHeightTxioScriptHashes = Collections.synchronizedSet(new HashSet<>());
 
     private static ElectrumServerRpc electrumServerRpc = new SimpleElectrumServerRpc();
 
@@ -155,7 +141,7 @@ public class ElectrumServer {
 
                 //If changing server, don't rely on previous transaction history
                 if(previousServer != null && !electrumServer.equals(previousServer)) {
-                    retrievedScriptHashes.clear();
+                    ScriptHashHistory.clearRetrieved();
                     retrievedTransactions.clear();
                     TransactionHistoryService.walletLocks.values().forEach(walletLock -> walletLock.initialized = false);
                 }
@@ -243,70 +229,15 @@ public class ElectrumServer {
     }
 
     private static void addCalculatedScriptHashes(Wallet wallet) {
-        getCalculatedScriptHashes(wallet).forEach(retrievedScriptHashes::putIfAbsent);
+        ScriptHashHistory.addCalculated(wallet);
     }
 
     private static void addCalculatedScriptHashes(WalletNode walletNode) {
-        Map<String, String> calculatedScriptHashStatuses = new HashMap<>();
-        addScriptHashStatus(calculatedScriptHashStatuses, walletNode);
-        calculatedScriptHashStatuses.forEach(retrievedScriptHashes::putIfAbsent);
+        ScriptHashHistory.addCalculated(walletNode);
     }
 
     private static Map<String, String> getCalculatedScriptHashes(Wallet wallet) {
-        Map<String, String> storedScriptHashStatuses = new HashMap<>();
-        storedScriptHashStatuses.putAll(calculateScriptHashes(wallet, KeyPurpose.RECEIVE));
-        storedScriptHashStatuses.putAll(calculateScriptHashes(wallet, KeyPurpose.CHANGE));
-        return storedScriptHashStatuses;
-    }
-
-    private static Map<String, String> calculateScriptHashes(Wallet wallet, KeyPurpose keyPurpose) {
-        Map<String, String> calculatedScriptHashes = new LinkedHashMap<>();
-        for(WalletNode walletNode : wallet.getNode(keyPurpose).getChildren()) {
-            addScriptHashStatus(calculatedScriptHashes, walletNode);
-        }
-
-        return calculatedScriptHashes;
-    }
-
-    private static void addScriptHashStatus(Map<String, String> calculatedScriptHashes, WalletNode walletNode) {
-        String scriptHash = getScriptHash(walletNode);
-        String scriptHashStatus = getScriptHashStatus(scriptHash, walletNode);
-        calculatedScriptHashes.put(scriptHash, scriptHashStatus);
-    }
-
-    private static String getScriptHashStatus(String scriptHash, WalletNode walletNode) {
-        List<BlockTransactionHashIndex> txos  = new ArrayList<>(walletNode.getTransactionOutputs());
-        txos.addAll(walletNode.getTransactionOutputs().stream().filter(BlockTransactionHashIndex::isSpent).map(BlockTransactionHashIndex::getSpentBy).collect(Collectors.toList()));
-        Set<Sha256Hash> unique = new HashSet<>(txos.size());
-        txos.removeIf(ref -> !unique.add(ref.getHash()));
-        txos.sort((txo1, txo2) -> {
-            if(txo1.getHeight() != txo2.getHeight()) {
-                return txo1.getComparisonHeight() - txo2.getComparisonHeight();
-            }
-
-            if(txo1.isSpent() && txo1.getSpentBy().equals(txo2)) {
-                return -1;
-            }
-
-            if(txo2.isSpent() && txo2.getSpentBy().equals(txo1)) {
-                return 1;
-            }
-
-            //We cannot further sort by order within a block, so sometimes multiple txos to an address will mean an incorrect status
-            //Save a record of these to avoid triggering an AllHistoryChangedEvent based on potentially incorrect calculated statuses
-            sameHeightTxioScriptHashes.add(scriptHash);
-            return 0;
-        });
-        if(!txos.isEmpty()) {
-            StringBuilder scriptHashStatus = new StringBuilder();
-            for(BlockTransactionHashIndex txo : txos) {
-                scriptHashStatus.append(txo.getHash().toString()).append(":").append(txo.getHeight()).append(":");
-            }
-
-            return Utils.bytesToHex(Sha256Hash.hash(scriptHashStatus.toString().getBytes(StandardCharsets.UTF_8)));
-        } else {
-            return null;
-        }
+        return ScriptHashHistory.calculated(wallet);
     }
 
     public static void clearRetrievedScriptHashes(Wallet wallet) {
@@ -316,8 +247,7 @@ public class ElectrumServer {
     }
 
     private static void clearRetrievedScriptHash(String scriptHash) {
-        retrievedScriptHashes.remove(scriptHash);
-        sameHeightTxioScriptHashes.remove(scriptHash);
+        ScriptHashHistory.clear(scriptHash);
     }
 
     public Map<WalletNode, Set<BlockTransactionHash>> getHistory(Wallet wallet) throws ServerException {
@@ -407,7 +337,7 @@ public class ElectrumServer {
         log.debug("Fetched history for: " + nodeTransactionMap.keySet());
 
         //Set the remaining WalletNode keys in nodeTransactionMap to empty sets to indicate no history (if no script hash history has already been retrieved in a previous call)
-        getAddressNodes(wallet, purposeNode).stream().filter(node -> !nodeTransactionMap.containsKey(node) && retrievedScriptHashes.get(getScriptHash(node)) == null).forEach(node -> nodeTransactionMap.put(node, Collections.emptySet()));
+        getAddressNodes(wallet, purposeNode).stream().filter(node -> !nodeTransactionMap.containsKey(node) && ScriptHashHistory.retrieved(getScriptHash(node)) == null).forEach(node -> nodeTransactionMap.put(node, Collections.emptySet()));
     }
 
     private void getHistoryToGapLimit(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode purposeNode) throws ServerException {
@@ -483,54 +413,14 @@ public class ElectrumServer {
         }
     }
 
-    /** Some servers can return the same tx as multiple ScriptHashTx entries with different heights. Take the highest height only */
+    /** Some servers can return the same tx as multiple ScriptHashTx entries with different heights. Take the highest height only (see ScriptHashHistory) */
     static Set<BlockTransactionHash> highestHeightReferences(ScriptHashTx[] txes) {
-        Set<BlockTransactionHash> references = new TreeSet<>();
-        Map<Sha256Hash, BlockTransactionHash> byHash = new HashMap<>(txes.length * 2);
-        for(ScriptHashTx tx : txes) {
-            BlockTransactionHash ref = tx.getBlockchainTransactionHash();
-            BlockTransactionHash existing = byHash.get(ref.getHash());
-            if(existing == null) {
-                references.add(ref);
-                byHash.put(ref.getHash(), ref);
-            } else if(existing.getHeight() < ref.getHeight()) {
-                references.remove(existing);
-                references.add(ref);
-                byHash.put(ref.getHash(), ref);
-            }
-        }
-
-        return references;
+        return ScriptHashHistory.highestHeightReferences(txes);
     }
 
-    /**
-     * Adds references to a node's existing set. Where an identical reference is already there, an earlier-height entry for the same tx is
-     * replaced, as before; the hash index is only built when that happens, and matches the first entry the old linear scan would have found.
-     */
+    /** Adds references to a node's existing set (see ScriptHashHistory) */
     static void mergeReferences(Set<BlockTransactionHash> existingReferences, Set<BlockTransactionHash> references) {
-        Map<Sha256Hash, BlockTransactionHash> firstByHash = null;
-        for(BlockTransactionHash reference : references) {
-            if(!existingReferences.add(reference)) {
-                if(firstByHash == null) {
-                    firstByHash = new HashMap<>(existingReferences.size() * 2);
-                    for(BlockTransactionHash existing : existingReferences) {
-                        firstByHash.putIfAbsent(existing.getHash(), existing);
-                    }
-                }
-
-                BlockTransactionHash existingReference = firstByHash.get(reference.getHash());
-                if(existingReference != null && existingReference.getHeight() < reference.getHeight()) {
-                    existingReferences.remove(existingReference);
-                    existingReferences.add(reference);
-                    firstByHash = null;
-                }
-            } else if(firstByHash != null) {
-                BlockTransactionHash first = firstByHash.get(reference.getHash());
-                if(first == null || reference.compareTo(first) < 0) {
-                    firstByHash.put(reference.getHash(), reference);
-                }
-            }
-        }
+        ScriptHashHistory.mergeReferences(existingReferences, references);
     }
 
     public void subscribeWalletNodes(Wallet wallet, Collection<WalletNode> nodes, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, int startIndex) throws ServerException {
@@ -548,7 +438,7 @@ public class ElectrumServer {
                     String subscribedStatus = getSubscribedScriptHashStatus(scriptHash);
                     if(subscribedStatus != null) {
                         //Already subscribed, but still need to fetch history from a used node if not previously fetched or present
-                        if(!subscribedStatus.equals(retrievedScriptHashes.get(scriptHash)) || !subscribedStatus.equals(getScriptHashStatus(scriptHash, node))) {
+                        if(!subscribedStatus.equals(ScriptHashHistory.retrieved(scriptHash)) || !subscribedStatus.equals(ScriptHashHistory.status(scriptHash, node))) {
                             nodeTransactionMap.put(node, new TreeSet<>());
                         }
                     } else if(!subscribedScriptHashes.containsKey(scriptHash) && scriptHashes.add(scriptHash)) {
@@ -575,7 +465,7 @@ public class ElectrumServer {
                     String scriptHash = getScriptHash(node);
 
                     //Check if there is history for this script hash, and if the history has changed since last fetched
-                    if(status != null && !status.equals(retrievedScriptHashes.get(scriptHash))) {
+                    if(status != null && !status.equals(ScriptHashHistory.retrieved(scriptHash))) {
                         //Set the value for this node to be an empty set to mark it as requiring a get_history RPC call for this wallet
                         nodeTransactionMap.put(node, new TreeSet<>());
                     }
@@ -777,74 +667,7 @@ public class ElectrumServer {
     }
 
     public void calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode node) {
-        Set<BlockTransactionHashIndex> transactionOutputs = new TreeSet<>();
-
-        //First check all provided txes that pay to this node
-        Script nodeScript = node.getOutputScript();
-        Set<BlockTransactionHash> history = nodeTransactionMap.get(node);
-        Map<Sha256Hash, BlockTransactionHash> txHashHistory = new HashMap<>();
-        for(BlockTransactionHash reference : history) {
-            txHashHistory.put(reference.getHash(), reference);
-            BlockTransaction blockTransaction = wallet.getTransactions().get(reference.getHash());
-            if(blockTransaction == null) {
-                throw new IllegalStateException("Did not retrieve transaction for hash " + reference.getHashAsString());
-            } else if(blockTransaction.equals(UNFETCHABLE_BLOCK_TRANSACTION)) {
-                throw new IllegalStateException("Could not retrieve transaction for hash " + reference.getHashAsString());
-            }
-            Transaction transaction = blockTransaction.getTransaction();
-
-            for(int outputIndex = 0; outputIndex < transaction.getOutputs().size(); outputIndex++) {
-                TransactionOutput output = transaction.getOutputs().get(outputIndex);
-                if (output.getScript().equals(nodeScript)) {
-                    BlockTransactionHashIndex receivingTXO = new BlockTransactionHashIndex(reference.getHash(), reference.getHeight(), blockTransaction.getDate(), reference.getFee(), output.getIndex(), output.getValue());
-                    transactionOutputs.add(receivingTXO);
-                }
-            }
-        }
-
-        //Then check all provided txes that pay from this node
-        for(BlockTransactionHash reference : history) {
-            BlockTransaction blockTransaction = wallet.getTransactions().get(reference.getHash());
-            if(blockTransaction == null || blockTransaction.equals(UNFETCHABLE_BLOCK_TRANSACTION)) {
-                throw new IllegalStateException("Could not retrieve transaction for hash " + reference.getHashAsString());
-            }
-            Transaction transaction = blockTransaction.getTransaction();
-
-            for(int inputIndex = 0; inputIndex < transaction.getInputs().size(); inputIndex++) {
-                TransactionInput input = transaction.getInputs().get(inputIndex);
-                Sha256Hash previousHash = input.getOutpoint().getHash();
-                BlockTransaction previousTransaction = wallet.getTransactions().get(previousHash);
-
-                if(previousTransaction == null) {
-                    //No referenced transaction found, cannot check if spends from wallet
-                    //This is fine so long as all referenced transactions have been returned, in which case this refers to a transaction that does not affect this wallet
-                    continue;
-                } else if(previousTransaction.equals(UNFETCHABLE_BLOCK_TRANSACTION)) {
-                    throw new IllegalStateException("Could not retrieve transaction for hash " + reference.getHashAsString());
-                }
-
-                BlockTransactionHash spentTxHash = txHashHistory.get(previousHash);
-                if(spentTxHash == null) {
-                    //No previous transaction history found, cannot check if spends from wallet
-                    //This is fine so long as all referenced transactions have been returned, in which case this refers to a transaction that does not affect this wallet node
-                    continue;
-                }
-
-                TransactionOutput spentOutput = previousTransaction.getTransaction().getOutputs().get((int)input.getOutpoint().getIndex());
-                if(spentOutput.getScript().equals(nodeScript)) {
-                    BlockTransactionHashIndex spendingTXI = new BlockTransactionHashIndex(reference.getHash(), reference.getHeight(), blockTransaction.getDate(), reference.getFee(), inputIndex, spentOutput.getValue());
-                    BlockTransactionHashIndex spentTXO = new BlockTransactionHashIndex(spentTxHash.getHash(), spentTxHash.getHeight(), previousTransaction.getDate(), spentTxHash.getFee(), spentOutput.getIndex(), spentOutput.getValue(), spendingTXI);
-
-                    Optional<BlockTransactionHashIndex> optionalReference = transactionOutputs.stream().filter(receivedTXO -> receivedTXO.getHash().equals(spentTXO.getHash()) && receivedTXO.getIndex() == spentTXO.getIndex()).findFirst();
-                    if(optionalReference.isEmpty()) {
-                        throw new IllegalStateException("Found spent transaction output " + spentTXO + " but no record of receiving it");
-                    }
-
-                    BlockTransactionHashIndex receivedTXO = optionalReference.get();
-                    receivedTXO.setSpentBy(spendingTXI);
-                }
-            }
-        }
+        Set<BlockTransactionHashIndex> transactionOutputs = ScriptHashHistory.nodeTransactionOutputs(wallet, nodeTransactionMap.get(node), node);
 
         if(!transactionOutputs.equals(node.getTransactionOutputs())) {
             node.updateTransactionOutputs(wallet, transactionOutputs);
@@ -1093,17 +916,7 @@ public class ElectrumServer {
 
     /** The Electrum script hash of an output script: keyed on the script bytes alone, so the same script always gives the same hash */
     static String getScriptHash(byte[] program) {
-        ByteBuffer key = ByteBuffer.wrap(Arrays.copyOf(program, program.length));
-        String cached = scriptHashCache.get(key);
-        if(cached != null) {
-            return cached;
-        }
-
-        byte[] hash = Sha256Hash.hash(program);
-        byte[] reversed = Utils.reverseBytes(hash);
-        String scriptHash = Utils.bytesToHex(reversed);
-        scriptHashCache.put(key, scriptHash);
-        return scriptHash;
+        return ScriptHashCache.scriptHash(program);
     }
 
     public static Map<String, List<String>> getSubscribedScriptHashes() {
@@ -1465,22 +1278,12 @@ public class ElectrumServer {
                     electrumServer.calculateNodeHistory(wallet, nodeTransactionMap);
 
                     //Add all of the script hashes we have now fetched the history for so we don't need to fetch again until the script hash status changes
-                    Set<WalletNode> updatedNodes = new HashSet<>();
                     Map<WalletNode, Set<BlockTransactionHashIndex>> walletNodes = wallet.getWalletNodes();
-                    for(WalletNode node : (nodes == null ? walletNodes.keySet() : nodes)) {
-                        String scriptHash = getScriptHash(node);
-                        String subscribedStatus = getSubscribedScriptHashStatus(scriptHash);
-                        if(!Objects.equals(subscribedStatus, retrievedScriptHashes.get(scriptHash))) {
-                            updatedNodes.add(node);
-                        }
-                        retrievedScriptHashes.put(scriptHash, subscribedStatus);
-                    }
+                    Set<WalletNode> updatedNodes = ScriptHashHistory.recordRetrieved(nodes == null ? walletNodes.keySet() : nodes, ElectrumServer::getSubscribedScriptHashStatus);
 
                     //If wallet was not empty, check if all used updated nodes have changed history
                     if(nodes == null && previousScriptHashes.values().stream().anyMatch(Objects::nonNull)) {
-                        if(!updatedNodes.isEmpty()
-                                && updatedNodes.equals(walletNodes.entrySet().stream().filter(entry -> !entry.getValue().isEmpty()).map(Map.Entry::getKey).collect(Collectors.toSet()))
-                                && !sameHeightTxioScriptHashes.containsAll(updatedNodes.stream().map(ElectrumServer::getScriptHash).collect(Collectors.toSet()))) {
+                        if(ScriptHashHistory.allUsedNodesChanged(updatedNodes, walletNodes)) {
                             //All used nodes on a non-empty wallet have changed history. Abort and trigger a full refresh.
                             log.info("All used nodes on a non-empty wallet have changed history. Triggering a full wallet refresh.");
                             throw new AllHistoryChangedException();
@@ -1491,7 +1294,7 @@ public class ElectrumServer {
                     if(nodes != null) {
                         for(WalletNode node : nodes) {
                             String scriptHash = getScriptHash(node);
-                            if(retrievedScriptHashes.get(scriptHash) == null && !node.getTransactionOutputs().isEmpty()) {
+                            if(ScriptHashHistory.retrieved(scriptHash) == null && !node.getTransactionOutputs().isEmpty()) {
                                 log.debug("Clearing transaction history for " + node);
                                 node.getTransactionOutputs().clear();
                             }
