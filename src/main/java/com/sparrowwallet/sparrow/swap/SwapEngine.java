@@ -46,10 +46,10 @@ public class SwapEngine {
     static final int REQUEST_THREADS = 4;
     /** Requests beyond the busy threads wait here; past it a request is declined at once rather than piling up */
     static final int REQUEST_QUEUE = 64;
+    //A "busy" decline must not fail a refund, punish, lock or approval; these wait for a slot instead
+    private static final java.util.Set<String> MUST_QUEUE = java.util.Set.of("sign", "prove", "fund_lock", "approve");
     /** Notifications (progress, log lines) waiting for the host. The engine's forwarder thread waits when it is full, which is its backpressure */
     static final int NOTIFICATION_QUEUE = 1024;
-    private static final long NOTIFICATION_OFFER_SECONDS = 5;
-
     //Notifications run on one thread, in the order the engine sent them (a swap's progress must not be shown out of order);
     //requests on a small bounded pool, so a slow signing prompt does not hold up progress. Both made on start, stopped on shutdown.
     private volatile ThreadPoolExecutor notifications;
@@ -198,10 +198,21 @@ public class SwapEngine {
 
     public void start(File dataDir, HostAndPort torProxy, byte[] seed, SwapHost host, List<String> electrumUrls,
                       List<String> moneroNodes, List<File> pastDataDirs) throws SwapEngineException {
-        if(seed.length != 32) {
-            throw new IllegalArgumentException("Swap seed must be 32 bytes");
+        try {
+            if(seed.length != 32) {
+                throw new IllegalArgumentException("Swap seed must be 32 bytes");
+            }
+            startWithSeed(dataDir, torProxy, seed, host, electrumUrls, moneroNodes, pastDataDirs);
+        } finally {
+            //identity.getSeed() is a clone. as_init blocks until Rust has copied the seed into Engine
+            //and wiped its own JSON/hex buffers. The Java hex String and JNA-converted copy are
+            //immutable / already handed off; this zeroes the only buffer we still own.
+            java.util.Arrays.fill(seed, (byte)0);
         }
+    }
 
+    private void startWithSeed(File dataDir, HostAndPort torProxy, byte[] seed, SwapHost host, List<String> electrumUrls,
+                      List<String> moneroNodes, List<File> pastDataDirs) throws SwapEngineException {
         startExecutors();
         if(host != null) {
             this.host = host;
@@ -280,34 +291,49 @@ public class SwapEngine {
     }
 
     /**
-     * A full notification queue makes the caller (the engine's single forwarder thread, never an engine worker) wait for room, so nothing
-     * is dropped and the order holds; after {@value #NOTIFICATION_OFFER_SECONDS} s, or once stopped, the notification is dropped.
+     * A full notification queue makes the caller (the engine's single notify thread, never an engine worker) wait
+     * until there is room, so progress and swap_stopped are not dropped and the order holds. Returns false only
+     * once the executor is shutting down (or the wait is interrupted). Log lines are dropped on the Rust side
+     * when its queue is full; this path is for notifications Rust already decided to keep.
      */
-    private static void waitForRoom(Runnable task, ThreadPoolExecutor executor) {
+    private static boolean waitForRoom(Runnable task, ThreadPoolExecutor executor) {
         try {
-            if(executor.isShutdown() || !executor.getQueue().offer(task, NOTIFICATION_OFFER_SECONDS, TimeUnit.SECONDS)) {
-                log.debug("Dropped a swap engine notification: the host is not keeping up");
+            while(!executor.isShutdown()) {
+                if(executor.getQueue().offer(task, 1, TimeUnit.SECONDS)) {
+                    return true;
+                }
             }
         } catch(InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        log.debug("Dropped a swap engine notification: the engine has stopped");
+        return false;
     }
 
     private void onRequest(long requestId, Pointer kindPointer, Pointer payloadPointer) {
         //Copy now: the strings are only valid during this call
         String kind = kindPointer.getString(0, StandardCharsets.UTF_8.name());
         String payloadJson = payloadPointer.getString(0, StandardCharsets.UTF_8.name());
-        ExecutorService executor = requestId == 0 ? notifications : requests;
+        ThreadPoolExecutor executor = requestId == 0 ? notifications : requests;
+        Runnable task = () -> dispatch(requestId, kind, payloadJson);
         try {
             if(executor == null) {
                 throw new RejectedExecutionException("not started");
             }
-            executor.execute(() -> dispatch(requestId, kind, payloadJson));
+            executor.execute(task);
         } catch(RejectedExecutionException e) {
-            if(requestId != 0) {
-                log.info("Declined swap engine request " + kind + ": too many requests waiting");
-                answer(requestId, null, "Ashigaru is busy; try again");
+            if(requestId == 0) {
+                return;
             }
+            //sign (refund/punish too), prove, fund_lock and approve must not fail a swap step as "busy"
+            if(MUST_QUEUE.contains(kind)) {
+                if(executor == null || !waitForRoom(task, executor)) {
+                    answer(requestId, null, "The swap engine has stopped");
+                }
+                return;
+            }
+            log.info("Declined swap engine request " + kind + ": too many requests waiting");
+            answer(requestId, null, "Ashigaru is busy; try again");
         }
     }
 

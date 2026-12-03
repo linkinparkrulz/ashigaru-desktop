@@ -20,6 +20,16 @@ class SwapIdentityTest {
     }
 
     @Test
+    void getSeedReturnsACopyTheEngineCanZeroWithoutAffectingTheIdentity() throws Exception {
+        SwapIdentity identity = SwapIdentity.current(swapsDir);
+        byte[] copy = identity.getSeed();
+        byte[] kept = identity.getSeed();
+        java.util.Arrays.fill(copy, (byte)0);
+        assertArrayEquals(kept, identity.getSeed());
+        assertFalse(java.util.Arrays.equals(copy, identity.getSeed()));
+    }
+
+    @Test
     void currentIdentityPersists() throws Exception {
         SwapIdentity first = SwapIdentity.current(swapsDir);
         SwapIdentity again = SwapIdentity.current(swapsDir);
