@@ -359,8 +359,9 @@ public class Storage {
             existingFile = null;
             throw e;
         } finally {
-            if(existingFile != null) {
-                existingFile.delete();
+            if(existingFile != null && !existingFile.getAbsoluteFile().equals(walletFile.getAbsoluteFile())) {
+                //The old file holds the same wallet, encrypted or not: overwrite it rather than just unlink it
+                IOUtils.secureDelete(existingFile);
             }
         }
     }
@@ -532,14 +533,64 @@ public class Storage {
     }
 
     public static void saveCertificate(String host, Certificate cert) {
-        try(FileWriter writer = new FileWriter(new File(getCertsDir(), host))) {
+        saveCertificate(getCertsDir(), host, cert);
+    }
+
+    /**
+     * The host name comes from server settings or a server's reply, so the file it names must sit directly in the
+     * certificates directory, and only the owner may read or replace a certificate the app then trusts.
+     */
+    static boolean saveCertificate(File certsDir, String host, Certificate cert) {
+        if(host == null || host.isEmpty()) {
+            log.error("Not saving a certificate without a host name");
+            return false;
+        }
+
+        File certFile = new File(certsDir, host);
+        Path dirPath = certsDir.toPath().toAbsolutePath().normalize();
+        if(!isContainedIn(certsDir, certFile) || !dirPath.equals(certFile.toPath().toAbsolutePath().normalize().getParent())) {
+            log.error("Not saving a certificate whose host name resolves outside " + certsDir.getAbsolutePath());
+            return false;
+        }
+
+        try {
+            if(Files.isSymbolicLink(certFile.toPath())) {
+                Files.delete(certFile.toPath());
+            }
+            if(certFile.exists()) {
+                setOwnerOnly(certFile);
+            } else if(!createOwnerOnlyFile(certFile) && !certFile.exists()) {
+                log.error("Could not create certificate file for " + host);
+                return false;
+            }
+        } catch(IOException e) {
+            log.error("Error preparing certificate file", e);
+            return false;
+        }
+
+        try(FileWriter writer = new FileWriter(certFile)) {
             writer.write("-----BEGIN CERTIFICATE-----\n");
             writer.write(Base64.getEncoder().encodeToString(cert.getEncoded()).replaceAll("(.{64})", "$1\n"));
             writer.write("\n-----END CERTIFICATE-----\n");
+            return true;
         } catch(CertificateEncodingException e) {
             log.error("Error encoding PEM certificate", e);
         } catch(IOException e) {
             log.error("Error writing PEM certificate", e);
+        }
+
+        return false;
+    }
+
+    private static void setOwnerOnly(File file) throws IOException {
+        if(Platform.getCurrent() == Platform.WINDOWS) {
+            return;
+        }
+
+        try {
+            Files.setPosixFilePermissions(file.toPath(), getFileOwnerOnlyPosixFilePermissions());
+        } catch(UnsupportedOperationException e) {
+            //Not a POSIX file system
         }
     }
 
@@ -691,8 +742,12 @@ public class Storage {
                     WalletAndKey walletAndKey;
 
                     if(password != null) {
-                        walletAndKey = storage.loadEncryptedWallet(password);
-                        password.clear();
+                        try {
+                            walletAndKey = storage.loadEncryptedWallet(password);
+                        } finally {
+                            //Clear on a wrong password or a failed load too, not only on success
+                            password.clear();
+                        }
                     } else {
                         walletAndKey = storage.loadUnencryptedWallet();
                     }
