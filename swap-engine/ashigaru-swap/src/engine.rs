@@ -2,7 +2,7 @@
 //! (`swap/src/cli/api.rs`), but with Ashigaru's Tor in place of the embedded one and Ashigaru's
 //! Badbank in place of eigenwallet's internal Bitcoin wallet.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -176,6 +176,53 @@ const NODE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const RELEASE_WAIT: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_millis(100);
 
+/// Tasks the engine started: the event loop and the Tor relays. Aborted when dropped, so a start that fails part way (the Monero
+/// wallet would not open, a bad rendezvous address, ...) does not leave the relays it already started running with nothing using them.
+#[derive(Default)]
+struct Tasks(Vec<JoinHandle<()>>);
+
+impl Tasks {
+    fn push(&mut self, task: JoinHandle<()>) {
+        self.0.push(task);
+    }
+
+    fn abort_all(&self) {
+        self.0.iter().for_each(JoinHandle::abort);
+    }
+
+    fn all_finished(&self) -> bool {
+        self.0.iter().all(JoinHandle::is_finished)
+    }
+}
+
+impl Drop for Tasks {
+    fn drop(&mut self) {
+        self.abort_all();
+    }
+}
+
+/// Overwrites secret bytes in place. Volatile writes, so the compiler cannot drop them as dead stores before the memory is freed.
+pub(crate) fn wipe(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        // SAFETY: a valid, aligned, exclusive reference to a u8
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// [`wipe`] for a string: zero bytes are valid UTF-8, so the string stays a string (of NULs)
+pub(crate) fn wipe_string(text: &mut str) {
+    // SAFETY: only zeros are written, which keeps the contents valid UTF-8
+    wipe(unsafe { text.as_bytes_mut() });
+}
+
+impl Drop for EngineConfig {
+    /// The seed's hex leaves no copy behind in freed memory
+    fn drop(&mut self) {
+        wipe_string(&mut self.seed_hex);
+    }
+}
+
 pub struct Engine {
     /// The engine identity's seed: each swap's secret keys and the Apollo key are derived from it
     seed: Seed,
@@ -190,7 +237,7 @@ pub struct Engine {
     /// This identity's data directory, named in each of its `list_swaps` entries
     data_dir: PathBuf,
     /// The event loop and the Tor relays, stopped with the engine
-    tasks: Vec<JoinHandle<()>>,
+    tasks: Tasks,
 }
 
 impl Drop for Engine {
@@ -200,9 +247,11 @@ impl Drop for Engine {
         for task in self.running.get_mut().values() {
             task.abort();
         }
-        for task in &self.tasks {
-            task.abort();
-        }
+        self.tasks.abort_all();
+        // Seed has no wipe of its own; overwrite it with a zero seed. Volatile, so it is not optimised away as a dead store.
+        // SAFETY: `self.seed` is a valid, exclusive place; Seed owns only a byte array, so not dropping the old value leaks nothing
+        unsafe { std::ptr::write_volatile(&mut self.seed, Seed::from([0u8; 32])) };
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -217,9 +266,9 @@ impl Engine {
         {
             let running = engine.running.lock().await;
             running.values().for_each(JoinHandle::abort);
-            engine.tasks.iter().for_each(JoinHandle::abort);
+            engine.tasks.abort_all();
             let deadline = Instant::now() + RELEASE_WAIT;
-            while !(running.values().all(JoinHandle::is_finished) && engine.tasks.iter().all(JoinHandle::is_finished)) {
+            while !(running.values().all(JoinHandle::is_finished) && engine.tasks.all_finished()) {
                 if Instant::now() >= deadline {
                     tracing::warn!("Some of the old swap engine's tasks had not stopped after {} s", RELEASE_WAIT.as_secs());
                     break;
@@ -249,11 +298,18 @@ impl Engine {
 
     /// Mainnet only: Ashigaru has no swap testing network.
     pub async fn start(config: EngineConfig) -> Result<Self> {
-        let seed_bytes: [u8; 32] = hex::decode(config.seed_hex.trim())
-            .context("Swap seed is not hex")?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("Swap seed must be 32 bytes"))?;
+        // Decoded straight into a fixed array, not a Vec that would be freed with the seed still in it; the array is wiped once copied
+        let mut seed_bytes = [0u8; 32];
+        let decoded = hex::decode_to_slice(config.seed_hex.trim(), &mut seed_bytes);
+        if let Err(e) = decoded {
+            wipe(&mut seed_bytes);
+            return Err(match e {
+                hex::FromHexError::InvalidStringLength | hex::FromHexError::OddLength => anyhow::anyhow!("Swap seed must be 32 bytes"),
+                _ => anyhow::anyhow!("Swap seed is not hex"),
+            });
+        }
         let seed = Seed::from(seed_bytes);
+        wipe(&mut seed_bytes);
         let socks_proxy = format!("{}:{}", config.socks_host, config.socks_port);
 
         std::fs::create_dir_all(&config.data_dir).context("Could not create swap data directory")?;
@@ -264,7 +320,8 @@ impl Engine {
         let env_config = Mainnet::get_config();
         let handle = TauriHandle::embedded(Arc::new(AshigaruSink));
 
-        let mut tasks = Vec::new();
+        // Dropped, and so aborted, if anything below fails
+        let mut tasks = Tasks::default();
         let swap = match &config.swap {
             Some(swap_config) => {
                 Some(Self::swap_parts(swap_config, &config.data_dir, &socks_proxy, env_config, &mut tasks).await?)
@@ -375,7 +432,7 @@ impl Engine {
         data_dir: &std::path::Path,
         socks_proxy: &str,
         env_config: EnvConfig,
-        tasks: &mut Vec<JoinHandle<()>>,
+        tasks: &mut Tasks,
     ) -> Result<SwapParts> {
         if config.electrum_urls.is_empty() {
             bail!("No Electrum server configured");
@@ -479,7 +536,7 @@ impl Engine {
     /// lock transaction, its approval and its signature as the swap progresses.
     pub async fn start_swap(&self, request: StartSwap) -> Result<Uuid> {
         let parts = self.parts()?;
-        if !self.running.lock().await.values().all(|task| task.is_finished()) {
+        if !self.running_swaps().await.is_empty() {
             bail!("A swap is already running; one at a time");
         }
 
@@ -637,11 +694,14 @@ impl Engine {
     }
 
     async fn is_running(&self, swap_id: Uuid) -> bool {
-        self.running
-            .lock()
-            .await
-            .get(&swap_id)
-            .is_some_and(|task| !task.is_finished())
+        self.running_swaps().await.contains(&swap_id)
+    }
+
+    /// The swaps whose task is still running. Finished tasks are pruned on the way, so the map only ever holds live swaps.
+    async fn running_swaps(&self) -> HashSet<Uuid> {
+        let mut running = self.running.lock().await;
+        prune_finished(&mut running);
+        running.keys().copied().collect()
     }
 
     async fn run(&self, swap_id: Uuid, swap: bob::Swap) {
@@ -665,7 +725,9 @@ impl Engine {
             };
             crate::bridge::notify("swap_stopped", &outcome);
         });
-        self.running.lock().await.insert(swap_id, task);
+        let mut running = self.running.lock().await;
+        prune_finished(&mut running);
+        running.insert(swap_id, task);
     }
 
     /// Asks each Monero node for its height through its Tor relay, so a dead or unreachable node is
@@ -716,11 +778,13 @@ impl Engine {
     }
 
     pub async fn list_swaps(&self) -> Result<Value> {
-        let running = self.running.lock().await;
+        // Which swaps run, read once: the lock is not held over the database reads below, which a start, a resume or a stop would
+        // otherwise wait behind
+        let running = self.running_swaps().await;
         let mut swaps = Vec::new();
         for (peer_id, swap_id, state) in self.db.all().await? {
             let State::Bob(bob_state) = state else { continue };
-            let running = running.get(&swap_id).is_some_and(|t| !t.is_finished());
+            let running = running.contains(&swap_id);
             swaps.push(swap_entry(self.db.as_ref(), peer_id, swap_id, &bob_state, running, false, &self.data_dir).await);
         }
         for past in &self.past_swaps {
@@ -741,6 +805,11 @@ impl Engine {
             swap::cli::cancel_and_refund(swap_id, parts.bitcoin_wallet.clone(), self.db.clone()).await?;
         Ok(state.to_string())
     }
+}
+
+/// Drops the handles of swaps whose task has ended
+fn prune_finished(running: &mut HashMap<Uuid, JoinHandle<()>>) {
+    running.retain(|_, task| !task.is_finished());
 }
 
 /// A peer's addresses with its onion addresses first, otherwise in the order given. They are handed

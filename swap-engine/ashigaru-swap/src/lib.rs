@@ -89,9 +89,10 @@ fn read_str(ptr: *const c_char) -> Result<String> {
     Ok(s.to_str().context("Argument is not UTF-8")?.to_owned())
 }
 
-/// Registers Ashigaru's request callback. Must be called before `as_init` when swapping.
+/// Registers Ashigaru's request callback. Must be called before `as_init` when swapping. A null callback (None) takes the
+/// registered one away and fails every request still waiting for an answer.
 #[unsafe(no_mangle)]
-pub extern "C" fn as_set_callback(callback: bridge::RequestCallback) -> *mut c_char {
+pub extern "C" fn as_set_callback(callback: Option<bridge::RequestCallback>) -> *mut c_char {
     call(|| {
         bridge::set_callback(callback);
         Ok(Value::Null)
@@ -111,8 +112,11 @@ pub extern "C" fn as_respond(request_id: u64, answer_json: *const c_char) -> *mu
 #[unsafe(no_mangle)]
 pub extern "C" fn as_init(config_json: *const c_char) -> *mut c_char {
     call(|| {
-        let config: EngineConfig =
-            serde_json::from_str(&read_str(config_json)?).context("Bad engine config")?;
+        // The config carries the seed's hex: the copy read here is wiped as soon as it is parsed (EngineConfig wipes its own)
+        let mut text = read_str(config_json)?;
+        let config: Result<EngineConfig, _> = serde_json::from_str(&text);
+        engine::wipe_string(&mut text);
+        let config = config.context("Bad engine config")?;
         let _turn = lifecycle_turn();
         stop_engine()?;
         let engine = runtime().block_on(Engine::start(config))?;
