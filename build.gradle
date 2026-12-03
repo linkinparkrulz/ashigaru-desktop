@@ -525,7 +525,8 @@ kmpTorResourceFilterJar {
 //has to be rewritten once and a later build sees it already signed.
 if (os.macOsX) {
     def torEntry = "io/matthewnelson/kmp/tor/resource/exec/tor/native/macos/${releaseArch}/tor.gz"
-    def torEntitlements = file('src/main/deploy/package/osx/Ashigaru.entitlements')
+    //The daemon's own, minimal entitlements: not the app's, which also lift library validation for the JVM
+    def torEntitlements = file('src/main/deploy/package/osx/Tor.entitlements')
     def torResourceJar = file("${buildDir}/jlinkbase/jlinkjars/resource-exec-tor-gpl-jvm-${vTor}-filtered.jar")
     def jitEntitlement = 'com.apple.security.cs.allow-jit'
 
