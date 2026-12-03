@@ -500,14 +500,6 @@
     <Field classname="com.sparrowwallet.drongo.wallet.WalletNode" name="index" signature="I" isStatic="false" primary="true">
       </Field>
   </BugInstance>
-  <BugInstance type="AT_STALE_THREAD_WRITE_OF_PRIMITIVE" priority="2" rank="14" abbrev="AT" category="MT_CORRECTNESS" instanceHash="d3f6aecf63d0b8b1a417c1eb70831320">
-    <Class classname="com.sparrowwallet.sparrow.io.Config" primary="true">
-      </Class>
-    <Method classname="com.sparrowwallet.sparrow.io.Config" name="setMirrorCapture" signature="(Z)V" isStatic="false" primary="true">
-      </Method>
-    <Field classname="com.sparrowwallet.sparrow.io.Config" name="mirrorCapture" signature="Z" isStatic="false" primary="true">
-      </Field>
-  </BugInstance>
   <BugInstance type="AT_STALE_THREAD_WRITE_OF_PRIMITIVE" priority="2" rank="14" abbrev="AT" category="MT_CORRECTNESS" instanceHash="d626aef9c72d8d48b1cb49fb27535154">
     <Class classname="com.sparrowwallet.sparrow.gui.TourManager" primary="true">
       </Class>
@@ -728,84 +720,6 @@
     <Method classname="java.util.Random" name="nextInt" signature="(I)I" isStatic="false" role="METHOD_CALLED">
       </Method>
   </BugInstance>
-  <BugInstance type="ES_COMPARING_STRINGS_WITH_EQ" priority="2" rank="11" abbrev="ES" category="BAD_PRACTICE" instanceHash="2f4532a4dd23803f848dc5cbb15747c0">
-    <Class classname="org.bitcoinj.utils.BtcFormat$Builder" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BtcFormat$Builder" name="build" signature="()Lorg/bitcoinj/utils/BtcFormat;" isStatic="false" primary="true">
-      </Method>
-    <Type descriptor="Ljava/lang/String;" role="TYPE_FOUND">
-      </Type>
-    <String value="" role="STRING_CONSTANT">
-      </String>
-    <Field classname="org.bitcoinj.utils.BtcFormat$Builder" name="pattern" signature="Ljava/lang/String;" isStatic="false" primary="true" role="FIELD_VALUE_OF">
-      </Field>
-    <Property name="edu.umd.cs.findbugs.detect.RefComparisonWarningProperty.EMPTY_AND_UNKNOWN" value="true" />
-  </BugInstance>
-  <BugInstance type="ES_COMPARING_STRINGS_WITH_EQ" priority="2" rank="11" abbrev="ES" category="BAD_PRACTICE" instanceHash="4734205426016f1a321e2a3395cff957">
-    <Class classname="org.bitcoinj.utils.BtcFormat$Builder" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BtcFormat$Builder" name="build" signature="()Lorg/bitcoinj/utils/BtcFormat;" isStatic="false" primary="true">
-      </Method>
-    <Type descriptor="Ljava/lang/String;" role="TYPE_FOUND">
-      </Type>
-    <String value="" role="STRING_CONSTANT">
-      </String>
-    <Field classname="org.bitcoinj.utils.BtcFormat$Builder" name="localizedPattern" signature="Ljava/lang/String;" isStatic="false" primary="true" role="FIELD_VALUE_OF">
-      </Field>
-    <Property name="edu.umd.cs.findbugs.detect.RefComparisonWarningProperty.EMPTY_AND_UNKNOWN" value="true" />
-  </BugInstance>
-  <BugInstance type="ES_COMPARING_STRINGS_WITH_EQ" priority="2" rank="11" abbrev="ES" category="BAD_PRACTICE" instanceHash="ac984e2414096ce7dfd464afcfdf513a">
-    <Class classname="org.bitcoinj.utils.BtcFormat$Builder" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BtcFormat$Builder" name="build" signature="()Lorg/bitcoinj/utils/BtcFormat;" isStatic="false" primary="true">
-      </Method>
-    <Type descriptor="Ljava/lang/String;" role="TYPE_FOUND">
-      </Type>
-    <String value="" role="STRING_CONSTANT">
-      </String>
-    <Field classname="org.bitcoinj.utils.BtcFormat$Builder" name="symbol" signature="Ljava/lang/String;" isStatic="false" primary="true" role="FIELD_VALUE_OF">
-      </Field>
-    <Property name="edu.umd.cs.findbugs.detect.RefComparisonWarningProperty.EMPTY_AND_UNKNOWN" value="true" />
-  </BugInstance>
-  <BugInstance type="ES_COMPARING_STRINGS_WITH_EQ" priority="2" rank="11" abbrev="ES" category="BAD_PRACTICE" instanceHash="b0b2bea2b29036c6b8349a8b43ce8dac">
-    <Class classname="org.bitcoinj.utils.BtcFormat$Builder" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BtcFormat$Builder" name="pattern" signature="(Ljava/lang/String;)Lorg/bitcoinj/utils/BtcFormat$Builder;" isStatic="false" primary="true">
-      </Method>
-    <Type descriptor="Ljava/lang/String;" role="TYPE_FOUND">
-      </Type>
-    <String value="" role="STRING_CONSTANT">
-      </String>
-    <Field classname="org.bitcoinj.utils.BtcFormat$Builder" name="localizedPattern" signature="Ljava/lang/String;" isStatic="false" primary="true" role="FIELD_VALUE_OF">
-      </Field>
-    <Property name="edu.umd.cs.findbugs.detect.RefComparisonWarningProperty.EMPTY_AND_UNKNOWN" value="true" />
-  </BugInstance>
-  <BugInstance type="ES_COMPARING_STRINGS_WITH_EQ" priority="2" rank="11" abbrev="ES" category="BAD_PRACTICE" instanceHash="c6e43a3e6f4234913344495a1000ee78">
-    <Class classname="org.bitcoinj.utils.BtcFormat$Builder" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BtcFormat$Builder" name="localizedPattern" signature="(Ljava/lang/String;)Lorg/bitcoinj/utils/BtcFormat$Builder;" isStatic="false" primary="true">
-      </Method>
-    <Type descriptor="Ljava/lang/String;" role="TYPE_FOUND">
-      </Type>
-    <String value="" role="STRING_CONSTANT">
-      </String>
-    <Field classname="org.bitcoinj.utils.BtcFormat$Builder" name="pattern" signature="Ljava/lang/String;" isStatic="false" primary="true" role="FIELD_VALUE_OF">
-      </Field>
-    <Property name="edu.umd.cs.findbugs.detect.RefComparisonWarningProperty.EMPTY_AND_UNKNOWN" value="true" />
-  </BugInstance>
-  <BugInstance type="ES_COMPARING_STRINGS_WITH_EQ" priority="2" rank="11" abbrev="ES" category="BAD_PRACTICE" instanceHash="cf150b1b0aebee0780dc3b1444fb40fc">
-    <Class classname="org.bitcoinj.utils.BtcFormat$Builder" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BtcFormat$Builder" name="build" signature="()Lorg/bitcoinj/utils/BtcFormat;" isStatic="false" primary="true">
-      </Method>
-    <Type descriptor="Ljava/lang/String;" role="TYPE_FOUND">
-      </Type>
-    <String value="" role="STRING_CONSTANT">
-      </String>
-    <Field classname="org.bitcoinj.utils.BtcFormat$Builder" name="code" signature="Ljava/lang/String;" isStatic="false" primary="true" role="FIELD_VALUE_OF">
-      </Field>
-    <Property name="edu.umd.cs.findbugs.detect.RefComparisonWarningProperty.EMPTY_AND_UNKNOWN" value="true" />
-  </BugInstance>
   <BugInstance type="GC_UNRELATED_TYPES" priority="1" rank="1" abbrev="GC" category="CORRECTNESS" instanceHash="aef45c99041e093eddeb5857ce9a0764">
     <Class classname="com.sparrowwallet.drongo.protocol.ScriptOpCodes" primary="true">
       </Class>
@@ -866,14 +780,6 @@
     <Method classname="com.samourai.whirlpool.client.utils.ClientUtils" name="bytesToMB" signature="(J)J" isStatic="true" primary="true">
       </Method>
   </BugInstance>
-  <BugInstance type="LG_LOST_LOGGER_DUE_TO_WEAK_REFERENCE" priority="1" rank="10" abbrev="LG" category="EXPERIMENTAL" instanceHash="5428d091dc3da854bb131add6b345c1f">
-    <Class classname="org.bitcoinj.utils.BriefLogFormatter" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BriefLogFormatter" name="initWithSilentBitcoinJ" signature="()V" isStatic="true" primary="true">
-      </Method>
-    <Method classname="java.util.logging.Logger" name="getLogger" signature="(Ljava/lang/String;)Ljava/util/logging/Logger;" isStatic="true" role="METHOD_RETURN_VALUE_OF" classAnnotationNames="jdk.internal.reflect.CallerSensitive">
-      </Method>
-  </BugInstance>
   <BugInstance type="LI_LAZY_INIT_STATIC" priority="2" rank="14" abbrev="LI" category="MT_CORRECTNESS" instanceHash="455aae3880d24e5e8c858dddc6027732">
     <Class classname="com.sparrowwallet.sparrow.AppServices" primary="true">
       </Class>
@@ -920,14 +826,6 @@
     <Method classname="com.sparrowwallet.sparrow.net.ElectrumServer$ConnectionService$1" name="call" signature="()Lcom/sparrowwallet/sparrow/event/FeeRatesUpdatedEvent;" isStatic="false" primary="true">
       </Method>
     <Field classname="com.sparrowwallet.sparrow.net.ElectrumServer" name="cormorant" signature="Lcom/sparrowwallet/sparrow/net/cormorant/Cormorant;" isStatic="true" primary="true" role="FIELD_ON">
-      </Field>
-  </BugInstance>
-  <BugInstance type="MF_CLASS_MASKS_FIELD" priority="2" rank="8" abbrev="MF" category="CORRECTNESS" instanceHash="2ab4812711c1ba86026193897dfd38d1">
-    <Class classname="com.samourai.wallet.send.MyTransactionInput" primary="true">
-      </Class>
-    <Field classname="com.samourai.wallet.send.MyTransactionInput" name="params" signature="Lorg/bitcoinj/core/NetworkParameters;" isStatic="false" primary="true" role="FIELD_MASKING">
-      </Field>
-    <Field classname="org.bitcoinj.core.Message" name="params" signature="Lorg/bitcoinj/core/NetworkParameters;" isStatic="false" role="FIELD_MASKED">
       </Field>
   </BugInstance>
   <BugInstance type="NP_BOOLEAN_RETURN_NULL" priority="2" rank="14" abbrev="NP" category="BAD_PRACTICE" instanceHash="3eb84152d309265c778d0c08607ec0da">
@@ -1023,14 +921,6 @@
     <Field classname="com.sparrowwallet.sparrow.net.ExchangeSource$CoinGeckoRate" name="value" signature="Ljava/lang/Double;" isStatic="false" primary="true">
       </Field>
   </BugInstance>
-  <BugInstance type="NP_UNWRITTEN_PUBLIC_OR_PROTECTED_FIELD" priority="2" rank="14" abbrev="NP" category="STYLE" instanceHash="d666321a028f7dba2b7534e85e607ec8">
-    <Class classname="com.samourai.whirlpool.client.wallet.data.dataSource.MixsDoneResyncManager" primary="true">
-      </Class>
-    <Method classname="com.samourai.whirlpool.client.wallet.data.dataSource.MixsDoneResyncManager" name="recountMixsDone" signature="(Lcom/samourai/whirlpool/client/wallet/beans/WhirlpoolUtxo;Ljava/util/Map;)I" isStatic="false" primary="true">
-      </Method>
-    <Field classname="com.samourai.wallet.api.backend.beans.TxsResponse$TxInput" name="prev_out" signature="Lcom/samourai/wallet/api/backend/beans/TxsResponse$TxOut;" isStatic="false" primary="true">
-      </Field>
-  </BugInstance>
   <BugInstance type="RV_RETURN_VALUE_IGNORED" priority="2" rank="5" abbrev="RV" category="CORRECTNESS" instanceHash="2d98db2ead310913fc0d30537d2c33a0">
     <Class classname="com.sparrowwallet.sparrow.paynym.PayNymService" primary="true">
       </Class>
@@ -1119,12 +1009,6 @@
     <Method classname="com.samourai.whirlpool.protocol.util.XorMask" name="getInstance" signature="(Lcom/samourai/wallet/bip47/rpc/secretPoint/ISecretPointFactory;)Lcom/samourai/whirlpool/protocol/util/XorMask;" isStatic="true" primary="true">
       </Method>
   </BugInstance>
-  <BugInstance type="SING_SINGLETON_GETTER_NOT_SYNCHRONIZED" priority="2" rank="7" abbrev="SING" category="CORRECTNESS" instanceHash="a7c6f458d5bd4fc474b146996d5ac68b">
-    <Class classname="com.samourai.wallet.util.MessageSignUtilGeneric" primary="true">
-      </Class>
-    <Method classname="com.samourai.wallet.util.MessageSignUtilGeneric" name="getInstance" signature="()Lcom/samourai/wallet/util/MessageSignUtilGeneric;" isStatic="true" primary="true">
-      </Method>
-  </BugInstance>
   <BugInstance type="SING_SINGLETON_GETTER_NOT_SYNCHRONIZED" priority="2" rank="7" abbrev="SING" category="CORRECTNESS" instanceHash="d2ee29731c9d57a87127194f1179a857">
     <Class classname="com.samourai.wallet.bip47.rpc.java.SecretPointFactoryJava" primary="true">
       </Class>
@@ -1141,18 +1025,6 @@
     <Class classname="com.samourai.wallet.util.Z85" primary="true">
       </Class>
     <Method classname="com.samourai.wallet.util.Z85" name="getInstance" signature="()Lcom/samourai/wallet/util/Z85;" isStatic="true" primary="true">
-      </Method>
-  </BugInstance>
-  <BugInstance type="SING_SINGLETON_GETTER_NOT_SYNCHRONIZED" priority="2" rank="7" abbrev="SING" category="CORRECTNESS" instanceHash="f886470bbf23c2328dbc8147c9476b50">
-    <Class classname="com.samourai.wallet.util.XORUtil" primary="true">
-      </Class>
-    <Method classname="com.samourai.wallet.util.XORUtil" name="getInstance" signature="()Lcom/samourai/wallet/util/XORUtil;" isStatic="true" primary="true">
-      </Method>
-  </BugInstance>
-  <BugInstance type="SING_SINGLETON_GETTER_NOT_SYNCHRONIZED" priority="2" rank="7" abbrev="SING" category="CORRECTNESS" instanceHash="fdae84f0abca11a0262a890ee6d4397c">
-    <Class classname="com.samourai.wallet.bip47.rpc.java.Bip47UtilJava" primary="true">
-      </Class>
-    <Method classname="com.samourai.wallet.bip47.rpc.java.Bip47UtilJava" name="getInstance" signature="()Lcom/samourai/wallet/bip47/rpc/java/Bip47UtilJava;" isStatic="true" primary="true">
       </Method>
   </BugInstance>
   <BugInstance type="SING_SINGLETON_HAS_NONPRIVATE_CONSTRUCTOR" priority="2" rank="7" abbrev="SING" category="CORRECTNESS" instanceHash="462d545bc38763484e48906e4ae5a8f9">
@@ -1178,16 +1050,6 @@
       </Class>
     <Method classname="com.sparrowwallet.sparrow.io.db.DbPersistence" name="migrateLegacyH2Format" signature="(Ljava/io/File;Ljava/lang/String;)V" isStatic="false" primary="true">
       </Method>
-  </BugInstance>
-  <BugInstance type="STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE" priority="2" rank="8" abbrev="STCAL" category="MT_CORRECTNESS" instanceHash="12fb171c1bc9f60b2d42d9e821e0671">
-    <Class classname="com.sparrowwallet.sparrow.control.MempoolSizeFeeRatesChart" primary="true">
-      </Class>
-    <Method classname="com.sparrowwallet.sparrow.control.MempoolSizeFeeRatesChart" name="getCategories" signature="(Ljava/util/Map;)Ljava/util/Map;" isStatic="false" primary="true">
-      </Method>
-    <Method classname="java.text.SimpleDateFormat" name="format" signature="(Ljava/util/Date;)Ljava/lang/String;" isStatic="false" role="METHOD_CALLED">
-      </Method>
-    <Field classname="com.sparrowwallet.sparrow.control.MempoolSizeFeeRatesChart" name="dateFormatter" signature="Ljava/text/DateFormat;" isStatic="true" primary="true">
-      </Field>
   </BugInstance>
   <BugInstance type="STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE" priority="2" rank="8" abbrev="STCAL" category="MT_CORRECTNESS" instanceHash="1bc0d5411b6710e6dfb5f52a1c8e9aec">
     <Class classname="com.sparrowwallet.sparrow.event.CormorantSyncStatusEvent" primary="true">
@@ -1227,16 +1089,6 @@
     <Method classname="java.text.DateFormat" name="format" signature="(Ljava/util/Date;)Ljava/lang/String;" isStatic="false" role="METHOD_CALLED">
       </Method>
     <Field classname="com.sparrowwallet.sparrow.gui.AshigaruReceiveController" name="DATE_FORMAT" signature="Ljava/text/DateFormat;" isStatic="true" primary="true">
-      </Field>
-  </BugInstance>
-  <BugInstance type="STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE" priority="2" rank="8" abbrev="STCAL" category="MT_CORRECTNESS" instanceHash="744294f30f85464a952135190d0081ca">
-    <Class classname="com.sparrowwallet.sparrow.control.MempoolSizeFeeRatesChart" primary="true">
-      </Class>
-    <Method classname="com.sparrowwallet.sparrow.control.MempoolSizeFeeRatesChart" name="lambda$update$2" signature="(Ljava/util/Map$Entry;)Ljava/lang/String;" isStatic="true" primary="true">
-      </Method>
-    <Method classname="java.text.SimpleDateFormat" name="format" signature="(Ljava/util/Date;)Ljava/lang/String;" isStatic="false" role="METHOD_CALLED">
-      </Method>
-    <Field classname="com.sparrowwallet.sparrow.control.MempoolSizeFeeRatesChart" name="dateFormatter" signature="Ljava/text/DateFormat;" isStatic="true" primary="true">
       </Field>
   </BugInstance>
   <BugInstance type="STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE" priority="2" rank="8" abbrev="STCAL" category="MT_CORRECTNESS" instanceHash="a1598f30e66882a272d6038d76947bb6">
@@ -1603,14 +1455,6 @@
     <String value="com.sparrowwallet.drongo.wallet.Wallet.addChildWallet(Lcom/sparrowwallet/drongo/bip47/PaymentCode;Lcom/sparrowwallet/drongo/protocol/ScriptType;Ljava/lang/String;)Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.addChildWallet(Lcom/sparrowwallet/drongo/bip47/PaymentCode;Lcom/sparrowwallet/drongo/protocol/ScriptType;Lcom/sparrowwallet/drongo/wallet/BlockTransactionHashIndex;Lcom/sparrowwallet/drongo/wallet/BlockTransaction;Ljava/lang/String;)Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.addChildWallet(Lcom/sparrowwallet/drongo/wallet/StandardAccount;)Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.copy()Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.copy(Z)Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.getAllWallets()Ljava/util/List;,\ncom.sparrowwallet.drongo.wallet.Wallet.getChildWallet(Lcom/sparrowwallet/drongo/bip47/PaymentCode;Lcom/sparrowwallet/drongo/protocol/ScriptType;)Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.getChildWallet(Lcom/sparrowwallet/drongo/wallet/StandardAccount;)Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.getChildWallet(Ljava/lang/String;)Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.getChildWallets()Ljava/util/List;,\ncom.sparrowwallet.drongo.wallet.Wallet.getMasterWallet()Lcom/sparrowwallet/drongo/wallet/Wallet;,\ncom.sparrowwallet.drongo.wallet.Wallet.getNotificationWallet()Lcom/sparrowwallet/drongo/wallet/Wallet;">
       </String>
   </BugInstance>
-  <BugInstance type="USO_UNSAFE_OBJECT_SYNCHRONIZATION" priority="2" rank="7" abbrev="USO" category="SECURITY" instanceHash="91d0d23a762f8407ef437937e7feabb5">
-    <Class classname="org.bitcoinj.utils.BtcFormat$Builder" primary="true">
-      </Class>
-    <Method classname="org.bitcoinj.utils.BtcFormat$Builder" name="build" signature="()Lorg/bitcoinj/utils/BtcFormat;" isStatic="false" primary="true">
-      </Method>
-    <Field classname="org.bitcoinj.utils.BtcFormat" name="numberFormat" signature="Ljava/text/DecimalFormat;" isStatic="false" primary="true">
-      </Field>
-  </BugInstance>
   <BugInstance type="USO_UNSAFE_STATIC_METHOD_SYNCHRONIZATION" priority="2" rank="7" abbrev="USO" category="SECURITY" instanceHash="24ed00dfe749c42a8b1571eb8d9cc425">
     <Class classname="org.bitcoinj.params.RegTestParams" primary="true">
       </Class>
@@ -1676,12 +1520,6 @@
       </Class>
     <Method classname="org.bitcoin.NativeSecp256k1" name="cleanup" signature="()V" isStatic="true" primary="true">
       </Method>
-  </BugInstance>
-  <BugInstance type="UWF_UNWRITTEN_FIELD" priority="2" rank="12" abbrev="UwF" category="CORRECTNESS" instanceHash="e52b913fde8c0238d73d1834dcdf60b9">
-    <Class classname="com.sparrowwallet.sparrow.io.Device" primary="true">
-      </Class>
-    <Field classname="com.sparrowwallet.sparrow.io.Device" name="warnings" signature="[[Ljava/lang/String;" isStatic="false" primary="true">
-      </Field>
   </BugInstance>
   <BugInstance type="UW_UNCOND_WAIT" priority="2" rank="14" abbrev="UW" category="MT_CORRECTNESS" instanceHash="62e06b6aa22a56d8a2bf51e9a43b716b">
     <Class classname="com.samourai.whirlpool.client.whirlpool.WhirlpoolClientImpl$1" primary="true">
