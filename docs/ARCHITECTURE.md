@@ -218,6 +218,11 @@ facade:
   `TcpOverTlsTransport`, `ProxyTcpOverTlsTransport`, and Tor-specific `TorTcpTransport` /
   `TorTcpOverTlsTransport` — `.onion` hosts are automatically routed through the Tor SOCKS
   proxy.
+- **TLS trust** (`TcpOverTlsTransport`): a pinned certificate (configured, or saved for the host) is the only one trusted. With
+  no pin, an onion server's certificate is not checked against authorities (the onion address authenticates it); a clearnet
+  server's must chain to a recognised authority and match the host name. Otherwise the connection fails with
+  `UnknownCertificateException`, and the user is shown the certificate's SHA-256 fingerprint and asked whether to trust it;
+  approving saves (pins) it, which is how a private server with a self-signed certificate is added.
 - **RPC** is JSON-RPC 2.0 (`SimpleElectrumServerRpc` / `BatchedElectrumServerRpc`, the latter
   batching with retry: 5 attempts, 1s delay).
 - **Subscriptions:** script-hash subscriptions feed `WalletHistoryChangedEvent`s;
@@ -280,12 +285,19 @@ Three small classes in `src/main/java/com/sparrowwallet/sparrow/net/` carry this
   request carries the name and Tor resolves it. It refuses to send without a SOCKS proxy (`"…only goes through a SOCKS proxy
   (Tor)"`), does TLS itself (a caller-supplied socket factory for certificate pinning, otherwise the default with hostname
   verification), uses one request per connection (`Connection: close`), follows at most 5 redirects for GET and never from
-  https to http, and caps every response body (16 MiB by default). Its callers are `ReleaseFetcher` (update checks),
+  https to http (more than 5 is an error), drops `Authorization` and `Cookie` on a redirect to another origin, refuses CR/LF in
+  the request line, refuses negative lengths and chunk sizes and more than 256 header or trailer lines, and caps every response
+  body (16 MiB by default). Its callers are `ReleaseFetcher` (update checks),
   `PayNymService`, `Auth47`, `LnurlAuth` and `BitcoindTransport`.
 - **`SocketTargets`** makes the unresolved socket address `ProxiedHttp` uses, and refuses to look an onion name up in the system
   DNS when no proxy is given.
 
-For Whirlpool, `Whirlpool.computeWhirlpoolWalletConfig()` always passes the onion coordinator URL (§8.6); `Whirlpool.setTorProxy` still chooses the clearnet coordinator URL when it is given no proxy (a known gap, tracked as hardening task T2). For swaps, the engine
+For Whirlpool, `Whirlpool.computeWhirlpoolWalletConfig()` and `Whirlpool.setTorProxy` both pass only the onion coordinator URL
+(§8.6), including when there is no proxy. Without a proxy, `Whirlpool.TorRequiredHttpClientService` hands out clients that refuse
+every request and websocket, and `WhirlpoolServices.startWhirlpool` does not start Whirlpool ("Whirlpool not started: Tor is not
+running"); a later connection event retries. The exchange-rate sources (`ExchangeSource` Coinbase and CoinGecko), third-party
+broadcast (`BroadcastSource`) and the Dojo Bay directory (`DojoBayDirectory.fetch`, and its button) also check `TorOnly` first.
+For swaps, the engine
 only starts when `swap/TorRoute` has shown that the proxy is Tor: Ashigaru's own Tor is trusted, and a proxy set in Settings
 must pass a check through the Tor Project first (§9).
 
