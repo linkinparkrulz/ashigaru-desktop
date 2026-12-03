@@ -1,0 +1,138 @@
+name: Swap engine check
+
+# Rust tests, Clippy and the cargo audit gate for the swap engine, on Linux, before a change to it is merged. The full four-platform build
+# (swap-engine.yaml) is only run by the packaging workflows; this is the part that catches a Rust regression in a pull request. It builds
+# exactly like swap-engine.yaml's Linux job (same Rust release, compiler settings script and --locked overlay), so it can reuse that job's
+# Monero cache. A push to main that touches the engine runs it too, which keeps a cache that pull requests can read.
+on:
+  pull_request:
+    paths:
+      - 'swap-engine/**'
+      - '.github/workflows/swap-engine-pr.yaml'
+      - '.github/scripts/swap-engine-*.sh'
+      - '.github/scripts/cargo-audit-gate.py'
+  push:
+    branches: [main]
+    paths:
+      - 'swap-engine/**'
+      - '.github/workflows/swap-engine-pr.yaml'
+      - '.github/scripts/swap-engine-*.sh'
+      - '.github/scripts/cargo-audit-gate.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swap-engine-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  CARGO_HTTP_MULTIPLEXING: false
+  # swap-engine.yaml's DEPS_BUILD_LINUX without the Windows cross-build packages (nsis, mingw-w64)
+  DEPS_BUILD_LINUX: autoconf build-essential pkg-config libtool ccache make cmake gcc g++ git curl lbzip2 gperf
+  TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  check:
+    name: Rust tests, Clippy and audit (Linux)
+    runs-on: ubuntu-22.04
+    # A cold run builds Monero from source (about an hour); a hung step must not hold the runner for six
+    timeout-minutes: 150
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Like a release: the overlay must be there, and everything below is --locked
+      - name: Require the dependency lock
+        run: |
+          if [ ! -f swap-engine/Cargo.lock.overlay ]; then
+            echo "::error::swap-engine/Cargo.lock.overlay is not committed: the engine must build with locked dependencies."
+            exit 1
+          fi
+
+      - name: Fetch eigenwallet and apply patches
+        run: swap-engine/fetch.sh
+
+      - name: Install Rust 1.92.0
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --component clippy --target "$TARGET" --no-self-update
+          rustup default 1.92.0
+
+      - name: Check the build uses Rust 1.92.0
+        working-directory: swap-engine/build/eigenwallet
+        run: |
+          rustc --version
+          cargo clippy --version
+          rustc --version | grep -q '^rustc 1\.92\.0 ' || { echo "::error::The engine would not build with Rust 1.92.0 (eigenwallet's rust-toolchain.toml changed?)"; exit 1; }
+
+      # Before the build: it needs only the lock, so an advisory is reported in minutes. Its result is held until the end, so that a newly
+      # published advisory does not hide whether the change itself passes the tests.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+
+      - name: Audit the dependencies
+        id: audit
+        continue-on-error: true
+        working-directory: swap-engine/build/eigenwallet
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/swap-engine-audit.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove build paths and fix the build time
+        run: bash .github/scripts/swap-engine-build-env.sh "$TARGET"
+
+      - name: Install build dependencies (Ubuntu)
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # one package per word
+          sudo apt-get install -y $DEPS_BUILD_LINUX
+
+      # The Monero build of swap-engine.yaml's Linux job: same paths, same key. Pull requests only read it; a push to main saves it.
+      - name: Restore the Monero build
+        id: monero
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            swap-engine/build/eigenwallet/target/debug/monero-depends
+            swap-engine/build/eigenwallet/target/release/build/monero-sys-*
+            swap-engine/build/eigenwallet/target/release/.fingerprint/monero-sys-*
+            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/build/monero-sys-*
+            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/.fingerprint/monero-sys-*
+          key: swap-engine-x86_64-unknown-linux-gnu-rust-1.92.0-m1-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/vendor/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/scripts/swap-engine-build-env.sh') }}
+          restore-keys: swap-engine-x86_64-unknown-linux-gnu-rust-1.92.0-
+
+      - name: Test ashigaru-swap
+        working-directory: swap-engine/build/eigenwallet
+        run: cargo test -p ashigaru-swap -p simple-request --target "$TARGET" --release --locked
+
+      - name: Test the Electrum certificate check
+        working-directory: swap-engine/build/eigenwallet
+        run: |
+          cargo test -p electrum-client@0.24.1 --lib danger --target "$TARGET" --release --locked
+          cargo test -p electrum-pool --lib an_onion_server --target "$TARGET" --release --locked
+
+      # Ashigaru's own crate only (--no-deps), warnings fail it, as in swap-engine.yaml
+      - name: Clippy ashigaru-swap
+        working-directory: swap-engine/build/eigenwallet
+        run: cargo clippy -p ashigaru-swap --no-deps --all-targets --target "$TARGET" --release --locked -- -D warnings
+
+      - name: Keep the Monero build (push to main)
+        if: ${{ github.event_name == 'push' && steps.monero.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            swap-engine/build/eigenwallet/target/debug/monero-depends
+            swap-engine/build/eigenwallet/target/release/build/monero-sys-*
+            swap-engine/build/eigenwallet/target/release/.fingerprint/monero-sys-*
+            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/build/monero-sys-*
+            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/.fingerprint/monero-sys-*
+          key: ${{ steps.monero.outputs.cache-primary-key }}
+
+      - name: Fail on the audit
+        if: ${{ steps.audit.outcome == 'failure' }}
+        run: |
+          echo "::error::cargo audit found a vulnerability in a crate compiled into the engine that swap-engine/audit-ignore.txt does not accept (see the run summary)"
+          exit 1
