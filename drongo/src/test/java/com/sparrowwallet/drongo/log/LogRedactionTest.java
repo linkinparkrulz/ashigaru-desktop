@@ -52,4 +52,45 @@ class LogRedactionTest {
         assertEquals("Sent 0.5 BTC in [txid]", message.convert(wallet));
         assertFalse(RedactingMessageConverter.isSwapLogger("com.sparrowwallet.sparrow.swapper"));
     }
+
+    @Test
+    void bech32AndOnionsAreRedactedInEitherCase() {
+        assertEquals("pay [address]", LogRedaction.redact("pay bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"));
+        assertEquals("pay [address]", LogRedaction.redact("pay BC1QCR8TE4KR609GCAWUTMRZA0J4XV80JY8Z306FYU"));
+        assertEquals("pay [address]", LogRedaction.redact("pay TB1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KXPJZSX"));
+        assertEquals("pay [address]", LogRedaction.redact("pay bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080"));
+        assertEquals("pay [address]", LogRedaction.redact("pay tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"));
+        String onion = "vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd";
+        assertEquals("connect [onion]:50001", LogRedaction.redact("connect " + onion + ".onion:50001"));
+        assertEquals("connect [onion]:50001", LogRedaction.redact("connect " + onion.toUpperCase(java.util.Locale.ROOT) + ".ONION:50001"));
+        assertEquals("connect [onion]", LogRedaction.redact("connect " + onion + ".Onion"));
+    }
+
+    @Test
+    void wifPrivateKeysAreRedacted() {
+        //Well-known test keys from the Bitcoin wiki and BIP test vectors, never funded
+        assertEquals("key [private key]", LogRedaction.redact("key 5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ"));
+        assertEquals("key [private key]", LogRedaction.redact("key KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"));
+        assertEquals("key [private key]", LogRedaction.redact("key L1aW4aubDFB7yfras2S1mN3bqg9nwySY8nkoLmJebSLD5BWv3ENZ"));
+        assertEquals("key [private key]", LogRedaction.redact("key cMahea7zqjxrtgAbB7LSGbcQUr1uX1ojuat9jZodMN87JcbXMTcA"));
+        assertEquals("key [private key]", LogRedaction.redact("key 91gGn1HgSap6CbU12F6z3pJri26xzp7Ay1VW6NHCoEayNXwRpu2"));
+    }
+
+    @Test
+    void testnetAndRegtestBase58AddressesAreRedacted() {
+        assertEquals("to [address]", LogRedaction.redact("to mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"));
+        assertEquals("to [address]", LogRedaction.redact("to n3GNqMveyvaPvUbH469vDRadqpJMPc84JA"));
+        assertEquals("to [address]", LogRedaction.redact("to 2MzQwSSnBHWHqSAqtTVQ6v47XtaisrJa1Vc"));
+        //Mainnet still covered
+        assertEquals("to [address]", LogRedaction.redact("to 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"));
+        assertEquals("to [address]", LogRedaction.redact("to 3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy"));
+    }
+
+    @Test
+    void ordinaryTextIsLeftAlone() {
+        //Long identifiers starting with m, n or 2 and no digit, a version, a count and a path are not addresses or keys
+        String line = "managingTheConnectionPoolOfServers ok, nonblockingSocketChannelProvider ready, v2.0.1, 25 peers, Keystore loaded";
+        assertEquals(line, LogRedaction.redact(line));
+        assertEquals("derive [path]", LogRedaction.redact("derive m/84'/0'/0'"));
+    }
 }

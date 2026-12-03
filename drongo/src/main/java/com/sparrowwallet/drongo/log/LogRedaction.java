@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /**
  * Replaces anything in a line of log that would identify a user or link them to coins: payment codes, extended keys, Bitcoin and Monero
- * addresses, 64-digit hex (transaction ids, and a swap seed if one ever reached a log), onion hosts and derivation paths. Used when a log
+ * addresses (mainnet, testnet, signet and regtest), WIF private keys, 64-digit hex (transaction ids, and a swap seed if one ever reached a log), onion hosts and derivation paths. Used when a log
  * is shown or shared, and by {@link RedactingMessageConverter} and {@link RedactingThrowableConverter} on every line written to the log file.
  *
  * <p>Amounts are only redacted in the swap service's lines ({@link #redactAmounts}): an exact swap amount finds the lock on chain, while
@@ -21,10 +21,17 @@ public final class LogRedaction {
             //Monero: 95 characters (106 with a payment id) starting with 4 (main address) or 8 (subaddress). Before the base58 pattern below,
             //which would take its first characters. A swap ties this address to an exact BTC amount that can be found on chain.
             new Redaction(Pattern.compile("\\b[48][1-9A-HJ-NP-Za-km-z]{94}(?:[1-9A-HJ-NP-Za-km-z]{11})?\\b"), "[xmr address]"),
-            new Redaction(Pattern.compile("\\b(?:bc|tb|bcrt)1[023456789acdefghjklmnpqrstuvwxyz]{20,}\\b"), "[address]"),
+            //Bech32 is all lower or all upper case (QR codes use upper), so either is matched: mainnet, testnet/signet and regtest
+            new Redaction(Pattern.compile("\\b(?:bc|tb|bcrt)1[023456789acdefghjklmnpqrstuvwxyz]{20,}\\b", Pattern.CASE_INSENSITIVE), "[address]"),
+            //WIF private keys: mainnet 5 (uncompressed, 51 characters) or K/L (compressed, 52); testnet 9 (51) or c (52). Before the address
+            //patterns, and a private key is the last thing a log may hold
+            new Redaction(Pattern.compile("\\b(?:5[HJK][1-9A-HJ-NP-Za-km-z]{49}|[KL][1-9A-HJ-NP-Za-km-z]{51}|9[1-9A-HJ-NP-Za-km-z]{50}|c[1-9A-HJ-NP-Za-km-z]{51})\\b"), "[private key]"),
             new Redaction(Pattern.compile("\\b[13][1-9A-HJ-NP-Za-km-z]{25,34}\\b"), "[address]"),
+            //Testnet, signet and regtest base58: m or n (P2PKH) and 2 (P2SH). Only with a digit in it, so a long identifier starting with m or n
+            //in a message is left alone
+            new Redaction(Pattern.compile("\\b[mn2](?=[1-9A-HJ-NP-Za-km-z]*[1-9])[1-9A-HJ-NP-Za-km-z]{25,34}\\b"), "[address]"),
             new Redaction(Pattern.compile("\\b[0-9a-fA-F]{64}\\b"), "[txid]"),
-            new Redaction(Pattern.compile("\\b[a-z2-7]{16,56}\\.onion\\b"), "[onion]"),
+            new Redaction(Pattern.compile("\\b[a-z2-7]{16,56}\\.onion\\b", Pattern.CASE_INSENSITIVE), "[onion]"),
             new Redaction(Pattern.compile("\\bm(?:/\\d+['h]?)+"), "[path]")
     );
 
