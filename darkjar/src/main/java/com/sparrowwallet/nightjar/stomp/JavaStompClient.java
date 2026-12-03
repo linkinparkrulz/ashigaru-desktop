@@ -74,6 +74,8 @@ public class JavaStompClient implements IStompClient {
             HttpClient jettyHttpClient = httpClient.getJettyHttpClient();
             WebSocketClient wsClient = new WebSocketClient(jettyHttpClient);
             wsClient.setStopAtShutdown(false);
+            wsClient.getPolicy().setMaxTextMessageSize(StompFrame.MAX_SOCKJS_TEXT_BYTES);
+            wsClient.getPolicy().setMaxBinaryMessageSize(StompFrame.MAX_SOCKJS_TEXT_BYTES);
             wsClient.start();
             this.webSocketClient = wsClient;
 
@@ -289,6 +291,14 @@ public class JavaStompClient implements IStompClient {
             if (message == null || message.isEmpty()) {
                 return;
             }
+            if (StompFrame.utf8ByteLength(message) > StompFrame.MAX_SOCKJS_TEXT_BYTES) {
+                log.warn("Rejected oversized SockJS websocket text");
+                IOException err = new IOException("SockJS websocket text exceeds max size");
+                failConnect(err);
+                disconnect();
+                notifyTransportError(err);
+                return;
+            }
 
             char type = message.charAt(0);
             if (type == 'o') {
@@ -337,7 +347,17 @@ public class JavaStompClient implements IStompClient {
         }
 
         private void handleStompFrame(String rawFrame) {
-            StompFrame frame = StompFrame.decode(rawFrame);
+            StompFrame frame;
+            try {
+                frame = StompFrame.decode(rawFrame);
+            } catch (IllegalArgumentException e) {
+                log.warn("Rejected malformed or oversized STOMP frame");
+                IOException err = new IOException("Rejected malformed or oversized STOMP frame");
+                failConnect(err);
+                disconnect();
+                notifyTransportError(err);
+                return;
+            }
             if (frame == null) {
                 return; // STOMP heartbeat
             }
@@ -370,15 +390,17 @@ public class JavaStompClient implements IStompClient {
                         subListener.onError("missing " + WhirlpoolProtocol.HEADER_MESSAGE_TYPE + " header");
                         return;
                     }
+                    Class<?> payloadClass = WhirlpoolStompPayloadTypes.resolve(messageType);
+                    if (payloadClass == null) {
+                        log.warn("Rejected unknown STOMP message type: " + WhirlpoolStompPayloadTypes.describeType(messageType));
+                        subListener.onError("unknown message type");
+                        return;
+                    }
                     try {
-                        Class<?> payloadClass = Class.forName(messageType);
                         Object payload = frame.getBody().isEmpty()
                                 ? null
                                 : OBJECT_MAPPER.readValue(frame.getBody(), payloadClass);
                         subListener.onMessage(new JavaStompMessage(frame.getHeaders(), payload));
-                    } catch (ClassNotFoundException e) {
-                        log.error("unknown message type: " + messageType, e);
-                        subListener.onError("unknown message type: " + messageType);
                     } catch (Exception e) {
                         log.error(" ! transportException: " + e.getClass().getName() + ": " + e.getMessage());
                         subListener.onError("failed to decode message: " + e.getMessage());
