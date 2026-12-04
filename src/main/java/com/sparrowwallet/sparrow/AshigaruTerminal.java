@@ -31,6 +31,7 @@ public class AshigaruTerminal {
     public static final String NETWORK_ENV_PROPERTY = "SPARROW_NETWORK";
 
     private static Instance instance;
+    private static volatile String retiredLegacyServer;
 
     public static void main(String[] argv) {
         //On some Linux graphics drivers JavaFX's partial repaints leave changed controls as black boxes (a pressed or hovered button, a
@@ -109,6 +110,7 @@ public class AshigaruTerminal {
         if (Config.get().isFirstRun()) {
             setDefaultServer();
         }
+        migrateRetiredPublicServer();
 
         List<String> fileUriArguments = jCommander.getUnknownOptions();
 
@@ -146,24 +148,27 @@ public class AshigaruTerminal {
     }
 
     /**
-     * What the first run sets up: the public server for the network, and, unless the user already chose offline, online mode and a connection.
-     * A mode of OFFLINE is kept as it is and nothing connects, so nothing (not even Tor) reaches the network until the user turns Ashigaru online.
+     * What the first run sets up: on mainnet no unsigned default Electrum server is chosen (Tor boots unless the user
+     * chose offline, and the user picks a BIP47-verified Dojo from Dojo Bay or enters a private Electrum server); on
+     * testnet4 the onion default is configured for development and testing. A mode of OFFLINE is kept as it is and
+     * nothing connects, so nothing (not even Tor) reaches the network until the user turns Ashigaru online.
      *
      * @param mode    the mode to set: ONLINE, or OFFLINE when the user had already chosen it
-     * @param connect whether to ask for a connection now
+     * @param connect whether to ask for a server connection immediately
      */
     record FirstRunDefaults(Mode mode, ServerType serverType, PublicElectrumServer server, boolean connect) {}
 
     /** The first run's defaults for this network and the mode already set; null when this network has none */
     static FirstRunDefaults firstRunDefaults(Network network, Mode currentMode) {
-        //Onion defaults on every network: a clearnet first-run default exposed every testnet4 first run (AD-32)
-        PublicElectrumServer server = network == Network.TESTNET4 ? PublicElectrumServer.TESTNET4_MEMPOOL_ONION
-                : network == Network.MAINNET ? PublicElectrumServer.FOUNDATION_DEVICES : null;
-        if(server == null) {
-            return null;
-        }
         boolean offline = currentMode == Mode.OFFLINE;
-        return new FirstRunDefaults(offline ? Mode.OFFLINE : Mode.ONLINE, ServerType.PUBLIC_ELECTRUM_SERVER, server, !offline);
+        if(network == Network.MAINNET) {
+            return new FirstRunDefaults(offline ? Mode.OFFLINE : Mode.ONLINE, ServerType.PUBLIC_ELECTRUM_SERVER, null, false);
+        }
+        if(network == Network.TESTNET4) {
+            //Onion default on testnet4 (AD-32)
+            return new FirstRunDefaults(offline ? Mode.OFFLINE : Mode.ONLINE, ServerType.PUBLIC_ELECTRUM_SERVER, PublicElectrumServer.TESTNET4_MEMPOOL_ONION, !offline);
+        }
+        return null;
     }
 
     private static void setDefaultServer() {
@@ -175,13 +180,42 @@ public class AshigaruTerminal {
             Config.get().setMode(defaults.mode());
         }
         Config.get().setServerType(defaults.serverType());
-        Config.get().setPublicElectrumServer(defaults.server().getServer());
+        if(defaults.server() != null) {
+            Config.get().setPublicElectrumServer(defaults.server().getServer());
+        }
         if(defaults.connect()) {
             EventManager.get().post(new RequestConnectEvent());
-        } else {
+        } else if(defaults.mode() == Mode.OFFLINE) {
             getLogger().info("First run in offline mode: no server is connected and Tor is not started");
+        } else {
+            getLogger().info("First run on mainnet: Tor will start without a default server until a verified Dojo or private Electrum server is chosen");
         }
         Config.get().setFirstRun(false);
+    }
+
+    /** Whether a saved configuration still points at one of the retired unsigned mainnet default servers */
+    static boolean isRetiredMainnetPublicConfig(Network network, ServerType serverType, com.sparrowwallet.sparrow.io.Server publicServer) {
+        return network == Network.MAINNET
+                && serverType == ServerType.PUBLIC_ELECTRUM_SERVER
+                && PublicElectrumServer.isRetiredMainnetServer(publicServer);
+    }
+
+    /** Clears a retired unsigned mainnet default server from an existing user's config so they can pick a verified Dojo */
+    private static void migrateRetiredPublicServer() {
+        Config config = Config.get();
+        if(isRetiredMainnetPublicConfig(Network.get(), config.getServerType(), config.getPublicElectrumServer())) {
+            String previous = config.getPublicElectrumServer().getDisplayName();
+            config.setPublicElectrumServer(null);
+            retiredLegacyServer = previous;
+            getLogger().info("Retired unsigned default server (" + previous + ") cleared; choose a verified Dojo from Dojo Bay or a private Electrum server");
+        }
+    }
+
+    /** Returns and clears the name of a retired mainnet default server migrated on this launch, or null */
+    public static String consumeRetiredLegacyServer() {
+        String previous = retiredLegacyServer;
+        retiredLegacyServer = null;
+        return previous;
     }
 
     public static Instance getSparrowInstance() {

@@ -1,20 +1,31 @@
 package com.sparrowwallet.sparrow.net.dojo;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sparrowwallet.drongo.Network;
+import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.io.Server;
 import com.sparrowwallet.sparrow.net.HttpClientService;
+import com.sparrowwallet.sparrow.net.Protocol;
+import com.sparrowwallet.sparrow.net.ProxiedHttp;
+import com.sparrowwallet.sparrow.net.TorOnly;
 import com.sparrowwallet.sparrow.paynym.Bip47Signing;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.net.Proxy;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,11 +39,11 @@ import java.util.regex.Pattern;
  * <li>Each listing is checked on its own: its {@code signed} block must be a listing, signed by the BIP47 code inside it (and the
  * one the directory gives for it), and the pairing and explorer the directory lists must be the ones that were signed, apart from
  * {@code pairing.version}. Unverified listings are shown, dimmed, with the reason; they cannot be chosen.</li>
+ * <li>Before connecting, the Electrum endpoint ({@code indexer_url}) must be proven by the operator: either directly inside the
+ * operator's BIP47-signed block ({@link Listing#addressSigned()}), or fetched directly over Tor from the operator's BIP47-signed
+ * Dojo onion ({@code POST /auth/login} then {@code GET /support/services}) and confirmed to match the directory's listing.
+ * Nothing is fetched from any Dojo until the user chooses one and presses Connect.</li>
  * </ol>
- *
- * Ashigaru connects to a Dojo's Electrum server ({@code indexer_url}), not its Dojo API. That address comes from the directory
- * alone unless the operator's signed message happens to name its host: {@link Listing#addressSigned()} says which, and the
- * confirmation step says so once. Nothing is fetched from a Dojo until the user chooses Connect.
  */
 public class DojoBayDirectory {
     private static final Logger log = LoggerFactory.getLogger(DojoBayDirectory.class);
@@ -53,10 +64,14 @@ public class DojoBayDirectory {
     static final int MAX_OPERATOR_CHARS = 16 * 1024;
     static final int MAX_LISTINGS = 256;
     static final int MAX_SIGNED_CHARS = 4 * 1024;
+    static final long MAX_DOJO_RESPONSE_BYTES = 256L * 1024;
+    private static final int DOJO_VERIFY_CONNECT_TIMEOUT_MS = 30_000;
+    private static final int DOJO_VERIFY_READ_TIMEOUT_MS = 30_000;
 
     private static final Pattern PAYMENT_CODE = Pattern.compile("PM8T[1-9A-HJ-NP-Za-km-z]+");
     /** The signed pairing, then the signer's code on a line of its own: "{...}\nBIP47: PM8T\u2026" */
     private static final Pattern LISTING_TAIL = Pattern.compile("^([\\s\\S]*?)\\n\\s*BIP47:\\s*\\n?(\\S+)\\s*$");
+    private static final Pattern ELECTRUM_URL = Pattern.compile("(?:tcp|ssl)://[^\\s\"',<>}\\]\\)]+", Pattern.CASE_INSENSITIVE);
 
     /** Why a directory or listing is not trusted */
     public enum Problem {
@@ -71,7 +86,8 @@ public class DojoBayDirectory {
         BAD_SIGNATURE("Its signature does not verify."),
         SIGNER_NOT_CODE("It is not signed by the payment code it gives."),
         PAYLOAD_MISMATCH("Its listed details are not the ones its operator signed."),
-        NOT_A_PAIRING("What its operator signed is not a Dojo pairing.");
+        NOT_A_PAIRING("What its operator signed is not a Dojo pairing."),
+        ENDPOINT_UNVERIFIABLE("Its Electrum address is not signed and its signed Dojo onion cannot be queried to verify it.");
 
         private final String text;
 
@@ -86,10 +102,12 @@ public class DojoBayDirectory {
 
     /**
      * One Dojo in the directory. {@code signerCode} is the payment code the signature proves (the directory's own name and code
-     * are not signed). {@code problem} is null for a verified listing. {@code explorerUrl} is taken from the signed text.
+     * are not signed). {@code problem} is null for a verified listing. {@code explorerUrl}, {@code pairingUrl} and
+     * {@code pairingApiKey} are taken exclusively from the operator's signed text.
      */
     public record Listing(String id, String name, String paynym, String country, String jurisdiction, String version, boolean online,
-                          String signerCode, String indexerUrl, String explorerUrl, boolean addressSigned, Problem problem) {
+                          String signerCode, String indexerUrl, String explorerUrl, String pairingUrl, String pairingApiKey,
+                          boolean addressSigned, Problem problem) {
         public boolean verified() {
             return problem == null;
         }
@@ -261,6 +279,8 @@ public class DojoBayDirectory {
         Problem problem = null;
         String signerCode = null;
         String explorerUrl = null;
+        String pairingUrl = null;
+        String pairingApiKey = null;
         boolean addressSigned = false;
 
         if(isBlank(signed)) {
@@ -300,8 +320,12 @@ public class DojoBayDirectory {
                             problem = Problem.PAYLOAD_MISMATCH;
                         } else {
                             explorerUrl = explorerUrl(signedPayload);
-                            String indexerHost = hostOf(indexerUrl);
-                            addressSigned = indexerHost != null && message.contains(indexerHost);
+                            pairingUrl = optString(signedPairing, "url");
+                            pairingApiKey = optString(signedPairing, "apikey");
+                            addressSigned = isAddressSigned(signedPayload, message, indexerUrl);
+                            if(!addressSigned && (parseSignedPairingUrl(pairingUrl) == null || isBlank(pairingApiKey))) {
+                                problem = Problem.ENDPOINT_UNVERIFIABLE;
+                            }
                         }
                     }
                 }
@@ -310,7 +334,202 @@ public class DojoBayDirectory {
 
         return new Listing(optString(node, "id"), optString(node, "name"), optString(node, "paynym"), country(optString(node, "country")),
                 optString(node, "jurisdiction"), optString(node, "version"), "active".equalsIgnoreCase(optString(node, "status")),
-                problem == null ? signerCode : null, indexerUrl, explorerUrl, addressSigned, problem);
+                problem == null ? signerCode : null, indexerUrl, explorerUrl, problem == null ? pairingUrl : null,
+                problem == null ? pairingApiKey : null, addressSigned, problem);
+    }
+
+    /**
+     * Proves the listing's Electrum server address belongs to the operator who BIP47-signed the listing.
+     *
+     * <p>If the operator already signed the exact Electrum endpoint inside the BIP47 block ({@link Listing#addressSigned()}),
+     * no extra request is needed. Otherwise Ashigaru connects over Tor to the operator's BIP47-signed Dojo onion
+     * ({@code POST /auth/login} with the signed API key, then {@code GET /support/services}) and requires the indexer URL
+     * reported directly by that Dojo to match the directory's {@code indexer_url}. Nothing in this check trusts Dojo Bay for
+     * the Electrum address.
+     */
+    public static String verifyIndexerEndpoint(Listing listing) throws IOException {
+        if(listing == null || !listing.verified()) {
+            throw new IOException("This Dojo listing is not verified.");
+        }
+        if(listing.addressSigned()) {
+            //Already proven directly by the operator's BIP47 signature
+            return listing.indexerUrl();
+        }
+        TorOnly.require("Dojo verification");
+        Proxy proxy = AppServices.getProxy();
+        if(proxy == null) {
+            throw new IOException("Could not verify this Dojo: Tor is not running.");
+        }
+        return verifyIndexerEndpoint(listing, (method, url, headers, body) -> {
+            try(ProxiedHttp.Response response = ProxiedHttp.request(method, new URL(url), headers, body, proxy, null,
+                    DOJO_VERIFY_CONNECT_TIMEOUT_MS, DOJO_VERIFY_READ_TIMEOUT_MS, MAX_DOJO_RESPONSE_BYTES)) {
+                if(response.status() < 200 || response.status() >= 300) {
+                    throw new IOException("The operator's Dojo returned HTTP " + response.status() + " while verifying its Electrum server.");
+                }
+                return response.bodyText();
+            }
+        });
+    }
+
+    @FunctionalInterface
+    interface DojoHttp {
+        String request(String method, String url, Map<String, String> headers, byte[] body) throws IOException;
+    }
+
+    static String verifyIndexerEndpoint(Listing listing, DojoHttp http) throws IOException {
+        if(listing == null || !listing.verified()) {
+            throw new IOException("This Dojo listing is not verified.");
+        }
+        if(isBlank(listing.indexerUrl())) {
+            throw new IOException("This Dojo does not list an Electrum server.");
+        }
+        try {
+            new Server(listing.indexerUrl());
+        } catch(Exception e) {
+            throw new IOException("The listed Electrum server address is not valid.", e);
+        }
+        if(listing.addressSigned()) {
+            return listing.indexerUrl();
+        }
+
+        String base = parseSignedPairingUrl(listing.pairingUrl());
+        if(base == null || isBlank(listing.pairingApiKey())) {
+            throw new IOException("This Dojo's signed pairing details do not include an onion address and API key to verify its Electrum server.");
+        }
+
+        String loginForm = "apikey=" + URLEncoder.encode(listing.pairingApiKey(), StandardCharsets.UTF_8);
+        String loginBody = http.request("POST", base + "/auth/login",
+                Map.of("Content-Type", "application/x-www-form-urlencoded", "Accept", "application/json"),
+                loginForm.getBytes(StandardCharsets.UTF_8));
+        String accessToken = parseAccessToken(loginBody);
+        if(isBlank(accessToken)) {
+            throw new IOException("The operator's Dojo did not issue an access token when checking its Electrum server.");
+        }
+
+        String servicesBody = http.request("GET", base + "/support/services",
+                Map.of("Authorization", "Bearer " + accessToken, "Accept", "application/json"),
+                null);
+        String reported = parseIndexerUrl(servicesBody);
+        if(isBlank(reported)) {
+            throw new IOException("The operator's Dojo did not report an Electrum server at /support/services, so its address could not be verified.");
+        }
+        //The operator's signed Dojo reports its authoritative Electrum URL; require protocol + host + port to match
+        if(!sameEndpoint(reported, listing.indexerUrl())) {
+            throw new IOException("The operator's signed Dojo reported a different Electrum server (" + reported
+                    + ") than Dojo Bay listed (" + listing.indexerUrl() + "). Connection refused.");
+        }
+        return reported;
+    }
+
+    /**
+     * Normalises an operator-signed Dojo pairing URL for direct {@code /auth/login} and {@code /support/services}
+     * verification. Only {@code http://} or {@code https://} {@code .onion} URLs are accepted: Tor v3 authenticates the
+     * onion address cryptographically, so no exit node can forge the Dojo's answer.
+     */
+    static String parseSignedPairingUrl(String url) {
+        if(isBlank(url)) {
+            return null;
+        }
+        try {
+            URL parsed = new URL(url.trim());
+            String protocol = parsed.getProtocol().toLowerCase(Locale.ROOT);
+            if(!protocol.equals("http") && !protocol.equals("https")) {
+                return null;
+            }
+            if(!Protocol.isOnionHost(parsed.getHost())) {
+                return null;
+            }
+            if(parsed.getQuery() != null || parsed.getRef() != null) {
+                return null;
+            }
+            return normUrl(parsed.toString());
+        } catch(Exception e) {
+            return null;
+        }
+    }
+
+    static String parseAccessToken(String loginJson) {
+        JsonObject doc = parseObject(loginJson);
+        if(doc == null || !doc.has("authorizations") || !doc.get("authorizations").isJsonObject()) {
+            return null;
+        }
+        return optString(doc.getAsJsonObject("authorizations"), "access_token");
+    }
+
+    static String parseIndexerUrl(String servicesJson) {
+        JsonObject doc = parseObject(servicesJson);
+        if(doc == null || !doc.has("services") || !doc.get("services").isJsonArray()) {
+            return null;
+        }
+        JsonArray services = doc.getAsJsonArray("services");
+        for(JsonElement element : services) {
+            if(!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject service = element.getAsJsonObject();
+            if("indexer".equalsIgnoreCase(optString(service, "type"))) {
+                String url = optString(service, "url");
+                if(!isBlank(url)) {
+                    return url.trim();
+                }
+            }
+        }
+        return null;
+    }
+
+    /** True when two Electrum URLs refer to the exact same protocol, host (case-insensitive) and effective port */
+    static boolean sameEndpoint(String first, String second) {
+        if(isBlank(first) || isBlank(second)) {
+            return false;
+        }
+        try {
+            Server a = new Server(first.trim());
+            Server b = new Server(second.trim());
+            return a.getProtocol() == b.getProtocol()
+                    && a.getHost().equalsIgnoreCase(b.getHost())
+                    && a.getHostAndPort().getPortOrDefault(a.getProtocol().getDefaultPort())
+                    == b.getHostAndPort().getPortOrDefault(b.getProtocol().getDefaultPort());
+        } catch(Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * True when the operator's BIP47-signed payload or message names this exact Electrum endpoint (protocol, host and
+     * port — never a loose host substring match).
+     */
+    static boolean isAddressSigned(JsonObject signedPayload, String message, String indexerUrl) {
+        if(isBlank(indexerUrl)) {
+            return false;
+        }
+        if(signedPayload != null) {
+            for(String key : new String[] {"indexer_url", "electrum", "electrum_url"}) {
+                if(sameEndpoint(optString(signedPayload, key), indexerUrl)) {
+                    return true;
+                }
+            }
+            for(String nested : new String[] {"indexer", "electrum"}) {
+                if(signedPayload.has(nested) && signedPayload.get(nested).isJsonObject()) {
+                    if(sameEndpoint(optString(signedPayload.getAsJsonObject(nested), "url"), indexerUrl)) {
+                        return true;
+                    }
+                }
+            }
+            if(signedPayload.has("pairing") && signedPayload.get("pairing").isJsonObject()) {
+                if(sameEndpoint(optString(signedPayload.getAsJsonObject("pairing"), "indexer_url"), indexerUrl)) {
+                    return true;
+                }
+            }
+        }
+        if(message != null) {
+            Matcher matcher = ELECTRUM_URL.matcher(message);
+            while(matcher.find()) {
+                if(sameEndpoint(matcher.group(), indexerUrl)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -375,14 +594,6 @@ public class DojoBayDirectory {
         try {
             new Server(url);
             return url;
-        } catch(Exception e) {
-            return null;
-        }
-    }
-
-    private static String hostOf(String url) {
-        try {
-            return new Server(url).getHost();
         } catch(Exception e) {
             return null;
         }

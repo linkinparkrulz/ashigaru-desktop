@@ -73,8 +73,7 @@ public class AppServices {
     private static final Logger log = LoggerFactory.getLogger(AppServices.class);
 
     private static final int SERVER_PING_PERIOD_SECS = 60;
-    private static final int PUBLIC_SERVER_RETRY_PERIOD_SECS = 3;
-    private static final int PRIVATE_SERVER_RETRY_PERIOD_SECS = 15;
+    private static final int SERVER_RETRY_PERIOD_SECS = 15;
     private static final int RATES_PERIOD_SECS = 5 * 60;
     private static final int VERSION_CHECK_PERIOD_HOURS = 24;
     private static final int CONNECTION_DELAY_SECS = 2;
@@ -426,12 +425,8 @@ public class AppServices {
             onlineProperty.setValue(false);
             onlineProperty.addListener(onlineServicesListener);
 
-            if(Config.get().getServerType() == ServerType.PUBLIC_ELECTRUM_SERVER) {
-                Config.get().changePublicServer();
-                connectionService.setPeriod(Duration.seconds(PUBLIC_SERVER_RETRY_PERIOD_SECS));
-            } else {
-                connectionService.setPeriod(Duration.seconds(PRIVATE_SERVER_RETRY_PERIOD_SECS));
-            }
+            //Never silently switch to a different operator when the chosen public Dojo fails to connect
+            connectionService.setPeriod(Duration.seconds(SERVER_RETRY_PERIOD_SECS));
 
             log.debug("Connection failed", failEvent.getSource().getException());
             EventManager.get().post(new ConnectionFailedEvent(failEvent.getSource().getException()));
@@ -1495,6 +1490,9 @@ public class AppServices {
     public void requestConnect(RequestConnectEvent event) {
         if(Config.get().hasServer()) {
             onlineProperty.set(true);
+        } else if(Config.get().requiresInternalTor() && !isTorRunning() && torService != null) {
+            //Going online before a server is picked still boots Tor so the user can browse Dojo Bay
+            Platform.runLater(() -> restartService(torService));
         }
     }
 
@@ -1515,10 +1513,8 @@ public class AppServices {
     @Subscribe
     public void walletHistoryFailed(WalletHistoryFailedEvent event) {
         if(Config.get().getServerType() == ServerType.PUBLIC_ELECTRUM_SERVER && isConnected()) {
-            onlineProperty.set(false);
-            log.warn("Failed to fetch wallet history from " + Config.get().getServerDisplayName() + ", reconnecting to another server...");
-            Config.get().changePublicServer();
-            onlineProperty.set(true);
+            //Never silently switch to another operator and leak wallet addresses without the user choosing it
+            log.warn("Could not fetch wallet history from " + Config.get().getServerDisplayName());
         }
     }
 }

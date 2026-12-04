@@ -258,7 +258,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         updateNetworkLabel();
         if(AppServices.isConnected()) {
             setConnState(ConnState.CONNECTED);
-        } else if(AppServices.isConnecting() || Config.get().getMode() == Mode.ONLINE) {
+        } else if(AppServices.isConnecting() || (Config.get().getMode() == Mode.ONLINE && (Config.get().hasServer() || (Config.get().requiresInternalTor() && !AppServices.isTorRunning())))) {
             setConnState(ConnState.CONNECTING);
         } else {
             setConnState(ConnState.DISCONNECTED);
@@ -557,12 +557,25 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         connState = state;
         connectionLabel.getStyleClass().removeAll("connected", "disconnected", "connecting");
         boolean online = state == ConnState.CONNECTED && Config.get().hasServer();
+        boolean needsServer = !Config.get().hasServer() && Config.get().getMode() == Mode.ONLINE;
         //The pill keeps to a short name (a personal onion server without a nickname would fill the bar); the tooltip has the full address
         Server server = online ? Config.get().getServer() : null;
-        serverLabel.setText(server == null ? "" : server.getShortDisplayName());
-        serverLabel.setTooltip(server == null ? null : new Tooltip(server.getAlias() == null ? server.getUrl() : server.getAlias() + "\n" + server.getUrl()));
-        serverLabel.setVisible(online);
-        serverLabel.setManaged(online);
+        if (server != null) {
+            serverLabel.setText(server.getShortDisplayName());
+            serverLabel.setTooltip(new Tooltip(server.getAlias() == null ? server.getUrl() : server.getAlias() + "\n" + server.getUrl()));
+            serverLabel.setVisible(true);
+            serverLabel.setManaged(true);
+        } else if (needsServer) {
+            serverLabel.setText("Choose server\u2026");
+            serverLabel.setTooltip(new Tooltip("Choose a BIP47-verified Dojo from Dojo Bay or enter your own Electrum server"));
+            serverLabel.setVisible(true);
+            serverLabel.setManaged(true);
+        } else {
+            serverLabel.setText("");
+            serverLabel.setTooltip(null);
+            serverLabel.setVisible(false);
+            serverLabel.setManaged(false);
+        }
         //The server and the block height it reports are green while connected, like Tor, the network, the coordinator and swaps beside
         //them: grey there read as "not connected". Offline, the last height stays, in grey.
         for(Label pill : new Label[] {serverLabel, blockHeightLabel}) {
@@ -681,11 +694,45 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
                 setConnState(connState);
             });
             menu.getItems().addAll(rename, manage, new SeparatorMenuItem());
+        } else if(Config.get().getServerType() == com.sparrowwallet.sparrow.net.ServerType.PUBLIC_ELECTRUM_SERVER || server == null) {
+            MenuItem browseDojo = new MenuItem("Browse Dojo Bay\u2026");
+            browseDojo.setOnAction(event -> browseDojoBayFromMain());
+            menu.getItems().addAll(browseDojo, new SeparatorMenuItem());
         }
         MenuItem settings = new MenuItem("Server settings\u2026");
         settings.setOnAction(event -> openPreferences(PreferenceGroup.SERVER));
         menu.getItems().add(settings);
         menu.show(serverLabel, javafx.geometry.Side.BOTTOM, 0, 4);
+    }
+
+    private void browseDojoBayFromMain() {
+        String refusal = com.sparrowwallet.sparrow.net.TorOnly.refusal();
+        if(refusal != null) {
+            statusLine.message("Dojo Bay is only read through Tor: " + refusal + ".", 12);
+            openPreferences(PreferenceGroup.SERVER);
+            return;
+        }
+        java.util.Optional<com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.Listing> chosen = DojoBayDialog.show(
+                AshigaruGui.get().getMainStage(),
+                () -> new Task<>() {
+                    @Override
+                    protected com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.Result call() throws Exception {
+                        return com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.fetch(AppServices.getHttpClientService());
+                    }
+                });
+        if(chosen.isEmpty()) {
+            return;
+        }
+        com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.Listing listing = chosen.get();
+        boolean wasConnected = AppServices.isConnected() || AppServices.isConnecting();
+        com.sparrowwallet.sparrow.preferences.ServerPreferencesController.applyDojoBayListing(listing);
+        Config.get().setMode(Mode.ONLINE);
+        if(wasConnected) {
+            EventManager.get().post(new RequestDisconnectEvent());
+        }
+        setConnState(ConnState.CONNECTING);
+        statusLine.message("Connecting to " + listing.displayName() + "\u2026", StatusEvent.DEFAULT_SHOW_DURATION_SECS);
+        Platform.runLater(() -> EventManager.get().post(new RequestConnectEvent()));
     }
 
     /** Names the server in use, in the saved servers and on the connection itself, without reconnecting */
@@ -1030,6 +1077,47 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
 
         //After the tour, so a first-time user is not met with two dialogs at once
         maybeAskUpdateConsent();
+
+        //If no Electrum server is configured (first run on mainnet, or migrated off a retired unsigned default),
+        //let the user choose a BIP47-verified Dojo from Dojo Bay or configure their own Private Electrum server.
+        maybePromptForServer();
+    }
+
+    private void maybePromptForServer() {
+        String retired = com.sparrowwallet.sparrow.AshigaruTerminal.consumeRetiredLegacyServer();
+        if (Config.get().hasServer() || Config.get().getMode() == Mode.OFFLINE) {
+            return;
+        }
+        Dialog<ButtonType> dlg = new Dialog<>();
+        dlg.setTitle("Choose a server");
+        dlg.initOwner(AshigaruGui.get().getMainStage());
+        String subtitle = retired != null
+                ? "Unsigned default servers (" + retired + ") have been removed."
+                : "Ashigaru does not connect to an unsigned default server.";
+        WalletCreationFlow.styleWizardDialog(dlg, "SERVER", "Choose a verified server", subtitle);
+
+        Label body = new Label("Pick a community Dojo from Dojo Bay whose Electrum endpoint is verified against the operator's BIP47-signed Dojo over Tor, or enter your own Private Electrum server.");
+        body.getStyleClass().add("ag-read");
+        body.setWrapText(true);
+        body.setMinHeight(Region.USE_PREF_SIZE);
+        VBox content = new VBox(10, body);
+        content.setPadding(new Insets(20));
+
+        ButtonType dojoBay = new ButtonType("Browse Dojo Bay\u2026", ButtonBar.ButtonData.OK_DONE);
+        ButtonType privateServer = new ButtonType("Private Electrum\u2026", ButtonBar.ButtonData.OTHER);
+        ButtonType later = new ButtonType("Later", ButtonBar.ButtonData.CANCEL_CLOSE);
+        dlg.getDialogPane().setContent(content);
+        dlg.getDialogPane().getButtonTypes().addAll(dojoBay, privateServer, later);
+        WalletCreationFlow.styleWizardButtons(dlg.getDialogPane());
+        dlg.getDialogPane().setPrefWidth(520);
+        AppServices.moveToActiveWindowScreen(dlg);
+
+        Optional<ButtonType> choice = dlg.showAndWait();
+        if (choice.isPresent() && choice.get() == dojoBay) {
+            browseDojoBayFromMain();
+        } else if (choice.isPresent() && choice.get() == privateServer) {
+            openPreferences(PreferenceGroup.SERVER);
+        }
     }
 
     /**
@@ -1608,7 +1696,14 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
 
     @Subscribe
     public void torReadyStatusEvent(TorReadyStatusEvent event) {
-        Platform.runLater(() -> statusLine.message("Tor is running", StatusEvent.DEFAULT_SHOW_DURATION_SECS));
+        Platform.runLater(() -> {
+            if(!Config.get().hasServer() && !AppServices.isConnected()) {
+                setConnState(ConnState.DISCONNECTED);
+                statusLine.message("Tor is running — choose a server to connect", 15);
+            } else {
+                statusLine.message("Tor is running", StatusEvent.DEFAULT_SHOW_DURATION_SECS);
+            }
+        });
     }
 
     @Subscribe

@@ -627,15 +627,6 @@ public class Config {
         flush();
     }
 
-    public void changePublicServer() {
-        List<Server> allServers = new ArrayList<>(PublicElectrumServer.getServers().stream().map(PublicElectrumServer::getServer).collect(Collectors.toList()));
-        allServers.addAll(getDiscoveredServers());
-        List<Server> otherServers = allServers.stream().filter(server -> !server.equals(getPublicElectrumServer())).collect(Collectors.toList());
-        if(!otherServers.isEmpty()) {
-            setPublicElectrumServer(otherServers.get(new Random().nextInt(otherServers.size())));
-        }
-    }
-
     public List<Server> getDiscoveredServers() {
         return discoveredServers == null ? new ArrayList<>() : discoveredServers;
     }

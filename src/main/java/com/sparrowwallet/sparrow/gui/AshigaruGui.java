@@ -42,6 +42,7 @@ public class AshigaruGui extends Application {
 
     private Stage mainStage;
     private AshigaruMainController mainController;
+    private volatile Runnable onTorReadyForSplash;
 
     // Mirrors SparrowTerminal.walletData — keyed by walletId, master wallets only
     private final Map<String, WalletForm> walletForms = new LinkedHashMap<>();
@@ -166,22 +167,48 @@ public class AshigaruGui extends Application {
         AppServices.get().start();
 
         if (Config.get().getMode() != Mode.ONLINE) {
-            setSplashStatus(splashStage, "Offline mode enabled. Opening workspace…");
+            setSplashStatus(splashStage, "Offline mode enabled. Opening workspace\u2026");
             skipRemainingSplashSteps(splashStage);
             PauseTransition offlineDelay = new PauseTransition(Duration.seconds(3));
             offlineDelay.setOnFinished(e -> revealMain.run());
             offlineDelay.play();
+        } else if (!Config.get().hasServer()) {
+            //No Electrum server chosen yet (first run on mainnet, or migrated from a retired default):
+            //boot Tor and open the workspace as soon as Tor is ready so the user can pick a verified Dojo or private server.
+            setSplashStatus(splashStage, "Starting Tor\u2026");
+            PauseTransition timeout = new PauseTransition(Duration.seconds(30));
+            Runnable openWithoutServer = () -> {
+                onTorReadyForSplash = null;
+                timeout.stop();
+                skipRemainingSplashSteps(splashStage);
+                revealMain.run();
+            };
+            timeout.setOnFinished(e -> {
+                setSplashStatus(splashStage, "Opening workspace while Tor starts\u2026");
+                openWithoutServer.run();
+            });
+            if (!Config.get().requiresInternalTor() || AppServices.isTorRunning()) {
+                PauseTransition readyDelay = new PauseTransition(Duration.seconds(2));
+                readyDelay.setOnFinished(e -> openWithoutServer.run());
+                readyDelay.play();
+            } else {
+                onTorReadyForSplash = () -> Platform.runLater(() -> {
+                    setSplashStatus(splashStage, "Tor ready. Opening workspace\u2026");
+                    openWithoutServer.run();
+                });
+                timeout.play();
+            }
         } else {
-            setSplashStatus(splashStage, "Starting network services…");
+            setSplashStatus(splashStage, "Starting network services\u2026");
             PauseTransition timeout = new PauseTransition(Duration.seconds(30));
             timeout.setOnFinished(e -> {
-                setSplashStatus(splashStage, "Opening workspace while network connects…");
+                setSplashStatus(splashStage, "Opening workspace while network connects\u2026");
                 revealMain.run();
             });
 
             AppServices.onlineProperty().addListener((obs, wasOnline, isOnline) -> {
                 if (isOnline) {
-                    setSplashStatus(splashStage, "Connected. Opening workspace…");
+                    setSplashStatus(splashStage, "Connected. Opening workspace\u2026");
                     timeout.stop();
                     revealMain.run();
                 }
@@ -300,6 +327,24 @@ public class AshigaruGui extends Application {
     private static boolean isWalletFile(File file) {
         String name = file.getName();
         return name.endsWith(".mv.db") || name.endsWith(".json");
+    }
+
+    @Subscribe
+    public void torReady(TorReadyStatusEvent event) {
+        Runnable ready = onTorReadyForSplash;
+        if (ready != null) {
+            onTorReadyForSplash = null;
+            ready.run();
+        }
+    }
+
+    @Subscribe
+    public void torFailed(TorFailedStatusEvent event) {
+        Runnable ready = onTorReadyForSplash;
+        if (ready != null) {
+            onTorReadyForSplash = null;
+            ready.run();
+        }
     }
 
     @Override

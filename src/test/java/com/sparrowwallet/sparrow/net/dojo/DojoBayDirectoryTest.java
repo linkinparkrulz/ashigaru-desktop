@@ -171,4 +171,85 @@ class DojoBayDirectoryTest {
         assertTrue(listings.get(0).verified());
         assertFalse(listings.get(1).verified());
     }
+
+    @Test
+    void endpointVerificationConfirmsIndexerDirectlyFromSignedDojoOnion() throws Exception {
+        Wallet op = operator();
+        DojoBayDirectory.Listing listing = DojoBayDirectory.checkListing(node(op, payload("1.27.0", true), payload("1.27.0", true), null), TODAY);
+        assertTrue(listing.verified());
+        assertEquals(PAIRING_URL, listing.pairingUrl());
+        assertEquals("k", listing.pairingApiKey());
+
+        java.util.List<String> requestedUrls = new java.util.ArrayList<>();
+        DojoBayDirectory.DojoHttp fakeDojo = (method, url, headers, body) -> {
+            requestedUrls.add(method + " " + url);
+            if(url.equals(PAIRING_URL + "/auth/login")) {
+                assertEquals("apikey=k", new String(body, java.nio.charset.StandardCharsets.UTF_8));
+                return "{\"authorizations\":{\"access_token\":\"tok123\"}}";
+            }
+            if(url.equals(PAIRING_URL + "/support/services")) {
+                assertEquals("Bearer tok123", headers.get("Authorization"));
+                return "{\"services\":[{\"type\":\"explorer\",\"url\":\"http://explorerabc.onion\"},{\"type\":\"indexer\",\"url\":\"" + INDEXER + "\"}]}";
+            }
+            throw new java.io.IOException("Unexpected URL: " + url);
+        };
+
+        assertEquals(INDEXER, DojoBayDirectory.verifyIndexerEndpoint(listing, fakeDojo));
+        assertEquals(List.of("POST " + PAIRING_URL + "/auth/login", "GET " + PAIRING_URL + "/support/services"), requestedUrls);
+
+        //A trailing slash on the signed pairing URL (as real Dojo listings like Better Than Otto / btcwrestle have) is normalised
+        String trailingSlashPayload = payload("1.27.0", true).replace(PAIRING_URL, PAIRING_URL + "/");
+        DojoBayDirectory.Listing slashListing = DojoBayDirectory.checkListing(node(op, trailingSlashPayload, trailingSlashPayload, null), TODAY);
+        assertTrue(slashListing.verified());
+        assertEquals(INDEXER, DojoBayDirectory.verifyIndexerEndpoint(slashListing, fakeDojo));
+    }
+
+    @Test
+    void endpointVerificationRefusesMismatchMissingIndexerOrNonOnionPairing() throws Exception {
+        Wallet op = operator();
+        DojoBayDirectory.Listing listing = DojoBayDirectory.checkListing(node(op, payload("1.27.0", true), payload("1.27.0", true), null), TODAY);
+
+        //Dojo reports a different Electrum host (tampered directory)
+        DojoBayDirectory.DojoHttp tamperedHost = (method, url, headers, body) -> url.endsWith("/auth/login")
+                ? "{\"authorizations\":{\"access_token\":\"t\"}}"
+                : "{\"services\":[{\"type\":\"indexer\",\"url\":\"tcp://differenthost123.onion:50001\"}]}";
+        assertThrows(java.io.IOException.class, () -> DojoBayDirectory.verifyIndexerEndpoint(listing, tamperedHost));
+
+        //Dojo reports SSL while directory listed TCP (scheme mismatch)
+        DojoBayDirectory.DojoHttp schemeMismatch = (method, url, headers, body) -> url.endsWith("/auth/login")
+                ? "{\"authorizations\":{\"access_token\":\"t\"}}"
+                : "{\"services\":[{\"type\":\"indexer\",\"url\":\"ssl://fulcrumabc123.onion:50001\"}]}";
+        assertThrows(java.io.IOException.class, () -> DojoBayDirectory.verifyIndexerEndpoint(listing, schemeMismatch));
+
+        //Dojo reports no indexer service
+        DojoBayDirectory.DojoHttp noIndexer = (method, url, headers, body) -> url.endsWith("/auth/login")
+                ? "{\"authorizations\":{\"access_token\":\"t\"}}"
+                : "{\"services\":[{\"type\":\"explorer\",\"url\":\"http://explorerabc.onion\"}]}";
+        assertThrows(java.io.IOException.class, () -> DojoBayDirectory.verifyIndexerEndpoint(listing, noIndexer));
+
+        //Clearnet pairing URL cannot be cryptographically authenticated via Tor v3, so listing is rejected
+        String clearnetPayload = payload("1.27.0", true).replace(PAIRING_URL, "https://dojo.example.com/v2");
+        DojoBayDirectory.Listing clearnet = DojoBayDirectory.checkListing(node(op, clearnetPayload, clearnetPayload, null), TODAY);
+        assertEquals(DojoBayDirectory.Problem.ENDPOINT_UNVERIFIABLE, clearnet.problem());
+    }
+
+    @Test
+    void directlySignedExactEndpointSkipsDojoQueryAndRejectsLooseSubstringOrPortTampering() throws Exception {
+        Wallet op = operator();
+        String signedWithIndexer = "{\"pairing\":{\"type\":\"dojo.api\",\"version\":\"1.27.0\",\"apikey\":\"k\",\"url\":\"" + PAIRING_URL
+                + "\"},\"indexer_url\":\"" + INDEXER + "\"}";
+        DojoBayDirectory.Listing direct = DojoBayDirectory.checkListing(node(op, signedWithIndexer, signedWithIndexer, null), TODAY);
+        assertTrue(direct.verified());
+        assertTrue(direct.addressSigned());
+        //No network call is made when the exact endpoint is already inside the BIP47 signed block
+        assertEquals(INDEXER, DojoBayDirectory.verifyIndexerEndpoint(direct, (m, u, h, b) -> {
+            throw new AssertionError("Should not contact Dojo when endpoint is already signed directly");
+        }));
+
+        //Changing the port in the directory's indexer_url must not count as addressSigned
+        JsonObject portChanged = node(op, signedWithIndexer, signedWithIndexer, null);
+        portChanged.addProperty("indexer_url", "tcp://fulcrumabc123.onion:50002");
+        DojoBayDirectory.Listing tamperedPort = DojoBayDirectory.checkListing(portChanged, TODAY);
+        assertFalse(tamperedPort.addressSigned());
+    }
 }

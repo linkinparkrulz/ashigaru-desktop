@@ -475,10 +475,15 @@ public class ServerPreferencesController extends PreferencesDetailController {
         updateTestConnectionCue();
         setTestResultsFont();
         testConnection.setOnAction(event -> {
+            if(!config.hasServer()) {
+                testResults.setText("Choose a verified Dojo from Dojo Bay, or enter a private Electrum server first.");
+                testConnection.setGraphic(getGlyph(FontAwesome5.Glyph.EXCLAMATION_CIRCLE, "failure"));
+                return;
+            }
             connectionTesting = true;
             updateTestConnectionCue();
             testConnection.setGraphic(getGlyph(FontAwesome5.Glyph.ELLIPSIS_H, null));
-            testResults.setText("Connecting " + (config.hasServer() ? "to " + config.getServer().getUrl() : "") + "...");
+            testResults.setText("Connecting to " + config.getServer().getUrl() + "\u2026");
 
             if(Config.get().requiresInternalTor() && Tor.getDefault() == null) {
                 startTor();
@@ -507,14 +512,7 @@ public class ServerPreferencesController extends PreferencesDetailController {
         });
 
         Server configPublicElectrumServer = config.getPublicElectrumServer();
-        if(configPublicElectrumServer == null && PublicElectrumServer.supportedNetwork()) {
-            List<PublicElectrumServer> servers = PublicElectrumServer.getServers();
-            if(!servers.isEmpty()) {
-                publicElectrumServer.setValue(servers.get(new Random().nextInt(servers.size())).getServer());
-            }
-        } else {
-            publicElectrumServer.setValue(configPublicElectrumServer);
-        }
+        publicElectrumServer.setValue(configPublicElectrumServer);
 
         //The saved servers are put into the fields below. The fields' listeners save what they hold, and while they are only half filled
         //that is wrong: the alias went in before the port, was taken for a server on another port, and was swapped for the bare host,
@@ -612,7 +610,13 @@ public class ServerPreferencesController extends PreferencesDetailController {
         torService.setOnSucceeded(workerStateEvent -> {
             Tor.setDefault(torService.getValue());
             torService.cancel();
-            testResults.appendText("\nTor running, connecting to " + Config.get().getServer().getUrl() + "...");
+            if(!Config.get().hasServer()) {
+                testResults.appendText("\nTor running. Choose a server to connect.");
+                connectionTesting = false;
+                updateTestConnectionCue();
+                return;
+            }
+            testResults.appendText("\nTor running, connecting to " + Config.get().getServer().getUrl() + "\u2026");
             startElectrumConnection();
         });
         torService.setOnFailed(workerStateEvent -> {
@@ -1143,22 +1147,35 @@ public class ServerPreferencesController extends PreferencesDetailController {
         }
         DojoBayDirectory.Listing listing = chosen.get();
         Server server = listing.server();
-        Config.get().addDiscoveredServer(server);
+        boolean explorerSet = applyDojoBayListing(listing);
+        refreshPublicServerList();
+        publicElectrumServer.setValue(server);
+        discoverNodesStatus.setText("Verified and using " + listing.displayName() + " from Dojo Bay" + (explorerSet ? ", and its block explorer." : "."));
+        if(testConnection.isVisible() && !testConnection.isDisabled()) {
+            testConnection.fire();
+        }
+    }
+
+    /**
+     * Saves a BIP47-verified Dojo Bay listing as the active public server (and its signed block explorer, unless
+     * explorer links are turned off). Returns true when the Dojo's own explorer was selected.
+     */
+    public static boolean applyDojoBayListing(DojoBayDirectory.Listing listing) {
+        Server server = listing.server();
+        Config config = Config.get();
+        config.setServerType(ServerType.PUBLIC_ELECTRUM_SERVER);
+        config.addDiscoveredServer(server);
+        config.setPublicElectrumServer(server);
         boolean explorerSet = false;
         if(listing.explorer() != null) {
             //The Dojo's own explorer is listed under Settings -> General -> Block explorer, and used, unless explorer links are off
             Server explorer = withoutTrailingSlash(listing.explorer());
-            Config.get().addDiscoveredExplorer(explorer);
-            Server use = explorerToUse(Config.get().getBlockExplorer(), explorer);
+            config.addDiscoveredExplorer(explorer);
+            Server use = explorerToUse(config.getBlockExplorer(), explorer);
             explorerSet = use.equals(explorer);
-            Config.get().setBlockExplorer(use);
+            config.setBlockExplorer(use);
         }
-        refreshPublicServerList();
-        publicElectrumServer.setValue(server);
-        discoverNodesStatus.setText("Using " + listing.displayName() + " from Dojo Bay" + (explorerSet ? ", and its block explorer." : "."));
-        if(testConnection.isVisible() && !testConnection.isDisabled()) {
-            testConnection.fire();
-        }
+        return explorerSet;
     }
 
     /** The block explorer to use once a Dojo with its own is chosen: the Dojo's, unless explorer links were turned off (None) */
