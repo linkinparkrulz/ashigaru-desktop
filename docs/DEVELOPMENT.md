@@ -51,7 +51,7 @@ headless package; build one locally with `./gradlew -Djava.awt.headless=true jpa
   `preserveFileTimestamps=false` / `reproducibleFileOrder=true`.
 - **macOS re-signs the Tor daemon.** `signTorDaemon` signs the daemon inside
   `build/jlinkbase/jlinkjars/resource-exec-tor-gpl-*-filtered.jar` with
-  `src/main/deploy/package/osx/Tor.entitlements` (allow-jit and allow-unsigned-executable-memory only) before `jlink` links that jar, so Tor can compile
+  `src/main/deploy/package/osx/Tor.entitlements` (allow-jit, allow-unsigned-executable-memory and disable-library-validation only: the daemon is a launcher for `libtor.dylib`, which another team signed) before `jlink` links that jar, so Tor can compile
   its proof-of-work solver instead of interpreting it. The signature travels in the binary, so the jar
   is rewritten once and later builds see it already signed. `./gradlew run` uses the daemon as kmp-tor
   ships it, which carries no entitlements: `Tor.daemonCanCompileProofOfWork()` reads the payload and
