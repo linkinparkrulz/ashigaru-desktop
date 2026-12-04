@@ -527,10 +527,18 @@ kmpTorResourceFilterJar {
 //has to be rewritten once and a later build sees it already signed.
 if (os.macOsX) {
     def torEntry = "io/matthewnelson/kmp/tor/resource/exec/tor/native/macos/${releaseArch}/tor.gz"
-    //The daemon's own, minimal entitlements: not the app's, which also lift library validation for the JVM
+    //The daemon's own, minimal entitlements. kmp-tor's "tor" is a launcher that loads libtor.dylib (signed by kmp-tor's
+    //Developer ID team) from its own directory, so the ad-hoc re-signed launcher needs disable-library-validation too.
     def torEntitlements = file('src/main/deploy/package/osx/Tor.entitlements')
     def torResourceJar = file("${buildDir}/jlinkbase/jlinkjars/resource-exec-tor-gpl-jvm-${vTor}-filtered.jar")
-    def jitEntitlement = 'com.apple.security.cs.allow-jit'
+    //Every one of these has to be in the signature: a daemon signed with fewer (by an older build, say) is signed again
+    def requiredEntitlements = ['com.apple.security.cs.allow-jit',
+                                'com.apple.security.cs.allow-unsigned-executable-memory',
+                                'com.apple.security.cs.disable-library-validation']
+    def hasRequiredEntitlements = { byte[] binary ->
+        String text = new String(binary, 'ISO-8859-1')
+        requiredEntitlements.every { text.contains(it) }
+    }
 
     tasks.register('signTorDaemon') {
         description = 'Signs the Tor daemon in the resource jar so macOS lets it compile its proof of work'
@@ -556,7 +564,7 @@ if (os.macOsX) {
             }
 
             //An already signed daemon needs nothing: re-signing it would rewrite the jar on every build
-            if(new String(daemon, 'ISO-8859-1').contains(jitEntitlement)) {
+            if(hasRequiredEntitlements(daemon)) {
                 return
             }
 
@@ -573,8 +581,8 @@ if (os.macOsX) {
             }
 
             byte[] signed = binary.bytes
-            if(!new String(signed, 'ISO-8859-1').contains(jitEntitlement)) {
-                throw new GradleException('codesign did not put the JIT entitlement on the Tor daemon')
+            if(!hasRequiredEntitlements(signed)) {
+                throw new GradleException("codesign did not put all of ${requiredEntitlements} on the Tor daemon")
             }
 
             def compressed = new java.io.ByteArrayOutputStream()
