@@ -4,7 +4,7 @@ This is the long version of the feature list in the [README](../README.md). Each
 sends over the network and to whom, and what it cannot do. The pictures use a made-up wallet and sample data, drawn by the real application
 (see *Regenerating the pictures* in [DEVELOPMENT.md](DEVELOPMENT.md)). Nothing in them belongs to a real wallet, address or swap.
 
-Swaps need a build that includes the swap engine, and the first build with engine 5.0.4 has not yet met a real maker. Everything else works in every build.
+Swaps need a build that includes the swap engine, and the first build with engine 5.0.5 has not yet met a real maker. Everything else works in every build.
 
 - [Getting started](#getting-started)
 - [Creating and restoring a wallet](#creating-and-restoring-a-wallet)
@@ -26,7 +26,7 @@ With no wallet open, the sidebar offers **Open Wallet…** and **New / Restore�
 
 ![Step 1 of the guided tour](images/tour-1.png)
 
-**Guided tour.** Five short steps on wallets, accounts, receiving and mixing, shown on first run. It is always available from **Tools → Guided Tour**.
+**Guided tour.** Five short steps on wallets, accounts, receiving and mixing, shown on first run. **Tools → Guided Tour** has it again as Getting started, beside shorter tours on other topics.
 
 ![Step 3 of the guided tour, on the four accounts](images/tour-3.png)
 
@@ -37,7 +37,7 @@ With no wallet open, the sidebar offers **Open Wallet…** and **New / Restore�
 ![Naming the wallet](images/create-wallet-name.png)
 ![Choosing between a hot wallet and a watch-only wallet](images/create-wallet-type.png)
 
-- **Hot Wallet** creates a new BIP39 wallet or restores one from its seed words. **Watch Only** imports an xpub or output descriptor.
+- **Hot wallet** creates a new BIP39 wallet or restores one from its seed words. **Watch-only** imports an xpub or output descriptor.
 - A seed of 12 or 24 words (24 is recommended for a new wallet), generated here or entered.
 
 ![Choosing a 12 or 24 word seed](images/create-wallet-length.png)
@@ -63,10 +63,13 @@ correctly later. Neither the passphrase nor the fingerprint is stored anywhere.
 - **Privacy summary.** The share of the wallet's balance that is private (mixed), mixing, unmixed or in Badbank.
 - **UTXOs and Transactions.** Each coin shows its amount, label (editable in place), address, date and transaction. BIP47 transactions show the counterparty's
   PepeHash avatar.
+- **Refresh.** Downloads the account's history again from the server, and Deposit's with it. It searches 1,000 unused addresses past the last used one on
+  each chain, rather than the usual 20 (40 in Postmix), so coins sent to an address far ahead are found. Only that fetch goes so far: the wallet's own gap
+  limit, and every other sync, stay as they are. Over Tor it can take a few minutes.
 
 ![Two coins selected, with Preview Tx0 ready](images/utxos-selected.png)
 
-Tick coins to act on them: **Preview Tx0** on Deposit, **Remix selected** on Postmix, **Swap to XMR** on Badbank when swaps are on.
+Tick coins to act on them: **Preview Tx0** on Deposit, **Remix selected** on Postmix, **Swap to XMR** on Badbank, and on Postmix change, when swaps are on.
 
 ### Receive
 
@@ -81,7 +84,7 @@ Tick coins to act on them: **Preview Tx0** on Deposit, **Remix selected** on Pos
 - **View seed words…** (asks for the password of an encrypted wallet).
 - **Export labels… / Import labels…** in the BIP-329 format, to move labels to and from any wallet that supports it.
 - **Pair with Sentinel…** (below).
-- **Open another wallet… / New / restore… / Delete wallet…**
+- **Open another wallet… / New / Restore… / Delete wallet…**
 
 A wrong wallet password gives one plain message, and the password window is the same compact one everywhere.
 
@@ -106,14 +109,14 @@ Mixing talks to the Whirlpool coordinator and the Dojo/Electrum server you use, 
 
 ![The Pair with Sentinel window: QR code, four steps and three pairing words](images/pair-sentinel.png)
 
-Wallet menu → **Pair with Sentinel…** lets [Sentinel](https://github.com/tetragrammalol/sentinel-android-dojobay) (Android, Dojo Bay edition) watch this wallet.
+Wallet menu → **Pair with Sentinel…** lets [Sentinel](https://github.com/Sentinel-Watch-OSP/sentinel-android/releases) (Android) watch this wallet.
 
 1. In Sentinel, pair the app with a Dojo you control or trust.
 2. Tap **NEW**.
 3. Scan the QR code, or press **Copy pairing text** and paste it into Sentinel.
 4. Type the three pairing words (with the hyphens between them) and tap **DECRYPT**.
 
-What is in the QR: the Deposit BIP44, BIP49 and BIP84 keys, Premix, Postmix and Bad Bank, and the wallet fingerprint. They are public keys only (XPUB, YPUB and ZPUB),
+What is in the QR: the Deposit BIP44, BIP49 and BIP84 keys, Premix, Postmix and Badbank, and the wallet fingerprint. (Sentinel names that last one "Bad Bank" on its own screen.) They are public keys only (XPUB, YPUB and ZPUB),
 never a seed or private key. An encrypted wallet asks for its password once, because the BIP44 and BIP49 keys are worked out from the seed. Keys the wallet does not
 have are left out and the window says which. **New words** makes different words and a different QR; the old ones stop working. Nothing is saved, logged or sent
 anywhere. Anyone who holds both the QR and the words can see the accounts' addresses and balances, so show it only to your own phone.
@@ -122,16 +125,20 @@ The link to Sentinel opens through the *Leaving Tor* window.
 
 ## Swaps: Badbank coin to Monero
 
-Turn swaps on in **Settings → Swaps**. They are off by default, mainnet only, and need a build with the swap engine (eigenwallet 5.0.4). Swaps use Ashigaru's Tor only.
+Turn swaps on in **Settings → Swaps**. They are off by default, mainnet only, and need a build with the swap engine (eigenwallet 5.0.5). Swaps use Ashigaru's Tor only.
 **Tools → Swaps** then lists your swaps and the offers for a Badbank coin. A **Swaps** light in the top bar says whether the engine is running.
 
 ![Offers for a Badbank coin, compared on the XMR each would give](images/swap-offers.png)
 
 1. **Choose a coin.** On Badbank, tick one coin and press **Swap to XMR**. The whole coin is swapped, with no change.
+   Postmix change can be swapped the same way: a coin on Postmix's change chain left over from your own spend. Mixed coins never
+   are; with one ticked the button is greyed out and says why. A Postmix change swap is the same one-coin swap, but a refund goes to a
+   new Postmix change address kept for that swap alone (labelled "Swap refund"), never to Badbank. The coin is frozen while the swap is
+   open, so nothing else can spend it, and a refunded coin is never offered to Whirlpool.
 2. **Enter your receiving XMR address.** It is checked as you type and shown again before you approve.
 3. **Compare the offers.** Each shows the estimated XMR for your coin, the refund if the swap is cancelled ("98% refund" means the maker may keep 2% as an
    anti-spam deposit), the maker and its rate, and how far it is from the market price (a reference taken over Tor, not an offer). Sort by most XMR, best refund (the smallest deduction if a swap is cancelled) or maker.
-   Offers that cannot take your coin, run outdated software, or pay more than the market (makers that undercut the market refuse swaps) are left out and counted.
+   Offers that cannot take your coin, run outdated software, or are priced below market (these makers refuse swaps) are left out and counted.
 4. **Review offer.** Ashigaru asks for your wallet password once (the swap protocol makes the taker prove it controls the coin), contacts the maker over Tor, and gets its final terms.
 5. **Check the price.** If the final terms give you more than 2% less XMR than the offer you chose, a window shows both amounts and the difference:
 
@@ -152,7 +159,7 @@ Turn swaps on in **Settings → Swaps**. They are off by default, mainnet only, 
    can close Ashigaru (the swap pauses while it is closed and resumes when it starts, with swaps on), and what happens if the swap stalls. A swap needs **one**
    Bitcoin confirmation on your lock before the maker locks its XMR; once the lock has one, the screen says it is waiting for the maker.
 
-**If something goes wrong.** A running swap is cancelled and refunded to Badbank by Ashigaru itself once the cancel timelock (30 blocks, about 5 hours after your lock confirms)
+**If something goes wrong.** A running swap is cancelled and refunded (to Badbank, or for Postmix change to a new Postmix change address) by Ashigaru itself once the cancel timelock (30 blocks, about 5 hours after your lock confirms)
 allows, minus network fees; the refund must be published within about 24 hours of the cancel. A swap that is not running has a **Cancel and refund** button once the timelock has
 expired. A maker that refuses is left out of the offers for that coin.
 
@@ -184,7 +191,12 @@ names the payment code). A payment code can also be looked up from a +paynym han
 
 ### Guided Tour, Statistics and Logs
 
-- **Guided Tour** restarts the first-run walkthrough.
+- **Guided Tour** lists tours by topic: Getting started (the first-run walkthrough), creating, restoring and watch-only wallets, mixing,
+  swaps, signing and verifying messages, and your server and connection. Each tour points at the real controls, opening Settings, Tools
+  or an account as it goes, and skips any step whose control is not on screen (no wallet open, swaps off). The wallet tours (create,
+  restore, watch-only) open the real New / Restore wizard, and each of its screens carries the tour's note for that screen. Leaving a tour returns to the list.
+
+![Tools, Guided Tour: the topics](images/tour-topics.png)
 - **Statistics** shows the Whirlpool pools (total BTC, capacity, entries and unspent coins by block height), fetched from whirlpoolstats.xyz.
 - **Logs** shows recent activity from `ashigaru.log` with addresses, keys and wallet names redacted. Copy or save it when reporting a problem. The saved report also says whether swaps are on,
   whether the engine loaded, and what the Swaps screen reports.

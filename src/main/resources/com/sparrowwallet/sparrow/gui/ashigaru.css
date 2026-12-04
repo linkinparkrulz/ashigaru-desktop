@@ -599,6 +599,15 @@
 .text-field:focused, .combo-box:focused, .spinner:focused {
     -fx-border-color: -ag-accent;
 }
+/* A busy wheel (ProgressIndicator) draws its turning segments in a child that is also called "spinner"; the input look above is for
+   the number Spinner control only, and on the wheel it painted a dark, bordered box behind the segments */
+.progress-indicator > .spinner,
+.progress-indicator > .spinner:focused {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+}
 .combo-box .list-cell {
     -fx-font-family: 'Roboto Mono', "Monospaced", monospace;  /* server URLs */ -fx-text-fill: -ag-text; -fx-background-color: -ag-bg; }
 /* A drop-down list is a menu of values: the same panel, face, spacing and hover as the menus (Context menus, below) */
@@ -621,6 +630,33 @@
 }
 .combo-box-popup > .list-view .list-cell:hover,
 .combo-box-popup > .list-view .list-cell:selected { -fx-background-color: derive(-ag-accent, -65%); -fx-text-fill: -ag-accent-ink; }
+/* The seed-word suggestions (ControlsFX auto-complete) are a drop-down too: the same panel, face and hover. ControlsFX puts its own
+   sheet on the popup; MnemonicKeystorePane adds this one after it, so these rules use the same selector paths to win over its light
+   selection bar */
+.auto-complete-popup > .list-view,
+.auto-complete-popup > .list-view:focused {
+    -fx-background-color: -ag-bg-raised;
+    -fx-background-insets: 0;
+    -fx-border-color: -ag-border;
+    -fx-border-radius: -ag-radius;
+    -fx-background-radius: -ag-radius;
+    -fx-padding: 4 0 4 0;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.6), 8, 0, 0, 2);
+}
+.auto-complete-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell {
+    -fx-font-family: "Roboto", sans-serif;
+    -fx-font-size: 13px;
+    -fx-padding: 7 18 7 14;
+    -fx-text-fill: -ag-text;
+    -fx-background-color: transparent;
+}
+.auto-complete-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected,
+.auto-complete-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:hover,
+.auto-complete-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected:hover {
+    /* important: without it ControlsFX's light-grey selection bar still wins on the highlighted word */
+    -fx-background-color: derive(-ag-accent, -65%) !important;
+    -fx-text-fill: -ag-accent-ink;
+}
 
 /* Monospace text area (seed / descriptor entry) */
 .mono-area {
@@ -639,6 +675,18 @@
 .wizard-title    { -fx-text-fill: -ag-text; -fx-font-size: 18px; }
 .wizard-subtitle { -fx-text-fill: -ag-text-dim;  -fx-font-size: 13px; -fx-padding: 2 0 0 0; }
 
+/* A guided tour's note on a wizard screen: drawn like the tour's own card, so it reads as the tour speaking */
+.wizard-guide {
+    -fx-background-color: -ag-bg-light;
+    -fx-background-radius: -ag-radius;
+    -fx-border-color: -ag-accent;
+    -fx-border-radius: -ag-radius;
+    -fx-border-width: 1.25;
+    -fx-padding: 10 12 10 12;
+}
+.wizard-guide-eyebrow { -fx-text-fill: -ag-accent-ink; -fx-font-size: 10px; }
+.wizard-guide-body    { -fx-text-fill: -ag-text; -fx-font-size: 13px; -fx-font-family: "Roboto", "Segoe UI", "Helvetica Neue", "Arial", sans-serif; }
+
 /* Large selectable choice cards (wallet type / seed length) */
 .type-card {
     -fx-background-color: -ag-bg-light;
@@ -654,6 +702,31 @@
 }
 .type-card-title { -fx-text-fill: -ag-text; -fx-font-size: 14px; }
 .type-card-desc  { -fx-text-fill: -ag-text-dim; -fx-font-size: 13px; }
+
+/* Tools → Guided Tour: one type-card per topic, in groups */
+.tour-topic-group {
+    -fx-text-fill: -ag-text-faint;
+    -fx-font-size: 12px;
+}
+.tour-topic-card { -fx-padding: 16; }
+.tour-topic-icon {
+    -fx-min-width: 30px;
+    -fx-min-height: 30px;
+    -fx-background-color: -ag-bg-raised;
+    -fx-background-radius: -ag-radius;
+}
+.tour-topic-icon .ag-icon { -fx-text-fill: -ag-accent-ink; }
+.tour-topic-tag {
+    -fx-text-fill: -ag-text-dim;
+    -fx-font-size: 11px;
+    -fx-background-color: -ag-bg-raised;
+    -fx-background-radius: -ag-radius-sm;
+    -fx-padding: 2 6 2 6;
+}
+.tour-topic-tag-start {
+    -fx-text-fill: -ag-accent-ink;
+    -fx-background-color: -ag-accent-faint;
+}
 
 /* ── Toggle buttons ───────────────────────────────────────────────────────── */
 .toggle-button {
@@ -755,71 +828,27 @@
 .copy-icon-btn.success .ag-icon, .copy-icon-btn.success { -fx-text-fill: -ag-green; }
 
 /* ── Splash screen ────────────────────────────────────────────────────────── */
-.splash-pane {
-    -fx-background-color:
-        radial-gradient(center 50% 35%, radius 70%, derive(-ag-accent, -78%), -ag-bg 62%),
-        linear-gradient(to bottom, -ag-bg-mid, -ag-bg);
+/* The splash is the logo in a see-through window: nothing but the logo, its ring and (on a Tor failure) the card below draws */
+.splash-orb {
+    -fx-background-color: transparent;
+}
+/* Where the window cannot be see-through, it is a plain dark square around the logo */
+.splash-orb.splash-opaque {
+    -fx-background-color: -ag-bg;
     -fx-border-color: -ag-border;
     -fx-border-width: 1;
 }
-.splash-card {
-    -fx-background-color: rgba(26, 27, 32, 0.94);
+.splash-failure {
+    -fx-background-color: rgba(26, 27, 32, 0.96);
     -fx-border-color: -ag-border;
     -fx-border-width: 1;
     -fx-border-radius: 8;
     -fx-background-radius: 8;
-    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 22, 0, 0, 10);
+    -fx-padding: 14 16 14 16;
 }
-.splash-logo-frame {
-    -fx-background-color: -ag-bg;
-    -fx-border-color: derive(-ag-accent, -45%);
-    -fx-border-width: 1;
-    -fx-border-radius: 999;
-    -fx-background-radius: 999;
-    -fx-padding: 10;
-    -fx-effect: dropshadow(gaussian, rgba(204,17,17,0.22), 18, 0, 0, 0);
-}
-/* Nikkyou Sans ships a single weight, so no -fx-font-weight here: JavaFX would synthesise a fake
-   bold and smear the letterforms. The display face also needs more size than the old 30px to read. */
-.splash-title {
-    -fx-text-fill: -ag-accent-ink;
-    -fx-font-size: 46px;
-}
-.splash-subtitle {
-    -fx-text-fill: -ag-text-dim;
-    -fx-font-size: 20px;
-}
-.splash-caption {
-    -fx-text-fill: -ag-text-faint;
-    -fx-font-size: 12px;
-}
-.splash-chip {
-    -fx-background-color: derive(-ag-accent, -70%);
-    -fx-text-fill: -ag-accent-ink;
-    -fx-font-size: 10px;
-    -fx-padding: 3 7 3 7;
-    -fx-background-radius: 3;
-}
-.splash-status {
-    -fx-text-fill: -ag-text;
+.splash-failure-text {
+    -fx-text-fill: -ag-warn-ink;
     -fx-font-size: 13px;
-}
-/* Startup steps. Pending is deliberately quiet so the eye lands on whatever is happening now. */
-.splash-step {
-    -fx-text-fill: -ag-text-faint;
-    -fx-font-size: 13px;
-}
-.splash-step-active { -fx-text-fill: -ag-text; }
-.splash-step-done   { -fx-text-fill: -ag-green; }
-.splash-step-failed { -fx-text-fill: -ag-warn-ink;}
-.splash-progress .track {
-    -fx-background-color: -ag-bg-raised;
-    -fx-background-radius: 999;
-}
-.splash-progress .bar {
-    -fx-background-color: -ag-accent;
-    -fx-background-radius: 999;
-    -fx-background-insets: 0;
 }
 
 /* ── Receive dialog ───────────────────────────────────────────────────────── */
@@ -1169,6 +1198,13 @@
     -fx-font-weight: normal;
     -fx-line-spacing: 1.5;
 }
+/* Which tour this is, small above the step's title */
+#tourPopover .tour-pop-topic {
+    -fx-text-fill: -ag-text-faint;
+    -fx-font-family: "Roboto";
+    -fx-font-size: 10.5px;
+    -fx-font-weight: normal;
+}
 #tourPopover .tour-pop-counter {
     -fx-text-fill: -ag-text-faint;
     -fx-font-size: 12px;
@@ -1195,6 +1231,15 @@
 #tourPopover .primary-btn:armed { -fx-background-color: -ag-accent-dark; -fx-text-fill: -ag-on-accent; }
 
 /* The node currently being pointed at */
+/* Draws the eye to the step's control when its box opens, then fades (TourManager.beacon) */
+.tour-beacon {
+    -fx-background-color: transparent;
+    -fx-border-color: #39E46B;
+    -fx-border-width: 3;
+    -fx-border-radius: 8;
+    -fx-effect: dropshadow(gaussian, rgba(57, 228, 107, 0.85), 18, 0.35, 0, 0);
+}
+
 .tour-highlight {
     -fx-border-color: -ag-accent;
     -fx-border-width: 1.5;
@@ -1269,9 +1314,10 @@
     -fx-font-family: "Roboto", "Segoe UI", "Helvetica Neue", "Arial", sans-serif;
     /* A quarter larger than before (about 11 px): the hints explain things ("outside Tor") and were hard to read */
     -fx-font-size: 14px;
-    -fx-max-width: 420;
     -fx-wrap-text: true;
 }
+/* No width cap here: a sentence takes the width its pane gives it (an FXML maxWidth, or the container). A max width on this whole
+   group overrode those, so every hint and setting stopped at 420 px however wide the page was. */
 .ag-read { -fx-font-size: 13px; -fx-text-fill: -ag-text-dim; }
 .ag-read.faint { -fx-font-size: 12px; -fx-text-fill: -ag-text-faint; }
 
@@ -2072,6 +2118,45 @@
 .preferences-detail .check-box > .box { -fx-background-color: -ag-bg; -fx-border-color: -ag-text-faint; -fx-border-width: 1.5; -fx-border-radius: 3; -fx-background-radius: 3; }
 .preferences-detail .check-box:selected > .box { -fx-background-color: -ag-accent; -fx-border-color: -ag-accent; }
 .preferences-detail .check-box:selected > .box > .mark { -fx-background-color: -ag-on-accent; }
+/* A field whose input runs to several lines: its label sits level with the first line, not halfway down */
+.form .field.top-label .label-container { -fx-alignment: top-left; -fx-padding: 0; }
+/* Whether the swap engine is running, beside what it says */
+.status-dot { -fx-min-width: 8; -fx-min-height: 8; -fx-pref-width: 8; -fx-pref-height: 8; -fx-max-width: 8; -fx-max-height: 8; -fx-background-radius: 4; -fx-background-color: -ag-text-faint; }
+.status-dot.on { -fx-background-color: -ag-green; }
+/* The Monero nodes as one list: a header saying whether they can be changed, the nodes, then adding your own */
+.swaps-node-card { -fx-background-color: -ag-bg-light; -fx-border-color: -ag-border; -fx-border-radius: -ag-radius; -fx-background-radius: -ag-radius; }
+.swaps-node-card-header { -fx-padding: 10 14 10 14; }
+.swaps-node-row { -fx-padding: 9 14 9 14; -fx-border-color: -ag-border transparent transparent transparent; }
+.swaps-node-add { -fx-padding: 10 14 10 14; -fx-border-color: -ag-border transparent transparent transparent; }
+.swaps-lock-note { -fx-font-family: "Roboto Medium", "Roboto", sans-serif; -fx-text-fill: -ag-text; }
+.swaps-lock-icon .ag-icon { -fx-text-fill: -ag-text-faint; }
+/* Locked, the nodes read as a record of what swaps use, not as greyed-out controls: full strength, with a quiet tick */
+.swaps-node-card.locked .check-box:disabled { -fx-opacity: 1; }
+.swaps-node-card.locked .check-box:selected > .box { -fx-background-color: -ag-text-faint; -fx-border-color: -ag-text-faint; }
+.swaps-node-card.locked .check-box:selected > .box > .mark { -fx-background-color: -ag-bg-light; }
+
+/* Settings, Server: not connected, Test Connection is the step that connects, so it is lit */
+.button.test-connection-ready { -fx-background-color: -ag-green; -fx-border-color: -ag-green; -fx-text-fill: #0E0F12; }
+.button.test-connection-ready:hover { -fx-background-color: derive(-ag-green, 12%); }
+.button.test-connection-ready .ag-icon, .button.test-connection-ready .glyph-font { -fx-text-fill: #0E0F12; }
+
+/* Dojo Bay: the community Dojos, as a list to choose from, then the one chosen to confirm */
+.dojobay-list { -fx-background-color: -ag-bg-light; -fx-border-color: -ag-border; -fx-border-radius: -ag-radius; -fx-background-radius: -ag-radius; }
+.dojobay-list .list-cell { -fx-padding: 10 14 10 14; -fx-background-color: transparent; -fx-border-color: transparent transparent -ag-border transparent; }
+.dojobay-list .list-cell:filled:hover { -fx-background-color: -ag-bg-raised; }
+.dojobay-list .list-cell:filled:selected { -fx-background-color: derive(-ag-accent, -65%); }
+.dojobay-list .list-cell.unverified { -fx-opacity: 0.5; }
+.dojobay-name { -fx-font-family: "Roboto Medium", "Roboto", sans-serif; -fx-font-size: 13.5px; -fx-text-fill: -ag-text; }
+.dojobay-chip { -fx-font-family: 'Roboto Mono', "Monospaced", monospace; -fx-font-size: 10.5px; -fx-text-fill: -ag-text-dim;
+    -fx-border-color: -ag-border-strong; -fx-border-radius: 3; -fx-padding: 0 4 0 4; }
+.dojobay-sub { -fx-font-family: "Roboto", sans-serif; -fx-font-size: 12px; -fx-text-fill: -ag-text-faint; }
+.dojobay-sub.online { -fx-text-fill: -ag-green-ink; }
+.dojobay-signer { -fx-font-family: 'Roboto Mono', "Monospaced", monospace; -fx-font-size: 11px; -fx-text-fill: -ag-text-faint; }
+.dojobay-why { -fx-text-fill: -ag-warn-ink; }
+.dojobay-key { -fx-font-family: "Roboto", sans-serif; -fx-font-size: 12.5px; -fx-text-fill: -ag-text-faint; }
+.dojobay-value { -fx-font-family: "Roboto", sans-serif; -fx-font-size: 13px; -fx-text-fill: -ag-text; }
+.dojobay-note { -fx-text-fill: -ag-warn-ink; }
+.dojobay-note .ag-icon { -fx-text-fill: -ag-warn-ink; }
 
 /* ── Swap screens, restyled with the rest ────────────────────────────────────
    Their colours now come from the tokens above (amber for attention, green for done, red for the
@@ -2119,3 +2204,12 @@
 
 /* A PayNym lookup that could not be done: in the warning colour, so it is not read as a result */
 .field-label.lookup-failed { -fx-text-fill: -ag-warn-ink; }
+
+/* Swaps: finding offers, while makers answer through Tor */
+.offer-discovery {
+    -fx-border-color: -ag-border;
+    -fx-border-width: 0 0 1 0;
+}
+/* The bar's height comes from its padding: a fixed height collapsed it */
+.offer-discovery-bar > .track { -fx-background-color: -ag-bg-raised; -fx-background-radius: 3; -fx-background-insets: 0; }
+.offer-discovery-bar > .bar { -fx-background-color: -ag-accent; -fx-background-radius: 3; -fx-background-insets: 0; -fx-padding: 3; }

@@ -6,7 +6,6 @@ import com.sparrowwallet.sparrow.UnitFormat;
 import com.sparrowwallet.sparrow.Mode;
 import com.sparrowwallet.sparrow.Theme;
 import com.sparrowwallet.sparrow.control.QRDensity;
-import com.sparrowwallet.sparrow.control.WebcamResolution;
 import com.sparrowwallet.sparrow.net.*;
 import com.sparrowwallet.sparrow.wallet.FeeRatesSelection;
 import com.sparrowwallet.sparrow.wallet.OptimizationStrategy;
@@ -82,7 +81,6 @@ public class Config {
     private int enumerateHwPeriod = ENUMERATE_HW_PERIOD_SECS;
     private QRDensity qrDensity;
     private Boolean hdCapture;
-    private WebcamResolution webcamResolution;
     private boolean mirrorCapture = true;
     private boolean useZbar = true;
     private String webcamDevice;
@@ -540,15 +538,6 @@ public class Config {
         return useZbar;
     }
 
-    public WebcamResolution getWebcamResolution() {
-        return webcamResolution;
-    }
-
-    public void setWebcamResolution(WebcamResolution webcamResolution) {
-        this.webcamResolution = webcamResolution;
-        flush();
-    }
-
     public boolean isMirrorCapture() {
         return mirrorCapture;
     }
@@ -803,10 +792,22 @@ public class Config {
         }
     }
 
+    /**
+     * Renames a saved Electrum server (servers are matched by url). The server in use takes the new name too when it is the same
+     * one, so the name shown for the connection changes at once, without reconnecting.
+     */
     public void setElectrumServerAlias(Server server) {
+        boolean changed = false;
         int index = getRecentElectrumServers().indexOf(server);
         if(index >= 0) {
             recentElectrumServers.set(index, server);
+            changed = true;
+        }
+        if(electrumServer != null && electrumServer.equals(server)) {
+            electrumServer = server;
+            changed = true;
+        }
+        if(changed) {
             flush();
         }
     }

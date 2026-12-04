@@ -1,5 +1,7 @@
 package com.sparrowwallet.sparrow.gui;
 
+import com.sparrowwallet.sparrow.swap.OfferDiscovery;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.sparrowwallet.sparrow.AppServices;
@@ -34,6 +36,8 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 import javafx.util.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URL;
 import java.time.Instant;
@@ -51,6 +55,8 @@ import java.util.Set;
  * The engine itself lives in {@link SwapService}, so leaving this page never stops a swap.
  */
 public class SwapsToolController implements Initializable {
+    private static final Logger log = LoggerFactory.getLogger(SwapsToolController.class);
+
     @FXML private StackPane swapsRoot;
     @FXML private VBox mainView;
     @FXML private Label engineStatus;
@@ -150,6 +156,10 @@ public class SwapsToolController implements Initializable {
                 onRefresh();
             }
         });
+        //The address typed earlier in this run is still there: only the offers need finding again. Kept by the service, written back on each
+        //edit; a plain listener, so the service holds nothing of this screen once it is closed
+        offersPane.setAddress(service.xmrAddressProperty().get());
+        offersPane.setOnAddressChanged(address -> service.xmrAddressProperty().set(address));
         offersBox.getChildren().add(offersPane);
         offersView.managedProperty().bind(offersView.visibleProperty());
         mainView.managedProperty().bind(mainView.visibleProperty());
@@ -166,7 +176,10 @@ public class SwapsToolController implements Initializable {
         //Refresh while the page is shown; stop, and let go of the service, when it is closed
         refresher = new Timeline(new KeyFrame(Duration.seconds(20), event -> refreshQuotes()));
         refresher.setCycleCount(Timeline.INDEFINITE);
-        ticker = new Timeline(new KeyFrame(Duration.seconds(1), event -> updateProgress()));
+        ticker = new Timeline(new KeyFrame(Duration.seconds(1), event -> {
+            updateProgress();
+            updateDiscovery();
+        }));
         ticker.setCycleCount(Timeline.INDEFINITE);
         swapsTable.getSelectionModel().selectedItemProperty().addListener((observable, oldValue, swap) -> {
             if(swap != null) {
@@ -188,12 +201,16 @@ public class SwapsToolController implements Initializable {
         refresher.play();
         ticker.play();
         updateProgress();
+        updateDiscovery();
+        //The engine follows the screen: no background dialling through Tor while Swaps is not being used
+        service.screenOpened();
     }
 
     private void close() {
         SwapService service = SwapService.get();
         refresher.stop();
         ticker.stop();
+        service.screenClosed();
         //A review still on this page moves to a dialog, so the request is not left waiting
         service.clearReviewPresenter(presenter);
         reviewPane.clear();
@@ -222,8 +239,12 @@ public class SwapsToolController implements Initializable {
         Offers offers = Offers.of(quotes, swapSats, market, SwapService.get().getRefusals());
         SwapService.Coin coin = SwapService.get().coinProperty().get();
         boolean running = SwapService.get().runningProperty().get();
+        //Swaps can be on while the engine is idle between uses: only say "turn them on" when they really are off
+        String notRunning = SwapService.get().isEnabled()
+                ? "No offers until the swap engine is running."
+                : "Swaps are not running. Turn them on in Settings → Swaps.";
         String empty = !offers.shown().isEmpty() ? null
-                : !running ? "Swaps are not running. Turn them on in Settings → Swaps."
+                : !running ? notRunning
                 : quotes.isEmpty() ? "No makers yet. They are found over a minute or two after swaps start."
                 : offers.outdated() > 0 && offers.outdated() == quotes.size() ? "Every maker found still runs eigenwallet 4 or older, which this version of Ashigaru cannot swap with. "
                         + "eigenwallet 5 changed the protocol and both sides must run it. Makers are upgrading, so try again later."
@@ -232,7 +253,8 @@ public class SwapsToolController implements Initializable {
                 : swapSats > 0 ? "No maker can take this coin right now." : "No usable offers right now.";
         offersPane.show(new SwapOffersPane.State(attention, coin != null, coin == null ? 0 : coin.outpoint().getValue(), coin == null ? "" : coin.walletName(),
                 swapSats, lockFee, coinProblem, offers.shown(), offers.footer(market != null, swapSats > 0 ? btc(swapSats) : null), marketText, market, running,
-                empty, this::offerProblem, working, requesting, quotesUpdated));
+                empty, this::offerProblem, working, requesting, quotesUpdated,
+                coin == null ? com.sparrowwallet.sparrow.swap.SwapSource.BADBANK : coin.source()));
     }
 
     /**
@@ -283,10 +305,10 @@ public class SwapsToolController implements Initializable {
         String footer(boolean marketKnown, String amountBtc) {
             List<String> hidden = new ArrayList<>();
             if(belowMarket > 0) {
-                hidden.add(belowMarket + " offering more XMR than the market pays (makers that undercut the market refuse swaps)");
+                hidden.add(belowMarket + " priced below market (these makers refuse swaps)");
             }
             if(wrongSize > 0) {
-                hidden.add(wrongSize + " that cannot take " + (amountBtc == null ? "this amount" : amountBtc + " BTC"));
+                hidden.add(wrongSize + " that can't take " + (amountBtc == null ? "this amount" : amountBtc + " BTC"));
             }
             if(soldOut > 0) {
                 hidden.add(soldOut + " with no XMR to sell right now");
@@ -297,7 +319,7 @@ public class SwapsToolController implements Initializable {
             if(newer > 0) {
                 hidden.add(newer + " running newer swap software than this version of Ashigaru supports");
             }
-            String text = hidden.isEmpty() ? "" : "Not shown: " + String.join(", ", hidden) + ".";
+            String text = hidden.isEmpty() ? "" : "Hidden: " + String.join(", ", hidden) + ".";
             if(!marketKnown && (shown.size() + wrongSize) > 0) {
                 text = (text.isEmpty() ? "" : text + " ") + "Offers promising more XMR than the market pays are filtered out once the market price has loaded.";
             }
@@ -402,7 +424,7 @@ public class SwapsToolController implements Initializable {
             renderOffers();
         }, e -> {
             //Why goes to the log; the screen says what will happen next, in words that do not need the engine's
-            org.slf4j.LoggerFactory.getLogger(SwapsToolController.class).info("Could not list swap offers: " + e.getMessage());
+            log.info("Could not list swap offers: " + e.getMessage());
             offersPane.setMessage(LIST_FAILED);
         });
     }
@@ -445,7 +467,7 @@ public class SwapsToolController implements Initializable {
         };
         task.setOnSucceeded(event -> {
             price = task.getValue();
-            marketText = String.format(Locale.ROOT, "Market 1 BTC ≈ %.2f XMR (%s, over Tor). Not an offer you can take.", 1 / price.btcPerXmr(), price.source());
+            marketText = String.format(Locale.ROOT, "Market price: 1 BTC ≈ %.2f XMR (%s, over Tor). For comparison only.", 1 / price.btcPerXmr(), price.source());
             renderOffers();
         });
         task.setOnFailed(event -> {
@@ -464,7 +486,7 @@ public class SwapsToolController implements Initializable {
     /** Why this offer cannot be reviewed now, or null. Shown as the reason on the disabled button. */
     private String offerProblem(Quote quote) {
         if(SwapService.get().coinProperty().get() == null || swapSats == 0) {
-            return "Choose a Badbank coin first";
+            return "Choose a coin first, from Badbank or Postmix change";
         }
         if(SwapService.get().getRefusals().rulesOut(quote.peerId(), swapSats, java.time.Instant.now())) {
             return "This maker already turned this coin down. Choose another maker.";
@@ -538,12 +560,14 @@ public class SwapsToolController implements Initializable {
                     //A wrong password was already explained in its own window; cancelling needs no error
                     offersPane.setMessage(stopped.reason() == SwapSetupStopped.Reason.CANCELLED ? "Swap setup cancelled. Nothing was locked or sent." : null);
                 } else {
-                    offersPane.setMessage("Could not start the swap: " + e.getMessage());
+                    log.error("Could not start the swap", e);
+                    offersPane.setMessage("Could not start the swap. See Tools → Logs for the details.");
                 }
             });
         }, e -> {
             endTaking();
-            offersPane.setMessage("Could not check the Monero nodes: " + e.getMessage());
+            log.error("Could not check the Monero nodes", e);
+            offersPane.setMessage("Could not check the Monero nodes. See Tools → Logs for the details.");
         });
     }
 
@@ -553,6 +577,25 @@ public class SwapsToolController implements Initializable {
      * goes back from a finished one, the dashboard is all the page shows. It is worked out by
      * {@link SwapDashboard} and drawn again only when something it shows has changed.
      */
+    //When offers were last asked for while they are being found
+    private Instant lastDiscoveryPoll = Instant.EPOCH;
+
+    /**
+     * While makers are being found, says how it is going, and asks for the offers every few seconds instead of every 20, so each one
+     * appears as soon as its maker answers. Asking reads the engine's cached list: it dials nobody.
+     */
+    private void updateDiscovery() {
+        SwapService service = SwapService.get();
+        //The offers the list shows, not every quote: outdated makers and ones that cannot take this coin are not offers to the user
+        Double market = price == null ? null : price.btcPerXmr();
+        OfferDiscovery discovery = service.offerDiscovery(Offers.of(quotes, swapSats, market, service.getRefusals()).shown().size());
+        offersPane.setDiscovery(discovery);
+        if(discovery.showing() && service.runningProperty().get() && Instant.now().isAfter(lastDiscoveryPoll.plusSeconds(3))) {
+            lastDiscoveryPoll = Instant.now();
+            refreshQuotes();
+        }
+    }
+
     private void updateProgress() {
         SwapService service = SwapService.get();
         String swapId = shownSwapId != null ? shownSwapId : service.getCurrentSwapId();
@@ -659,7 +702,8 @@ public class SwapsToolController implements Initializable {
             updateProgress();
         }, e -> {
             refunding.remove(swapId);
-            dashboardPane.setMessage("Could not cancel and refund yet: " + e.getMessage());
+            log.error("Could not cancel and refund the swap", e);
+            dashboardPane.setMessage("Could not cancel and refund yet. See Tools → Logs for the details.");
             lastDashboard = null;
             updateProgress();
         });

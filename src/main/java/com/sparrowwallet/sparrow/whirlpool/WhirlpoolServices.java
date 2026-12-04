@@ -14,7 +14,6 @@ import com.sparrowwallet.sparrow.EventManager;
 import com.sparrowwallet.sparrow.WalletTabData;
 import com.sparrowwallet.sparrow.event.*;
 import com.sparrowwallet.sparrow.io.Storage;
-import com.sparrowwallet.sparrow.soroban.Soroban;
 import javafx.application.Platform;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
@@ -134,7 +133,7 @@ public class WhirlpoolServices {
                     exception = exception.getCause();
                 }
                 if (exception instanceof TimeoutException || exception instanceof SocketTimeoutException) {
-                    EventManager.get().post(new StatusEvent("Error connecting to Whirlpool server, will retry soon..."));
+                    EventManager.get().post(new StatusEvent("Could not connect to the Whirlpool server, will retry soon\u2026"));
                     if (torProxy != null) {
                         whirlpool.refreshTorCircuits();
                     }
@@ -232,9 +231,6 @@ public class WhirlpoolServices {
         whirlpool.setHDWallet(walletId, decryptedWallet);
         whirlpool.setResyncMixesDone(true);
 
-        Soroban soroban = AppServices.getSorobanServices().getSoroban(walletId);
-        soroban.setHDWallet(decryptedWallet);
-
         List<Wallet> childWallets = new ArrayList<>();
         for (StandardAccount whirlpoolAccount : StandardAccount.WHIRLPOOL_ACCOUNTS) {
             if (decryptedWallet.getChildWallet(whirlpoolAccount) == null) {
@@ -325,6 +321,7 @@ public class WhirlpoolServices {
                     });
                     shutdownService.setOnFailed(workerStateEvent -> {
                         log.error("Failed to shutdown whirlpool", workerStateEvent.getSource().getException());
+                        WhirlpoolEventService.getInstance().unregister(whirlpool);
                     });
                     shutdownService.start();
                 } else {
@@ -359,6 +356,7 @@ public class WhirlpoolServices {
                         });
                         shutdownService.setOnFailed(workerStateEvent -> {
                             log.error("Failed to shutdown whirlpool", workerStateEvent.getSource().getException());
+                            WhirlpoolEventService.getInstance().unregister(whirlpool);
                         });
                         shutdownService.start();
                     } else {
@@ -397,7 +395,7 @@ public class WhirlpoolServices {
             if (whirlpool != null && whirlpool.isStarted() && !whirlpool.isStopping()) {
                 log.warn("Rapidly increasing address index detected, temporarily disconnecting " + event.getWallet().getMasterName() + " from Whirlpool");
                 Platform.runLater(() -> {
-                    EventManager.get().post(new StatusEvent("Error communicating with Whirlpool, will retry soon..."));
+                    EventManager.get().post(new StatusEvent("Could not reach the Whirlpool server, will retry soon\u2026"));
                     whirlpool.setStartupServiceDelay(Duration.minutes(5));
                     stopWhirlpool(whirlpool, false);
                 });

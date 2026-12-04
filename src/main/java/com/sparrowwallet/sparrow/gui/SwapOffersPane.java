@@ -1,5 +1,9 @@
 package com.sparrowwallet.sparrow.gui;
 
+import com.sparrowwallet.sparrow.swap.SwapSource;
+import com.sparrowwallet.sparrow.swap.OfferDiscovery;
+import com.sparrowwallet.sparrow.swap.SwapCopy;
+
 import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
 import com.sparrowwallet.sparrow.swap.SwapAttention;
 import com.sparrowwallet.sparrow.swap.SwapEngine.Quote;
@@ -48,7 +52,16 @@ public class SwapOffersPane extends VBox {
      */
     public record State(List<SwapAttention> attention, boolean coinChosen, long coinSats, String walletName, long swapSats, long feeSats,
                         String coinProblem, List<Quote> shown, String footer, String marketText, Double market, boolean engineOn,
-                        String emptyMessage, Function<Quote, String> problem, String working, String requesting, Instant updated) {}
+                        String emptyMessage, Function<Quote, String> problem, String working, String requesting, Instant updated,
+                        SwapSource source) {
+        /** A Badbank coin, as before sources */
+        public State(List<SwapAttention> attention, boolean coinChosen, long coinSats, String walletName, long swapSats, long feeSats,
+                     String coinProblem, List<Quote> shown, String footer, String marketText, Double market, boolean engineOn,
+                     String emptyMessage, Function<Quote, String> problem, String working, String requesting, Instant updated) {
+            this(attention, coinChosen, coinSats, walletName, swapSats, feeSats, coinProblem, shown, footer, marketText, market, engineOn, emptyMessage,
+                    problem, working, requesting, updated, SwapSource.BADBANK);
+        }
+    }
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
 
@@ -59,6 +72,13 @@ public class SwapOffersPane extends VBox {
     private final Label addressStatus = new Label();
     private final VBox tableBox = new VBox();
     private final Label message = new Label();
+    //While offers are being found: the stage, a bar over the usual wait, and what to expect. Kept, and updated in place every second.
+    private final VBox discoveryBox = new VBox(8);
+    private final Label discoveryHeadline = new Label();
+    private final ProgressBar discoveryBar = new ProgressBar();
+    private final Label discoveryDetail = new Label();
+    private OfferDiscovery discovery = null;
+    private final HBox messageBox = new HBox(12);
     private Sort sort = Sort.MOST_XMR;
     private final Set<String> expanded = new HashSet<>();
     private State state;
@@ -71,10 +91,21 @@ public class SwapOffersPane extends VBox {
 
         message.getStyleClass().add("dash-message");
         message.setWrapText(true);
+        //Without a zero minimum the label kept its one-line width and ran past both edges of the page
+        message.setMinWidth(0);
         message.setMinHeight(Region.USE_PREF_SIZE);
         message.setMaxWidth(Double.MAX_VALUE);
         message.setVisible(false);
-        message.managedProperty().bind(message.visibleProperty());
+        //Drawn as a warning callout inside the page, like the other notices
+        Label messageIcon = Icons.label(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13, "review-callout-icon");
+        messageIcon.setAlignment(Pos.TOP_CENTER);
+        HBox.setHgrow(message, Priority.ALWAYS);
+        messageBox.getChildren().addAll(messageIcon, message);
+        messageBox.getStyleClass().add("review-callout");
+        messageBox.setAlignment(Pos.TOP_LEFT);
+        messageBox.setMinWidth(0);
+        messageBox.visibleProperty().bind(message.visibleProperty());
+        messageBox.managedProperty().bind(message.visibleProperty());
 
         topBox.getStyleClass().addAll("ag-card", "review-card");
         topBox.setSpacing(0);
@@ -84,6 +115,9 @@ public class SwapOffersPane extends VBox {
         setMinWidth(0);
 
         addressField.setPromptText("4…");
+        //Guided tours point at these
+        addressField.setId("xmrAddressField");
+        tableBox.setId("offersTable");
         addressField.getStyleClass().add("offer-address");
         addressField.textProperty().addListener((observable, was, now) -> {
             updateAddressStatus();
@@ -94,7 +128,22 @@ public class SwapOffersPane extends VBox {
         addressStatus.setWrapText(true);
         addressStatus.setMinHeight(Region.USE_PREF_SIZE);
 
-        getChildren().addAll(noticeBox, topBox, message, tableBox);
+        discoveryHeadline.getStyleClass().add("review-subheading");
+        discoveryBar.getStyleClass().add("offer-discovery-bar");
+        discoveryBar.setMaxWidth(Double.MAX_VALUE);
+        //Its minimum height is 0, and the list, short of room, shrank it to nothing: the bar never showed
+        discoveryBar.setMinHeight(Region.USE_PREF_SIZE);
+        discoveryDetail.getStyleClass().add("review-fine");
+        discoveryDetail.setWrapText(true);
+        discoveryDetail.setMinWidth(0);
+        discoveryDetail.setMinHeight(Region.USE_PREF_SIZE);
+        discoveryBox.getChildren().addAll(discoveryHeadline, discoveryBar, discoveryDetail);
+        discoveryBox.getStyleClass().add("offer-discovery");
+        discoveryBox.setPadding(new Insets(16, 20, 16, 20));
+        discoveryBox.setId("offerDiscovery");
+        discoveryBox.setMinHeight(Region.USE_PREF_SIZE);
+
+        getChildren().addAll(noticeBox, topBox, messageBox, tableBox);
         //Below about 700px the table folds: the maker and rate move under the amount
         widthProperty().addListener((observable, was, now) -> {
             boolean small = now.doubleValue() > 0 && now.doubleValue() < 700;
@@ -112,6 +161,16 @@ public class SwapOffersPane extends VBox {
         return addressField.getText() == null ? "" : addressField.getText().trim();
     }
 
+    /** Fills the address in, e.g. with the one typed earlier in this run when the screen is opened again */
+    public void setAddress(String address) {
+        addressField.setText(address == null ? "" : address);
+    }
+
+    /** Called with the trimmed address whenever it is edited */
+    public void setOnAddressChanged(java.util.function.Consumer<String> onAddressChanged) {
+        addressField.textProperty().addListener((observable, was, now) -> onAddressChanged.accept(getAddress()));
+    }
+
     /** The notice above the table as it is now, or an empty text */
     public String getMessage() {
         return message.isVisible() ? message.getText() : "";
@@ -124,7 +183,26 @@ public class SwapOffersPane extends VBox {
         message.setVisible(show);
     }
 
-    /** Draws what it is given, keeping the address, the sort and which offers are expanded */
+    /**
+     * What to say while offers are being found, updated in place each second. Changing whether it shows redraws the table, which
+     * leaves the empty-list line out while the wait is being described.
+     */
+    public void setDiscovery(OfferDiscovery discovery) {
+        boolean wasShowing = this.discovery != null && this.discovery.showing();
+        this.discovery = discovery;
+        boolean showing = discovery != null && discovery.showing();
+        if(showing) {
+            discoveryHeadline.setText(discovery.headline());
+            discoveryBar.setProgress(discovery.progress() < 0 ? ProgressBar.INDETERMINATE_PROGRESS : discovery.progress());
+            discoveryDetail.setText(discovery.detail());
+        }
+        if(showing != wasShowing && state != null) {
+            renderTop();
+            renderTable();
+        }
+    }
+
+    /** Draws what it is given, keeping the address (kept for the whole run by SwapService), the sort and which offers are expanded */
     public void show(State state) {
         this.state = state;
         renderNotice();
@@ -153,7 +231,8 @@ public class SwapOffersPane extends VBox {
         topBox.getChildren().clear();
         if(!state.coinChosen()) {
             Label title = label("Choose a coin to swap", "review-heading");
-            VBox text = new VBox(8, title, wrapped("Go to Badbank, tick one coin and press Swap to XMR. The whole coin is swapped, with no change.", "review-body"));
+            VBox text = new VBox(8, title, wrapped("Go to Badbank, or to Postmix for change from your own spends, tick one coin and press Swap to XMR. "
+                    + "The whole coin is swapped, with no change. Mixed coins are never swapped.", "review-body"));
             HBox.setHgrow(text, Priority.ALWAYS);
             Button choose = button("Choose coin from Badbank", "primary-btn", "review-primary");
             choose.setOnAction(event -> listener.chooseCoin());
@@ -163,7 +242,10 @@ public class SwapOffersPane extends VBox {
         } else {
             VBox send = new VBox(6, eyebrow("You send"), amount(BtcText.btc(state.coinSats()), "BTC"),
                     wrapped(state.coinProblem() != null ? "This coin cannot be swapped: " + state.coinProblem()
-                            : state.walletName() + "’s Badbank coin, whole. " + BtcText.btc(state.swapSats()) + " BTC is swapped after the " + String.format(Locale.ROOT, "%,d", state.feeSats()) + " sat fee.", "review-body"));
+                            : state.source() == SwapSource.POSTMIX_CHANGE
+                            ? state.walletName() + "’s Postmix change. " + SwapCopy.POSTMIX_CHANGE_COIN + " " + BtcText.btc(state.swapSats()) + " BTC is swapped after the "
+                                    + String.format(Locale.ROOT, "%,d", state.feeSats()) + " sat network fee."
+                            : state.walletName() + "’s whole Badbank coin. " + BtcText.btc(state.swapSats()) + " BTC is swapped after the " + String.format(Locale.ROOT, "%,d", state.feeSats()) + " sat network fee.", "review-body"));
             Button change = button("Choose a different coin", "offer-link");
             change.setOnAction(event -> listener.chooseCoin());
             send.getChildren().add(change);
@@ -209,20 +291,23 @@ public class SwapOffersPane extends VBox {
         VBox box = new VBox(6, eyebrow("Estimated XMR, up to"));
         List<Row> rows = SwapOffers.rows(state.shown(), state.swapSats(), state.market(), Sort.MOST_XMR);
         if(state.swapSats() <= 0 || rows.isEmpty()) {
-            box.getChildren().add(wrapped(state.swapSats() <= 0 ? "—" : "No maker takes this amount right now.", "review-body"));
+            //While makers are still answering, none of them has turned this amount down yet
+            boolean waiting = discovery != null && discovery.showing();
+            box.getChildren().add(wrapped(state.swapSats() <= 0 ? "—" : waiting ? "Waiting for makers to answer\u2026" : "No maker takes this amount right now.",
+                    "review-body"));
             return box;
         }
         SwapOffers.Summary summary = SwapOffers.summary(rows);
         Row most = summary.mostXmr();
         box.getChildren().add(amount(String.format(Locale.ROOT, "%.6f", most.xmr()), "XMR"));
         String mostRefund = SwapOffers.refundText(most.deductionRatio());
-        box.getChildren().add(wrapped(most.noDeduction() ? "Most XMR, with a full refund if the swap is cancelled."
-                : "Most XMR, " + (mostRefund == null ? "refund terms unknown" : mostRefund + " if the swap is cancelled") + " (the maker may keep " + BtcText.btc(most.deductionSats()) + " BTC).", "review-fine"));
+        box.getChildren().add(wrapped(most.noDeduction() ? "Best offer, with a full refund if the swap is cancelled."
+                : "Best offer. " + (mostRefund == null ? "Refund terms unknown" : mostRefund + " if the swap is cancelled") + " (the maker may keep " + BtcText.btc(most.deductionSats()) + " BTC).", "review-fine"));
         if(summary.mostWithNoDeduction() != null) {
             Row clean = summary.mostWithNoDeduction();
             Label figure = label(String.format(Locale.ROOT, "%.6f", clean.xmr()) + "  XMR", "offer-figure-small");
             VBox.setMargin(figure, new Insets(10, 0, 0, 0));
-            box.getChildren().addAll(figure, wrapped("Most XMR with no cancellation deduction.", "review-fine"));
+            box.getChildren().addAll(figure, wrapped("Best offer with a full refund if cancelled.", "review-fine"));
         }
         return box;
     }
@@ -316,7 +401,13 @@ public class SwapOffersPane extends VBox {
         tableBox.getChildren().add(head);
 
         List<Row> rows = SwapOffers.rows(state.shown(), coin ? state.swapSats() : 0, state.market(), sort);
-        if(rows.isEmpty()) {
+        boolean discovering = discovery != null && discovery.showing();
+        if(discovering) {
+            tableBox.getChildren().add(discoveryBox);
+        }
+        if(rows.isEmpty() && discovering) {
+            //The wait is described above; "No makers yet" would only repeat it, less helpfully
+        } else if(rows.isEmpty()) {
             Label empty = wrapped(state.emptyMessage() == null ? "No usable offers right now." : state.emptyMessage(), "review-body");
             empty.setPadding(new Insets(16, 20, 16, 20));
             tableBox.getChildren().add(empty);
@@ -330,8 +421,8 @@ public class SwapOffersPane extends VBox {
             }
         }
         Label foot = wrapped((state.footer().isEmpty() ? "" : state.footer() + " ")
-                + "Review offer contacts the maker over Tor and takes a few minutes, and nothing is locked until you approve. "
-                + "XMR amounts are estimated from each maker’s rate; the maker confirms the final amount before you approve.", "review-fine");
+                + "Review offer asks the maker for final terms over Tor (a few minutes). Amounts are estimates until then, and nothing is "
+                + "locked until you approve. " + SwapOffers.PREMIUM_EXPLAINED, "review-fine");
         foot.setPadding(new Insets(14, 20, 14, 20));
         tableBox.getChildren().add(foot);
     }
@@ -407,22 +498,26 @@ public class SwapOffersPane extends VBox {
         if(coin && row.xmr() != null) {
             TextFlow flow = flowAmount(String.format(Locale.ROOT, "%.6f", row.xmr()), "XMR");
             amount.getChildren().add(flow);
+            //The premium or discount first, the shortfall from the best offer after it
             List<String> gaps = new java.util.ArrayList<>();
-            if(row.behindMost() != null && row.behindMost() > 0) {
-                gaps.add(SwapOffers.behindMostText(row.behindMost()));
-            }
             if(row.versusMarket() != null) {
                 gaps.add(SwapOffers.versusMarketText(row.versusMarket()));
             }
+            if(row.behindMost() != null && row.behindMost() > 0) {
+                gaps.add(SwapOffers.behindMostText(row.behindMost()));
+            }
             if(!gaps.isEmpty()) {
-                amount.getChildren().add(wrapped(String.join(" · ", gaps), "review-fine"));
+                Label gap = wrapped(String.join(" · ", gaps), "review-fine");
+                //The word is in every row, so its meaning follows the pointer rather than a line of explanation above the table
+                gap.setTooltip(new Tooltip(SwapOffers.PREMIUM_EXPLAINED));
+                amount.getChildren().add(gap);
             }
         } else {
             amount.getChildren().add(label("—", "offer-figure-dim"));
             amount.getChildren().add(wrapped(row.versusMarket() == null ? "Choose a coin" : "Choose a coin · " + SwapOffers.versusMarketText(row.versusMarket()), "review-fine"));
         }
         if(row.mostXmr()) {
-            amount.getChildren().add(chip("Most XMR"));
+            amount.getChildren().add(chip("Best offer"));
         }
         if(narrow) {
             amount.getChildren().add(wrapped(quote.provider() + " · " + String.format(Locale.ROOT, "%.2f", row.xmrPerBtc()) + " XMR per BTC", "review-fine"));

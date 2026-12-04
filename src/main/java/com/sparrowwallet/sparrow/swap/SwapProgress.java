@@ -17,13 +17,13 @@ import java.util.Locale;
 public final class SwapProgress {
     public enum Step {
         NODES("Checking the Monero nodes", "Making sure every Monero node can be reached through Tor.",
-                "Next, the terms are agreed with the maker.", Duration.ofMinutes(2)),
+                "The terms are agreed with the maker.", Duration.ofMinutes(2)),
         TERMS("Agreeing terms with the maker", "Exchanging the swap's keys and signatures with the maker over Tor.",
-                "Next, you review the final terms and approve them.", Duration.ofMinutes(5)),
+                "You review the final terms and approve them.", Duration.ofMinutes(5)),
         APPROVAL("Waiting for you", "Ashigaru is asking you to approve the final terms.",
                 "Nothing is locked until you approve.", Duration.ofSeconds(90)),
         LOCK_PUBLISH("Publishing your BTC lock", "Sending your signed lock transaction to the Bitcoin network.",
-                "Next, the lock confirms on the Bitcoin chain.", Duration.ofMinutes(5)),
+                "The lock confirms on the Bitcoin chain.", Duration.ofMinutes(5)),
         LOCK_CONFIRM("Your BTC lock is confirming", "Waiting for the lock transaction to confirm.",
                 "Once it does, the maker locks the XMR.", Duration.ofMinutes(60)),
         MAKER_LOCK("Waiting for the maker's XMR", "Your BTC lock is confirmed. The maker locks its XMR once it has seen the lock, and Ashigaru checks it pays the agreed amount.",
@@ -78,15 +78,21 @@ public final class SwapProgress {
 
     /**
      * A swap's latest step, what is known about it, and since when. For a swap that stopped,
-     * {@code stoppedAfter} is the step it had reached, so the screens can say where it stopped.
+     * {@code stoppedAfter} is the step it had reached, so the screens can say where it stopped. {@code lockTxid} is the
+     * full txid of your BTC lock once the engine has reported it, so it can be copied: {@code detail} carries it shortened,
+     * and is what goes in the swap log.
      */
-    public record Status(Step step, String detail, Instant since, boolean finished, Step stoppedAfter) {
+    public record Status(Step step, String detail, Instant since, boolean finished, Step stoppedAfter, String lockTxid) {
         public Status(Step step, String detail, Instant since, boolean finished) {
-            this(step, detail, since, finished, null);
+            this(step, detail, since, finished, null, null);
+        }
+
+        public Status(Step step, String detail, Instant since, boolean finished, Step stoppedAfter) {
+            this(step, detail, since, finished, stoppedAfter, null);
         }
 
         public Status withDetail(String newDetail) {
-            return new Status(step, newDetail, since, finished, stoppedAfter);
+            return new Status(step, newDetail, since, finished, stoppedAfter, lockTxid);
         }
 
         /** True when the step has gone on well past its usual length */
@@ -116,6 +122,7 @@ public final class SwapProgress {
         Step step;
         String detail = null;
         boolean finished = false;
+        String lockTxid = null;
         switch(type) {
             case "Resuming", "CheckingMoneroNodeConnectivity" -> step = Step.NODES;
             case "ReceivedQuote", "SwapSetupInflight", "RetrievingMoneroBlockheight" -> step = Step.TERMS;
@@ -125,6 +132,7 @@ public final class SwapProgress {
                 //confirmed the wait is on the maker, however many confirmations it has by then
                 step = lockConfirmed(content) ? Step.MAKER_LOCK : Step.LOCK_CONFIRM;
                 detail = confirmations(content, "btc_lock_confirmations", null) + " · " + txid(content, "btc_lock_txid");
+                lockTxid = fullTxid(content, "btc_lock_txid");
             }
             case "VerifyingXmrLockTx" -> {
                 step = Step.MAKER_LOCK;
@@ -162,7 +170,11 @@ public final class SwapProgress {
         }
 
         Instant since = previous != null && previous.step() == step ? previous.since() : now;
-        return new Status(step, detail, since, finished);
+        //The lock txid stays known once reported, through the steps that follow it
+        if(lockTxid == null && previous != null) {
+            lockTxid = previous.lockTxid();
+        }
+        return new Status(step, detail, since, finished, null, lockTxid);
     }
 
     /**
@@ -305,6 +317,15 @@ public final class SwapProgress {
         return current + " confirmation" + ("1".equals(current) ? "" : "s");
     }
 
+    private static String fullTxid(JsonObject content, String field) {
+        JsonElement value = content.get(field);
+        if(value == null || value.isJsonNull() || !value.isJsonPrimitive()) {
+            return null;
+        }
+        String txid = value.getAsString();
+        return txid.isBlank() ? null : txid;
+    }
+
     private static String txid(JsonObject content, String field) {
         JsonElement value = content.get(field);
         if(value == null || value.isJsonNull()) {
@@ -327,10 +348,10 @@ public final class SwapProgress {
     private static String refundDetail(String type, JsonObject content) {
         long lock = content.has("btc_lock_amount") ? content.get("btc_lock_amount").getAsLong() : 0;
         long amnesty = content.has("btc_amnesty_amount") ? content.get("btc_amnesty_amount").getAsLong() : 0;
-        String amounts = String.format(Locale.ROOT, "%s BTC refunded", BadbankSwapHost.btc(lock - amnesty));
+        String amounts = String.format(Locale.ROOT, "%s BTC refunded", WalletSwapHost.btc(lock - amnesty));
         return switch(type) {
-            case "BtcPartiallyRefunded" -> amounts + "; the maker holds " + BadbankSwapHost.btc(amnesty) + " BTC as its deposit for now";
-            case "BtcWithheld" -> amounts + "; the maker kept its " + BadbankSwapHost.btc(amnesty) + " BTC deposit";
+            case "BtcPartiallyRefunded" -> amounts + "; the maker holds " + WalletSwapHost.btc(amnesty) + " BTC as its deposit for now";
+            case "BtcWithheld" -> amounts + "; the maker kept its " + WalletSwapHost.btc(amnesty) + " BTC deposit";
             default -> "All of the deposit came back too";
         };
     }

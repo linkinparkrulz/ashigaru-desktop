@@ -3,6 +3,7 @@ package com.sparrowwallet.sparrow.gui;
 import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
 import com.sparrowwallet.sparrow.swap.SwapCopy;
 import com.sparrowwallet.sparrow.swap.SwapReview;
+import com.sparrowwallet.sparrow.swap.SwapSource;
 import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
@@ -82,7 +83,8 @@ public class SwapReviewPane extends BorderPane {
         hero.getStyleClass().addAll("ag-card", "review-hero");
         hero.setAlignment(Pos.CENTER_LEFT);
         VBox send = new VBox(6, eyebrow("You send"), amount(review.coinBtc(), null, "BTC"),
-                wrapped("Whole Badbank coin, no change. Includes the " + sats(review.feeSats()) + " sat network fee.", "review-fine"));
+                wrapped((review.source() == SwapSource.POSTMIX_CHANGE ? "Whole Postmix change coin" : "Whole Badbank coin") + ", no change. Includes the " + sats(review.feeSats()) + " sat network fee"
+                        + (review.minimumFee() ? ", the minimum a swap lock pays." : "."), "review-fine"));
         Label arrow = Icons.label(FontAwesome5.Glyph.LONG_ARROW_ALT_RIGHT, 20, "review-arrow");
         String xmr = review.xmr();
         int split = Math.min(xmr.length(), xmr.indexOf('.') + 4);
@@ -129,7 +131,7 @@ public class SwapReviewPane extends BorderPane {
             columns.getColumnConstraints().add(constraints);
         }
         columns.add(section("What Approve does", SwapCopy.approveEffect(review.lockBtc())), 0, 0);
-        columns.add(section("If the maker does not complete", SwapCopy.cancelAndRefundSteps(review.refundBtc())), 1, 0);
+        columns.add(section("If the maker does not complete", SwapCopy.cancelAndRefundSteps(review.refundBtc(), review.source())), 1, 0);
         columns.add(section("Keep Ashigaru running", SwapCopy.keepRunningDetail()), 2, 0);
         commitment.getChildren().add(columns);
 
@@ -138,9 +140,14 @@ public class SwapReviewPane extends BorderPane {
         VBox rows = new VBox();
         rows.getChildren().addAll(
                 row("Locked in the swap", review.lockBtc() + " BTC", false),
-                row("Network fee (inside the coin)", review.feeBtc() + " BTC", false),
-                totalRow("Total leaving Badbank", review.coinBtc() + " BTC"));
+                row(review.minimumFee() ? "Network fee (inside the coin, minimum)" : "Network fee (inside the coin)", review.feeBtc() + " BTC", false),
+                totalRow("Total leaving " + review.source().getRefundDestination(), review.coinBtc() + " BTC"));
         transaction.getChildren().addAll(eyebrow("Transaction"), rows);
+        //A block explorer shows the minimum as a fee rate above the market's: say why it is not one
+        if(review.minimumFee()) {
+            transaction.getChildren().add(wrapped("A swap lock pays at least " + sats(SwapReview.MIN_LOCK_FEE_SATS) + " sats, as eigenwallet does, so that "
+                    + "every node relays it. With fees this low that is more than the fee rate alone asks for.", "review-fine"));
+        }
 
         VBox destination = card();
         Button copy = button("Copy", "secondary-btn");
@@ -153,7 +160,7 @@ public class SwapReviewPane extends BorderPane {
             back.setOnFinished(e -> copy.setText("Copy"));
             back.play();
         });
-        Label check = wrapped("Check the first and last characters against your wallet.", "review-fine");
+        Label check = wrapped("Verify this address matches your receiving wallet address.", "review-fine");
         HBox.setHgrow(check, Priority.ALWAYS);
         HBox checkRow = new HBox(12, check, copy);
         checkRow.setAlignment(Pos.CENTER_LEFT);

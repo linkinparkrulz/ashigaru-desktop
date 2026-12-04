@@ -1,7 +1,11 @@
 package com.sparrowwallet.sparrow.preferences;
 
+import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.control.UnlabeledToggleSwitch;
+import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
+import com.sparrowwallet.sparrow.gui.Icons;
 import com.sparrowwallet.sparrow.io.Config;
+import com.sparrowwallet.sparrow.swap.MoneroNodeCheck;
 import com.sparrowwallet.sparrow.swap.MoneroNodes;
 import com.sparrowwallet.sparrow.swap.SwapService;
 import javafx.fxml.FXML;
@@ -35,6 +39,11 @@ public class SwapsPreferencesController extends PreferencesDetailController {
     @FXML private Button addNodeBtn;
     @FXML private Button editNodesBtn;
     @FXML private Label nodeLockNote;
+    @FXML private Label nodeLockDetail;
+    @FXML private Label nodeLockIcon;
+    @FXML private Region statusDot;
+    @FXML private VBox nodeCard;
+    @FXML private HBox addNodeRow;
 
     private final List<CheckBox> nodeBoxes = new ArrayList<>();
     private final List<Button> removeButtons = new ArrayList<>();
@@ -56,6 +65,8 @@ public class SwapsPreferencesController extends PreferencesDetailController {
             updateNodeLock();
         });
         engineStatus.textProperty().bind(service.statusProperty());
+        showRunning(service.runningProperty().get());
+        service.runningProperty().addListener((observable, wasRunning, running) -> showRunning(running));
         if(!service.isAvailable()) {
             service.startIfEnabled();
         }
@@ -106,6 +117,7 @@ public class SwapsPreferencesController extends PreferencesDetailController {
         nodeResults.put(address, result);
         HBox row = new HBox(10, box, addressLabel, result);
         row.setAlignment(Pos.CENTER_LEFT);
+        row.getStyleClass().add("swaps-node-row");
 
         if(custom) {
             Region spacer = new Region();
@@ -159,14 +171,37 @@ public class SwapsPreferencesController extends PreferencesDetailController {
      */
     private void updateNodeLock() {
         boolean locked = swapsEnabled.isSelected() && MoneroNodes.problem(MoneroNodes.getSelected()) == null;
+        //Locked, the list is a record of what swaps use: the ticks stay put, and what would change it is not offered
         nodeBoxes.forEach(box -> box.setDisable(locked));
-        removeButtons.forEach(button -> button.setDisable(locked));
-        customNode.setDisable(locked);
-        addNodeBtn.setDisable(locked);
+        removeButtons.forEach(button -> {
+            button.setVisible(!locked);
+            button.setManaged(!locked);
+        });
+        addNodeRow.setVisible(!locked);
+        addNodeRow.setManaged(!locked);
         editNodesBtn.setVisible(locked);
         editNodesBtn.setManaged(locked);
-        nodeLockNote.setVisible(locked);
-        nodeLockNote.setManaged(locked);
+        if(locked) {
+            nodeLockIcon.setGraphic(Icons.of(FontAwesome5.Glyph.LOCK, 12));
+            nodeLockNote.setText("Locked while swaps are on");
+            nodeLockDetail.setText("To change them, choose \"Edit nodes\" on the right. That turns swaps off until you turn them back on.");
+            if(!nodeCard.getStyleClass().contains("locked")) {
+                nodeCard.getStyleClass().add("locked");
+            }
+        } else {
+            nodeLockIcon.setGraphic(Icons.of(FontAwesome5.Glyph.LOCK_OPEN, 12));
+            nodeLockNote.setText("Choose the nodes swaps use");
+            nodeLockDetail.setText("Tick at least two public nodes, or add your own below.");
+            nodeCard.getStyleClass().remove("locked");
+        }
+    }
+
+    /** The dot beside the status: green while the swap engine runs */
+    private void showRunning(boolean running) {
+        statusDot.getStyleClass().remove("on");
+        if(running) {
+            statusDot.getStyleClass().add("on");
+        }
     }
 
     /** Like "Edit Existing Connection" for the server: unlocks the nodes by turning swaps off, unless a swap is relying on them */
@@ -181,34 +216,47 @@ public class SwapsPreferencesController extends PreferencesDetailController {
         showNodeMessage("Swaps are off while you change the nodes. Turn them back on when you are done.");
     }
 
+    /**
+     * Asks every node in the list, ticked or not, for its block height through Tor. It does not need the swap engine, which runs only while
+     * the Swaps screen is open or a swap is under way: from here it used to answer "Turn swaps on first" even with swaps on.
+     */
     @FXML
     private void onCheckNodes() {
-        SwapService service = SwapService.get();
-        if(!service.runningProperty().get()) {
-            showNodeMessage("Turn swaps on first: the nodes are checked through the swap engine and Tor.");
+        String refusal = com.sparrowwallet.sparrow.net.TorOnly.refusal();
+        if(refusal != null) {
+            showNodeMessage("The nodes are checked through Tor: " + refusal + ".");
             return;
         }
+        List<String> nodes = nodeBoxes.stream().map(box -> (String)box.getUserData()).toList();
         checkNodesBtn.setDisable(true);
-        nodeResults.values().forEach(label -> label.setText(""));
-        showNodeMessage("Asking each ticked node for its block height through Tor. This can take up to a minute.");
-        service.checkNodes(check -> {
-            checkNodesBtn.setDisable(false);
-            for(com.google.gson.JsonElement element : check) {
-                com.google.gson.JsonObject node = element.getAsJsonObject();
-                Label label = nodeResults.get(node.get("node").getAsString());
-                if(label != null) {
-                    boolean ok = node.get("ok").getAsBoolean();
-                    label.setText(ok ? "✓ block " + node.get("height").getAsString() : "✗ no answer");
-                    label.getStyleClass().removeAll("swaps-good", "swaps-bad");
-                    label.getStyleClass().add(ok ? "swaps-good" : "swaps-bad");
-                }
-            }
-            List<String> unreachable = SwapService.unreachable(check);
-            showNodeMessage(unreachable.isEmpty() ? "Every node answered." : "Not answering:\n" + String.join("\n", unreachable));
-        }, e -> {
-            checkNodesBtn.setDisable(false);
-            showNodeMessage("Could not check the nodes: " + e.getMessage());
+        nodeResults.values().forEach(label -> {
+            label.setText("…");
+            label.getStyleClass().removeAll("swaps-good", "swaps-bad");
         });
+        showNodeMessage("Asking each node for its block height through Tor. This can take up to a minute.");
+        Thread check = new Thread(() -> {
+            com.google.gson.JsonArray results = MoneroNodeCheck.check(nodes,
+                    url -> AppServices.getHttpClientService().requestString(url, java.util.Map.of()));
+            javafx.application.Platform.runLater(() -> showNodeCheck(results));
+        }, "Check Monero nodes");
+        check.setDaemon(true);
+        check.start();
+    }
+
+    private void showNodeCheck(com.google.gson.JsonArray check) {
+        checkNodesBtn.setDisable(false);
+        for(com.google.gson.JsonElement element : check) {
+            com.google.gson.JsonObject node = element.getAsJsonObject();
+            Label label = nodeResults.get(node.get("node").getAsString());
+            if(label != null) {
+                boolean ok = node.get("ok").getAsBoolean();
+                label.setText(ok ? "✓ online · block " + node.get("height").getAsString() : "✗ no answer");
+                label.getStyleClass().removeAll("swaps-good", "swaps-bad");
+                label.getStyleClass().add(ok ? "swaps-good" : "swaps-bad");
+            }
+        }
+        List<String> unreachable = SwapService.unreachable(check);
+        showNodeMessage(unreachable.isEmpty() ? "Every node answered through Tor." : "Not answering:\n" + String.join("\n", unreachable));
     }
 
     private void saveSelection(Config config) {

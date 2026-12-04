@@ -2,7 +2,7 @@ package com.sparrowwallet.sparrow.gui;
 
 import com.sparrowwallet.sparrow.swap.SwapReview;
 import javafx.application.Platform;
-import javafx.embed.swing.SwingFXUtils;
+import com.sparrowwallet.sparrow.io.ImageUtils;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -107,7 +107,7 @@ class SwapScreenshotsTest {
         Thread.sleep(300);
         onFx(() -> {
             try {
-                ImageIO.write(SwingFXUtils.fromFXImage(stage.get().getScene().snapshot(null), null), "png", new File(dir.toFile(), name + ".png"));
+                ImageIO.write(ImageUtils.fromFxImage(stage.get().getScene().snapshot(null)), "png", new File(dir.toFile(), name + ".png"));
             } catch(Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -177,6 +177,19 @@ class SwapScreenshotsTest {
     }
 
     @Test
+    void aMinimumLockFeeSaysSo() throws Exception {
+        SwapReviewPane pane = onFx(SwapReviewPane::new);
+        onFx(() -> {
+            pane.show(SwapReview.commit(5_000_000, 4_999_000, SwapReview.MIN_LOCK_FEE_SATS, 14_816_324_640_000L, 0, true, ADDRESS, "12D3KooW…b3f9",
+                    Instant.now().plusSeconds(81), recorder()));
+            return null;
+        });
+        shoot(pane, 845, 714, "review-commit-minfee-845");
+        assertTrue(onFx(() -> pane.lookupAll(".label").stream().anyMatch(n -> ((javafx.scene.control.Label)n).getText() != null
+                && ((javafx.scene.control.Label)n).getText().contains("the minimum a swap lock pays"))));
+    }
+
+    @Test
     void approveAndRejectReportTheChoice() throws Exception {
         SwapReviewPane pane = onFx(SwapReviewPane::new);
         onFx(() -> {
@@ -243,7 +256,7 @@ class SwapScreenshotsTest {
         Path dir = Path.of(System.getenv("SWAP_SCREENSHOTS"));
         onFx(() -> {
             try {
-                ImageIO.write(SwingFXUtils.fromFXImage(stage.get().getScene().snapshot(null), null), "png", new File(dir.toFile(), "swaps-page-with-review-925.png"));
+                ImageIO.write(ImageUtils.fromFxImage(stage.get().getScene().snapshot(null)), "png", new File(dir.toFile(), "swaps-page-with-review-925.png"));
             } catch(Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -342,10 +355,12 @@ class SwapScreenshotsTest {
 
         //The one action is the banner's button, and it is only enabled when it can work
         List<com.sparrowwallet.sparrow.swap.SwapDashboard.Action> pressed = new ArrayList<>();
-        SwapDashboardPane needsYou = draw(cases.get(3).dashboard(), HEALTHY, false);
+        //By name: an index went stale when a case was added before it
+        Case needsYouCase = cases.stream().filter(c -> c.name().equals("dash-4-recovery-needs-you")).findFirst().orElseThrow();
+        SwapDashboardPane needsYou = draw(needsYouCase.dashboard(), HEALTHY, false);
         onFx(() -> {
             needsYou.setOnAction(pressed::add);
-            needsYou.show(SWAP_ID, cases.get(3).dashboard(), HEALTHY);
+            needsYou.show(SWAP_ID, needsYouCase.dashboard(), HEALTHY);
             return null;
         });
         shoot(needsYou, 845, 1100, "dash-4-recovery-needs-you-again");
@@ -358,12 +373,12 @@ class SwapScreenshotsTest {
         });
         assertEquals(List.of(com.sparrowwallet.sparrow.swap.SwapDashboard.Action.CANCEL_AND_REFUND), pressed);
 
-        SwapDashboardPane notYet = draw(cases.get(4).dashboard(), HEALTHY, false);
+        SwapDashboardPane notYet = draw(cases.stream().filter(c -> c.name().equals("dash-5-recovery-not-yet")).findFirst().orElseThrow().dashboard(), HEALTHY, false);
         shoot(notYet, 845, 1100, "dash-5-recovery-not-yet-again");
         Button disabled = onFx(() -> button(notYet, "Cancel and refund"));
         assertTrue(onFx(disabled::isDisabled), "cancelling is not open yet, so the button says when and cannot be pressed");
 
-        SwapDashboardPane automatic = draw(cases.get(2).dashboard(), HEALTHY, false);
+        SwapDashboardPane automatic = draw(cases.stream().filter(c -> c.name().equals("dash-3-recovery-automatic")).findFirst().orElseThrow().dashboard(), HEALTHY, false);
         shoot(automatic, 845, 1100, "dash-3-recovery-automatic-again");
         assertNull(onFx(() -> button(automatic, "Cancel and refund")), "a running swap is refunded by Ashigaru itself, so there is no button");
     }
@@ -460,7 +475,7 @@ class SwapScreenshotsTest {
         Path dir = Path.of(System.getenv("SWAP_SCREENSHOTS"));
         onFx(() -> {
             try {
-                ImageIO.write(SwingFXUtils.fromFXImage(stage.get().getScene().snapshot(null), null), "png", new File(dir.toFile(), "swaps-page-dashboard-925.png"));
+                ImageIO.write(ImageUtils.fromFxImage(stage.get().getScene().snapshot(null)), "png", new File(dir.toFile(), "swaps-page-dashboard-925.png"));
             } catch(Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -490,8 +505,8 @@ class SwapScreenshotsTest {
                 attention ? com.sparrowwallet.sparrow.swap.SwapAttention.of(com.google.gson.JsonParser.parseString(
                         "[{\"swapId\":\"c20e9a17-0000-4000-8000-000000000000\",\"state\":\"waiting for cancel timelock expiration\",\"complete\":false,\"running\":false,\"past\":false}]").getAsJsonArray(), Instant.now()) : List.of(),
                 coin, coin ? 5_000_000 : 0, coin ? "Main" : "", coin ? 4_998_760 : 0, 1_240, null, makers(),
-                "Not shown: 3 offering more XMR than the market pays (makers that undercut the market refuse swaps)" + (coin ? ", 2 that cannot take 0.04998760 BTC" : "") + ", 1 running outdated software.",
-                "Market 1 BTC ≈ 298.80 XMR (Kraken, over Tor). Not an offer you can take.", 1 / 298.80, true, null,
+                "Hidden: 3 priced below market (these makers refuse swaps)" + (coin ? ", 2 that can't take 0.04998760 BTC" : "") + ", 1 running outdated software.",
+                "Market price: 1 BTC ≈ 298.80 XMR (Kraken, over Tor). For comparison only.", 1 / 298.80, true, null,
                 quote -> !coin ? "Choose a Badbank coin first" : !SwapsToolController.isMainnetMoneroAddress(pane.getAddress()) ? "Enter your receiving XMR address first" : null,
                 working, requesting, Instant.now());
     }
@@ -576,7 +591,7 @@ class SwapScreenshotsTest {
         assertEquals(9, buttons.size(), "nine offers, nine ways to review one");
         assertTrue(buttons.stream().noneMatch(Button::isDisable));
         //The first is the one with the most XMR, and it is marked as such
-        assertEquals(1, onFx(() -> pane.lookupAll(".offer-chip").stream().filter(n -> n instanceof javafx.scene.control.Label l && l.getText().equals("Most XMR")).count()));
+        assertEquals(1, onFx(() -> pane.lookupAll(".offer-chip").stream().filter(n -> n instanceof javafx.scene.control.Label l && l.getText().equals("Best offer")).count()));
         assertEquals(1, onFx(() -> pane.lookupAll(".offer-chip").stream().filter(n -> n instanceof javafx.scene.control.Label l && l.getText().equals("Best refund")).count()));
         //The unfinished swap comes first, with a way to its recovery
         Button recovery = onFx(() -> {
@@ -624,7 +639,7 @@ class SwapScreenshotsTest {
         assertEquals(List.of("choose"), pressed);
         assertTrue(onFx(() -> reviewButtons(pane)).stream().allMatch(Button::isDisable));
         //With no coin the footer never mentions an amount
-        assertEquals(0, onFx(() -> pane.lookupAll(".review-fine").stream().filter(n -> n instanceof javafx.scene.control.Label l && l.getText().contains("cannot take 0.")).count()));
+        assertEquals(0, onFx(() -> pane.lookupAll(".review-fine").stream().filter(n -> n instanceof javafx.scene.control.Label l && l.getText().contains("can't take 0.")).count()));
     }
 
     @Test
@@ -761,7 +776,7 @@ class SwapScreenshotsTest {
         Path dir = Path.of(System.getenv("SWAP_SCREENSHOTS"));
         onFx(() -> {
             try {
-                ImageIO.write(SwingFXUtils.fromFXImage(stage.get().getScene().snapshot(null), null), "png", new File(dir.toFile(), "review-inside-tools-845.png"));
+                ImageIO.write(ImageUtils.fromFxImage(stage.get().getScene().snapshot(null)), "png", new File(dir.toFile(), "review-inside-tools-845.png"));
             } catch(Exception e) {
                 throw new IllegalStateException(e);
             }

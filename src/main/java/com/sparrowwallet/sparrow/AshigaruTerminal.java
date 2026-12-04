@@ -10,8 +10,6 @@ import com.sparrowwallet.sparrow.io.Config;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.net.PublicElectrumServer;
 import com.sparrowwallet.sparrow.net.ServerType;
-import com.sparrowwallet.sparrow.terminal.SparrowTerminal;
-import com.sun.javafx.application.PlatformImpl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.bridge.SLF4JBridgeHandler;
@@ -33,11 +31,14 @@ public class AshigaruTerminal {
     private static Instance instance;
 
     public static void main(String[] argv) {
-        //On some Linux graphics drivers JavaFX's partial repaints leave changed controls as black boxes
-        //(a pressed or hovered button, a label whose text was updated). Repainting the whole window each
-        //frame avoids it at little cost. Read when the toolkit starts, so it must be set before then;
-        //-Dprism.dirtyopts=true on the command line restores the default.
-        if(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux") && System.getProperty("prism.dirtyopts") == null) {
+        //On some Linux graphics drivers JavaFX's partial repaints leave changed controls as black boxes (a pressed or hovered button, a
+        //label whose text was updated). Repainting the whole window each frame avoids it at little cost on the graphics card. Read when the
+        //toolkit starts, so it must be set before then; -Dprism.dirtyopts=true on the command line restores the default.
+        //Linux draws with the graphics card, JavaFX's default. Forcing its software renderer (so the round splash could be see-through)
+        //cost a full CPU core on the wallet view, with its shadows and spinning mix badges, and was undone. -Dprism.order=sw still
+        //chooses it; partial repaints stay on for it, as whole-window ones would cost it the most.
+        if(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux") && System.getProperty("prism.dirtyopts") == null
+                && !"sw".equals(System.getProperty("prism.order"))) {
             System.setProperty("prism.dirtyopts", "false");
         }
 
@@ -119,20 +120,10 @@ public class AshigaruTerminal {
         SLF4JBridgeHandler.removeHandlersForRootLogger();
         SLF4JBridgeHandler.install();
 
-        if(args.terminal) {
-            Interface.set(Interface.TERMINAL);
-        } else {
-            Interface.set(Interface.DESKTOP);
-        }
+        Interface.set(Interface.DESKTOP);
 
         try {
-            if(Interface.get() == Interface.TERMINAL) {
-                PlatformImpl.setTaskbarApplication(false);
-                Drongo.removeRootLogAppender("STDOUT");
-                com.sun.javafx.application.LauncherImpl.launchApplication(SparrowTerminal.class, SparrowWalletPreloader.class, argv);
-            } else {
-                com.sun.javafx.application.LauncherImpl.launchApplication(com.sparrowwallet.sparrow.gui.AshigaruGui.class, SparrowWalletPreloader.class, argv);
-            }
+            com.sun.javafx.application.LauncherImpl.launchApplication(com.sparrowwallet.sparrow.gui.AshigaruGui.class, SparrowWalletPreloader.class, argv);
         } catch(UnsupportedOperationException e) {
             Drongo.removeRootLogAppender("STDOUT");
             getLogger().error("Unable to launch application", e);

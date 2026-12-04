@@ -22,7 +22,7 @@ Start with a small coin. Report the maker you used and what the screen said.
       a "Price changed" window shows both XMR amounts and the difference.
   - [ ] "Reject swap" is the red default button. Enter, Esc and the window's X all reject.
   - [ ] It counts down and closes as a rejection when the approval time runs out.
-  - [ ] "Accept the worse price" leads to the normal review, which says "You accepted a price X% below the offer".
+  - [ ] "Accept new price" leads to the normal review, which says "You accepted X% less XMR than the offer you chose".
 - [ ] **Refusal.** More than 5% less XMR, or a changed refund policy: no window, the swap stops, and the dashboard
       says why. Your coin is still in Badbank.
 - [ ] Nothing is locked until you press Approve on the final review, in every case above.
@@ -66,7 +66,7 @@ Start with a small coin. Report the maker you used and what the screen said.
 - [ ] A top-bar message goes back to "Ready" by itself after about 20 seconds.
 - [ ] New **Coordinator** and **Swaps** lights at the top right (hover for why). Tell us if the Coordinator light says
       unreachable while mixing works, or online while it does not.
-- [ ] Offers read "x.x% worse than market" and show "98% refund" / "100% refund".
+- [ ] Offers read "x.x% premium" (or "x.x% discount") and "0.0000 XMR less than the best offer", and show "98% refund" / "100% refund".
 - [ ] "Could not load the offer list" goes away by itself; the review's note says the fee breakdown is above.
 
 ## 3d. Pair with Sentinel, new
@@ -77,7 +77,7 @@ Needs Sentinel, the Dojo Bay edition, on an Android phone.
       QR code or paste the pairing text; type the 3 pairing words with their hyphens and tap DECRYPT). Follow them: the wallet
       comes across with its accounts. Tell us exactly what Sentinel says if anything is "skipped", and whether the steps match
       what you see in Sentinel.
-- [ ] A link under the steps (github.com/tetragrammalol/sentinel-android-dojobay) takes you to Sentinel on GitHub, through the Leaving Tor window.
+- [ ] A link under the steps (github.com/Sentinel-Watch-OSP/sentinel-android/releases) takes you to Sentinel on GitHub, through the Leaving Tor window.
 - [ ] **New words** gives different words and a different QR; the old words no longer work.
 - [ ] A watch-only wallet shows only the keys it has and says which are not in the pairing.
 - Note: whoever has both the QR and the words can see the wallet's addresses and balances. No seed or private key is in it.

@@ -20,13 +20,10 @@ import com.sparrowwallet.drongo.protocol.ScriptType;
 import com.sparrowwallet.drongo.protocol.Transaction;
 import com.sparrowwallet.drongo.psbt.PSBT;
 import com.sparrowwallet.drongo.uri.BitcoinURI;
-import com.sparrowwallet.sparrow.control.TrayManager;
 import com.sparrowwallet.sparrow.event.*;
 import com.sparrowwallet.sparrow.io.*;
 import com.sparrowwallet.sparrow.net.*;
 import com.sparrowwallet.sparrow.net.update.UpdateCheckService;
-import com.sparrowwallet.sparrow.net.dojo.DojoNodeDiscovery;
-import com.sparrowwallet.sparrow.soroban.SorobanServices;
 import com.sparrowwallet.sparrow.whirlpool.WhirlpoolServices;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
@@ -74,8 +71,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
-import static com.sparrowwallet.sparrow.control.DownloadVerifierDialog.*;
-
 public class AppServices {
     private static final Logger log = LoggerFactory.getLogger(AppServices.class);
 
@@ -102,8 +97,6 @@ public class AppServices {
 
     private final WhirlpoolServices whirlpoolServices = new WhirlpoolServices();
 
-    private final SorobanServices sorobanServices = new SorobanServices();
-
     private InteractionServices interactionServices;
 
     private static HttpClientService httpClientService;
@@ -114,8 +107,6 @@ public class AppServices {
 
     private static final Set<File> reopeningWalletFiles = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    private TrayManager trayManager;
-
     private static Image windowIcon;
 
     private static final BooleanProperty onlineProperty = new SimpleBooleanProperty(false);
@@ -123,8 +114,6 @@ public class AppServices {
     private ExchangeSource.RatesService ratesService;
 
     private ElectrumServer.ConnectionService connectionService;
-
-    private Hwi.ScheduledEnumerateService deviceEnumerateService;
 
     private UpdateCheckService updateCheckService;
 
@@ -190,7 +179,6 @@ public class AppServices {
         this.interactionServices = interactionServices;
         EventManager.get().register(this);
         EventManager.get().register(whirlpoolServices);
-        EventManager.get().register(sorobanServices);
     }
 
     public void start() {
@@ -218,18 +206,12 @@ public class AppServices {
         addURIHandlers();
     }
 
-    private static final AtomicBoolean dojoDiscoveryStarted = new AtomicBoolean(false);
 
     //When Tor's daemon last stopped by itself and was restarted, to stop restarting one that keeps dying
     private static final int MAX_TOR_REVIVALS = 3;
     private static final long TOR_REVIVAL_WINDOW_MILLIS = 10 * 60 * 1000;
     private final Deque<Long> torRevivals = new ArrayDeque<>();
 
-    private static void maybeStartDojoDiscovery() {
-        if(dojoDiscoveryStarted.compareAndSet(false, true)) {
-            DojoNodeDiscovery.discoverInBackground();
-        }
-    }
 
     private void restartServices() {
         Config config = Config.get();
@@ -389,9 +371,6 @@ public class AppServices {
                 EventManager.get().post(connectionService.getValue());
             }
 
-            //Now that the user's server is connected, discover Dojo servers in the background.
-            //Deferring until after connect avoids saturating Tor circuits during the initial connection.
-            maybeStartDojoDiscovery();
         });
         connectionService.setOnFailed(failEvent -> {
             //Close connection here to create a new transport next time we try
@@ -420,7 +399,7 @@ public class AppServices {
                                     Platform.runLater(() -> restartService(connectionService));
                                     return;
                                 } else {
-                                    AppServices.showErrorDialog("Could not delete certificate", "The certificate file at " + crtFile.getAbsolutePath() + " could not be deleted.\n\nPlease delete this file manually.");
+                                    AppServices.showErrorDialog("Certificate not deleted", "Could not delete the certificate file at " + crtFile.getAbsolutePath() + ". Delete it yourself, then connect again.");
                                 }
                             }
                         }
@@ -520,25 +499,6 @@ public class AppServices {
         }
     }
 
-    private Hwi.ScheduledEnumerateService createDeviceEnumerateService() {
-        Hwi.ScheduledEnumerateService enumerateService = new Hwi.ScheduledEnumerateService(null);
-        enumerateService.setPeriod(Duration.seconds(Config.get().getEnumerateHwPeriod()));
-        enumerateService.setOnSucceeded(workerStateEvent -> {
-            List<Device> devices = enumerateService.getValue();
-
-            //Null devices are returned if the app is currently prompting for a pin. Otherwise, the enumerate clears the pin screen
-            if(devices != null) {
-                //If another instance of HWI is currently accessing the usb interface, HWI returns empty device models. Ignore this run if that happens
-                List<Device> validDevices = devices.stream().filter(device -> device.getModel() != null).collect(Collectors.toList());
-                if(validDevices.size() == devices.size()) {
-                    Platform.runLater(() -> EventManager.get().post(new UsbDeviceEvent(devices)));
-                }
-            }
-        });
-
-        return enumerateService;
-    }
-
     private TorService createTorService() {
         TorService torService = new TorService();
         torService.setPeriod(Duration.hours(1000));
@@ -563,12 +523,16 @@ public class AppServices {
 
     private ScheduledService<Void> createPreventSleepService() {
         ScheduledService<Void> preventSleepService = new ScheduledService<Void>() {
+            private Robot robot;
+
             @Override
             protected Task<Void> createTask() {
                 return new Task<>() {
                     protected Void call() {
                         try {
-                            Robot robot = new Robot();
+                            if(robot == null) {
+                                robot = new Robot();
+                            }
                             robot.keyRelease(KeyEvent.VK_F16);
                         } catch(Exception e) {
                             log.debug("Error preventing sleep", e);
@@ -645,10 +609,6 @@ public class AppServices {
         return get().whirlpoolServices;
     }
 
-    public static SorobanServices getSorobanServices() {
-        return get().sorobanServices;
-    }
-
     public static InteractionServices getInteractionServices() {
         return get().interactionServices;
     }
@@ -682,30 +642,6 @@ public class AppServices {
                 (Config.get().getProxyServer() == null || Config.get().getProxyServer().isEmpty() || !Config.get().isUseProxy() ? null : HostAndPort.fromString(Config.get().getProxyServer()));
     }
 
-    public static AppController newAppWindow(Stage stage) {
-        try {
-            FXMLLoader appLoader = new FXMLLoader(AppServices.class.getResource("app.fxml"));
-            Parent root = appLoader.load();
-            AppController appController = appLoader.getController();
-
-            Scene scene = new Scene(root);
-            scene.getStylesheets().add(AppServices.class.getResource("app.css").toExternalForm());
-
-            stage.setTitle("Sparrow");
-            stage.setMinWidth(650);
-            stage.setMinHeight(708);
-            stage.setScene(scene);
-            stage.getIcons().add(getWindowIcon());
-
-            appController.initializeView();
-            stage.show();
-            return appController;
-        } catch(IOException e) {
-            log.error("Could not load app FXML", e);
-            throw new IllegalStateException(e);
-        }
-    }
-
     private static Image getWindowIcon() {
         if(windowIcon == null) {
             windowIcon = new Image(AshigaruTerminal.class.getResourceAsStream("/image/Ashigaru_Terminal_Logo_Circle.png"));
@@ -729,15 +665,6 @@ public class AppServices {
 
     public Application getApplication() {
         return application;
-    }
-
-    public void minimizeStage(Stage stage) {
-        if(trayManager == null) {
-            trayManager = new TrayManager();
-        }
-
-        trayManager.addStage(stage);
-        stage.hide();
     }
 
     public static void onEscapePressed(Scene scene, Runnable runnable) {
@@ -811,7 +738,11 @@ public class AppServices {
 
     public static Double getDefaultFeeRate() {
         int defaultTarget = TARGET_BLOCKS_RANGE.get((TARGET_BLOCKS_RANGE.size() / 2) - 1);
-        return getTargetBlockFeeRates() == null ? getFallbackFeeRate() : getTargetBlockFeeRates().get(defaultTarget);
+        //Not a ternary: one with the primitive fallback unboxed the map's answer, and a table without the default target threw instead
+        //of falling back (seen in a swap's fee estimate)
+        Map<Integer, Double> rates = getTargetBlockFeeRates();
+        Double rate = rates == null ? null : rates.get(defaultTarget);
+        return rate == null ? getFallbackFeeRate() : rate;
     }
 
     public static Double getMinimumFeeRate() {
@@ -900,7 +831,7 @@ public class AppServices {
     }
 
     public static Optional<ButtonType> showErrorDialog(String title, String content, ButtonType... buttons) {
-        return showAlertDialog(title, content == null ? "See log file (Help menu)" : content, Alert.AlertType.ERROR, buttons);
+        return showAlertDialog(title, content == null ? "See Tools → Logs for the details." : content, Alert.AlertType.ERROR, buttons);
     }
 
     public static Optional<ButtonType> showSuccessDialog(String title, String content, ButtonType... buttons) {
@@ -1237,8 +1168,6 @@ public class AppServices {
             for(File file : openFiles) {
                 if(isWalletFile(file)) {
                     EventManager.get().post(new RequestWalletOpenEvent(openWindow, file));
-                } else if(isVerifyDownloadFile(file)) {
-                    EventManager.get().post(new RequestVerifyDownloadEvent(openWindow, file));
                 } else {
                     EventManager.get().post(new RequestTransactionOpenEvent(openWindow, file));
                 }
@@ -1289,7 +1218,8 @@ public class AppServices {
                 Platform.runLater(() -> EventManager.get().post(new SendPaymentsEvent(sendingWallet, List.of(bitcoinURI.toPayment()))));
             }
         } catch(Exception e) {
-            showErrorDialog("Not a valid bitcoin URI", e.getMessage());
+            log.warn("Could not read the bitcoin URI", e);
+            showErrorDialog("Bitcoin link not recognised", "That link is not a valid bitcoin URI.");
         }
     }
 
@@ -1304,13 +1234,13 @@ public class AppServices {
                     auth47.sendResponse(wallet);
                     EventManager.get().post(new StatusEvent("Successfully authenticated to " + auth47.getCallback().getHost()));
                 } catch(Exception e) {
-                    log.error("Error authenticating auth47 URI", e);
-                    showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage());
+                    log.error("Could not authenticate the auth47 URI", e);
+                    showErrorDialog("Not authenticated", "Could not log in to " + auth47.getCallback().getHost() + ". See Tools → Logs for the details.");
                 }
             }
         } catch(Exception e) {
             log.error("Not a valid auth47 URI", e);
-            showErrorDialog("Not a valid auth47 URI", e.getMessage());
+            showErrorDialog("Auth47 link not recognised", "That link is not a valid auth47 URI.");
         }
     }
 
@@ -1348,7 +1278,7 @@ public class AppServices {
                         keyDerivationService.setOnFailed(workerStateEvent -> {
                             EventManager.get().post(new StorageEvent(storage.getWalletId(wallet), TimedEvent.Action.END, "Failed"));
                             if(keyDerivationService.getException() instanceof InvalidPasswordException) {
-                                Optional<ButtonType> optResponse = showErrorDialog("Invalid Password", "The wallet password was invalid. Try again?", ButtonType.CANCEL, ButtonType.OK);
+                                Optional<ButtonType> optResponse = showErrorDialog("Password not accepted", "That wallet password was not accepted. Try again?", ButtonType.CANCEL, ButtonType.OK);
                                 if(optResponse.isPresent() && optResponse.get().equals(ButtonType.OK)) {
                                     Platform.runLater(() -> openLnurlAuthUri(uri));
                                 }
@@ -1356,7 +1286,7 @@ public class AppServices {
                                 log.error("Error deriving wallet key", keyDerivationService.getException());
                             }
                         });
-                        EventManager.get().post(new StorageEvent(storage.getWalletId(wallet), TimedEvent.Action.START, "Decrypting wallet..."));
+                        EventManager.get().post(new StorageEvent(storage.getWalletId(wallet), TimedEvent.Action.START, "Decrypting wallet\u2026"));
                         keyDerivationService.start();
                     }
                 } else {
@@ -1364,16 +1294,17 @@ public class AppServices {
                         lnurlAuth.sendResponse(wallet);
                         EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain()));
                     } catch(LnurlAuth.LnurlAuthException e) {
-                        showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage());
+                        log.warn("Could not authenticate with LNURL-auth", e);
+                        showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
                     } catch(Exception e) {
                         log.error("Failed to authenticate using LNURL-auth", e);
-                        showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage());
+                        showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
                     }
                 }
             }
         } catch(Exception e) {
             log.error("Not a valid LNURL-auth URI", e);
-            showErrorDialog("Not a valid LNURL-auth URI", e.getMessage());
+            showErrorDialog("Login link not recognised", "That link is not a valid LNURL-auth URI.");
         }
     }
 
@@ -1557,35 +1488,6 @@ public class AppServices {
                 Config.get().setRecentWalletFiles(Config.get().isLoadRecentWallets() ? walletFiles : Collections.emptyList());
             }
         });
-
-        boolean usbWallet = false;
-        for(WalletTabData walletTabData : allWallets) {
-            Wallet wallet = walletTabData.getWallet();
-            Storage storage = walletTabData.getStorage();
-
-            if(Interface.get() == Interface.DESKTOP && (!storage.getWalletFile().exists() || wallet.containsSource(KeystoreSource.HW_USB) || CardApi.isReaderAvailable())) {
-                usbWallet = true;
-
-                if(deviceEnumerateService == null) {
-                    deviceEnumerateService = createDeviceEnumerateService();
-                }
-
-                if(deviceEnumerateService.getState() == Worker.State.CANCELLED) {
-                    deviceEnumerateService.reset();
-                }
-
-                if(!deviceEnumerateService.isRunning()) {
-                    deviceEnumerateService.start();
-                }
-
-                break;
-            }
-        }
-
-        if(!usbWallet && deviceEnumerateService != null && deviceEnumerateService.isRunning()) {
-            deviceEnumerateService.cancel();
-            EventManager.get().post(new UsbDeviceEvent(Collections.emptyList()));
-        }
     }
 
     @Subscribe
@@ -1607,46 +1509,6 @@ public class AppServices {
                 stopTorForOffline();
             }
         });
-    }
-
-    @Subscribe
-    public void walletAddressesChanged(WalletAddressesChangedEvent event) {
-        restartBwt(event.getWallet());
-    }
-
-    @Subscribe
-    public void walletOpening(WalletOpeningEvent event) {
-        if(Config.get().getServerType() == ServerType.BITCOIN_CORE) {
-            Platform.runLater(() -> restartBwt(event.getWallet()));
-        }
-    }
-
-    @Subscribe
-    public void childWalletsAdded(ChildWalletsAddedEvent event) {
-        if(event.getChildWallets().stream().anyMatch(Wallet::isNested)) {
-            restartBwt(event.getWallet());
-        }
-    }
-
-    @Subscribe
-    public void walletHistoryChanged(WalletHistoryChangedEvent event) {
-        if(Config.get().getServerType() == ServerType.BITCOIN_CORE && event.getNestedHistoryChangedNodes().stream().anyMatch(node -> node.getTransactionOutputs().isEmpty())) {
-            Platform.runLater(() -> restartBwt(event.getWallet()));
-        }
-    }
-
-    private void restartBwt(Wallet wallet) {
-        if(Config.get().getServerType() == ServerType.BITCOIN_CORE && connectionService != null && connectionService.isConnectionRunning() && wallet.isValid()) {
-            connectionService.cancel();
-        }
-    }
-
-    @Subscribe
-    public void bwtShutdown(BwtShutdownEvent event) {
-        if(onlineProperty().get() && !connectionService.isRunning()) {
-            connectionService.reset();
-            connectionService.start();
-        }
     }
 
     @Subscribe

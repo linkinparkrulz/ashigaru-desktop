@@ -7,7 +7,10 @@ import com.sparrowwallet.sparrow.io.Config;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.testutil.SampleWallets;
 import javafx.application.Platform;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
 import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.Parent;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.MenuButton;
@@ -25,6 +28,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -131,6 +135,9 @@ class DocScreenshotsTest {
         SampleWallets.fund(postmix, 0, 1_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
         SampleWallets.fund(postmix, 1, 1_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
         SampleWallets.fund(postmix, 2, 5_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
+        //A mixed coin spent, with its change back in Postmix: the one kind of Postmix coin that can be swapped
+        com.sparrowwallet.drongo.wallet.BlockTransactionHashIndex spentMix = SampleWallets.fund(postmix, 3, 1_000_000, 903_500, new Date(now.getTime() - 5 * 86_400_000L), null);
+        SampleWallets.spendWithChange(postmix, spentMix, 600_000, 398_760, 0, 903_800, new Date(now.getTime() - 3 * 86_400_000L));
 
         //Saved the way the app saves a new wallet that has no password
         Storage storage = new Storage(Storage.getWalletFile(wallet.getName()));
@@ -209,7 +216,7 @@ class DocScreenshotsTest {
         Platform.runLater(() -> {
             List<Node> all = new java.util.ArrayList<>();
             collect(topWindow().getScene().getRoot(), all);
-            ButtonBase button = all.stream().filter(n -> n instanceof ButtonBase b && text.equalsIgnoreCase(b.getText().trim())).map(n -> (ButtonBase)n).findFirst()
+            ButtonBase button = all.stream().filter(n -> n instanceof ButtonBase b && b.getText() != null && text.equalsIgnoreCase(b.getText().trim())).map(n -> (ButtonBase)n).findFirst()
                     .orElseThrow(() -> new AssertionError("no button " + text));
             button.fire();
         });
@@ -376,6 +383,10 @@ class DocScreenshotsTest {
         config.setServerType(com.sparrowwallet.sparrow.net.ServerType.ELECTRUM_SERVER);
         config.setElectrumServer(new com.sparrowwallet.sparrow.io.Server("tcp://sample-server.example.org:50001", "Sample server (mainnet)"));
 
+        //The virtual display has no window manager to give a window the focus: the tour's boxes would be put away as if Ashigaru were behind
+        //another app. tours() checks that putting away and bringing back with this replaced
+        TourManager.appInFront = () -> true;
+
         //The icon font is registered by the module system in the real app; here the toolkit is started first so it can be registered by hand
         Platform.startup(() -> {});
         fx(() -> {
@@ -515,6 +526,24 @@ class DocScreenshotsTest {
             type("signedBlockArea", block);
             fire("verifyBtn");
         });
+        //Tools → Guided Tour's topics, then one step of a topic on a real control and one on a card
+        step("tour-topics", () -> {
+            fire("tourButton");
+            pause(600);
+        });
+        step("tour-topic-step", () -> {
+            fire("tour-sign-verify");
+            pause(1200);
+            fireText("Next");
+        });
+        fireText("Skip");
+        //The wallet tours are one step now: New / Restore, and the button that opens the guided wizard
+        step("tour-topic-wallet", () -> {
+            fire("tour-restore-wallet");
+            pause(1200);
+        });
+        pressInTour("Done");
+        pause(800);
         for(String[] page : new String[][] {{"generalPrefsBtn", "settings-general"}, {"updatePrefsBtn", "settings-update"},
                 {"swapsPrefsBtn", "settings-swaps"}}) {
             step(page[1], () -> {
@@ -525,6 +554,37 @@ class DocScreenshotsTest {
                 fire(page[0]);
             });
         }
+
+        //A named private server keeps its name and port when Settings → Server is opened: filling in the fields used to save it as
+        //tcp://host.onion, with neither, every time
+        Config config = Config.get();
+        com.sparrowwallet.sparrow.net.ServerType previousType = config.getServerType();
+        com.sparrowwallet.sparrow.io.Server previousServer = config.getElectrumServer();
+        com.sparrowwallet.sparrow.io.Server named = new com.sparrowwallet.sparrow.io.Server(
+                "tcp://iuo6acfdicxhrovyqrekefh4rg2b7vgmzeeohc5cbwegawwhqpdxkgad.onion:50001", "My Dojo");
+        fx(() -> {
+            config.addRecentElectrumServer(named);
+            config.setElectrumServer(named);
+            config.setServerType(com.sparrowwallet.sparrow.net.ServerType.ELECTRUM_SERVER);
+            return null;
+        });
+        fire("settingsBtn");
+        pause(800);
+        fire("serverPrefsBtn");
+        pause(800);
+        String kept = fx(() -> {
+            com.sparrowwallet.sparrow.io.Server saved = config.getElectrumServer();
+            String shown = ((TextInputControl)need("electrumHost")).getText();
+            return saved == null ? "no server saved" : saved.toString() + " shown as " + shown;
+        });
+        if(!kept.equals(named.toString() + " shown as My Dojo")) {
+            failures.add("Opening Settings → Server changed the server: " + kept);
+        }
+        fx(() -> {
+            config.setServerType(previousType);
+            config.setElectrumServer(previousServer);
+            return null;
+        });
         assertTrue(failures.isEmpty(), String.join("\n", failures));
     }
 
@@ -566,7 +626,7 @@ class DocScreenshotsTest {
             java.lang.reflect.Field status = com.sparrowwallet.sparrow.swap.SwapService.class.getDeclaredField("status");
             status.setAccessible(true);
             ((javafx.beans.property.ReadOnlyStringWrapper)status.get(com.sparrowwallet.sparrow.swap.SwapService.get()))
-                    .set("On. Using 2 public Monero nodes, which must agree before a swap releases your BTC.");
+                    .set("Swap engine running. Using 2 public Monero nodes, which must agree before a swap releases your BTC.");
         } catch(ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
@@ -589,8 +649,8 @@ class DocScreenshotsTest {
             setSwapStatus();
             SwapOffersPane offers = find(SwapOffersPane.class);
             offers.show(new SwapOffersPane.State(List.of(), true, 5_000_000, "Sample", 4_998_760, 1_240, null, makers(),
-                    "Not shown: 3 offering more XMR than the market pays (makers that undercut the market refuse swaps), 1 running outdated software.",
-                    "Market 1 BTC \u2248 298.80 XMR (Kraken, over Tor). Not an offer you can take.", 1 / 298.80, true, null, quote -> null, null, null,
+                    "Hidden: 3 priced below market (these makers refuse swaps), 1 running outdated software.",
+                    "Market price: 1 BTC \u2248 298.80 XMR (Kraken, over Tor). For comparison only.", 1 / 298.80, true, null, quote -> null, null, null,
                     java.time.Instant.now()));
             for(Node node : offers.lookupAll(".text-field")) {
                 if(node instanceof javafx.scene.control.TextField field) {
@@ -600,6 +660,80 @@ class DocScreenshotsTest {
             }
             return null;
         }));
+
+        //The engine could not reach the server: the reason wraps inside the page, as it did not from the field
+        step("swap-not-started", () -> {}, () -> fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            offers.setMessage(com.sparrowwallet.sparrow.swap.SwapService.notStartedMessage(List.of("Bitcoin server (Electrum): Failed to subscribe to header "
+                    + "notifications: 1 errors occurred\n  1: Made one or multiple attempts, all errored:\n    - invalid peer certificate: Other(OtherError(CaUsedAsEndEntity))"),
+                    "ssl://iuo6acfdicxhrovyqrekefh4rg2b7vgmzeeohc5cbwegawwhqpdxkgad.onion:50002"));
+            return null;
+        }));
+        String overflow = fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            for(Node child : offers.getChildrenUnmodifiable()) {
+                //Laid-out size, not bounds in parent, which also hold a card's drop shadow
+                double left = child.getLayoutX();
+                double right = left + child.getLayoutBounds().getWidth();
+                if(child.isVisible() && (left < -0.5 || right > offers.getWidth() + 0.5)) {
+                    return "a part of the offers runs outside the page: " + left + " to " + right + " in " + offers.getWidth();
+                }
+            }
+            offers.setMessage(null);
+            return null;
+        });
+        if(overflow != null) {
+            failures.add(overflow);
+        }
+
+        //Finding offers: the wait is shown with its stage, a bar and the usual time, then the offers as they come in
+        java.time.Instant engineStart = java.time.Instant.now().minusSeconds(42);
+        step("swap-finding-offers", () -> {}, () -> fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            offers.show(new SwapOffersPane.State(List.of(), true, 5_000_000, "Sample", 4_998_760, 1_240, null, List.of(), "",
+                    "Market price: 1 BTC \u2248 139.87 XMR (CoinGecko, over Tor). For comparison only.", 139.87, true,
+                    "No makers yet.", quote -> null, null, null, null));
+            offers.setDiscovery(com.sparrowwallet.sparrow.swap.OfferDiscovery.of(false, true, engineStart, java.time.Instant.now(), 0));
+            //Checked here: the screen's own clock puts the real state (no engine in this test) back within a second
+            if(byId("offerDiscovery") == null) {
+                failures.add("no finding-offers panel");
+            } else {
+                //The bar must take room: it was laid out 0 high and never showed
+                javafx.scene.Parent box = (javafx.scene.Parent)byId("offerDiscovery");
+                box.getScene().getRoot().applyCss();
+                box.getScene().getRoot().layout();
+                box.getChildrenUnmodifiable().stream().filter(n -> n instanceof javafx.scene.control.ProgressBar)
+                        .filter(bar -> bar.getLayoutBounds().getHeight() < 2).findFirst()
+                        .ifPresent(bar -> failures.add("the finding-offers bar has no height"));
+            }
+            return null;
+        }));
+        step("swap-collecting-offers", () -> {}, () -> fx(() -> {
+            SwapOffersPane offers = find(SwapOffersPane.class);
+            offers.show(new SwapOffersPane.State(List.of(), true, 5_000_000, "Sample", 4_998_760, 1_240, null, makers(),
+                    "", "Market price: 1 BTC \u2248 139.87 XMR (CoinGecko, over Tor). For comparison only.", 139.87, true,
+                    null, quote -> null, null, null, java.time.Instant.now()));
+            offers.setDiscovery(com.sparrowwallet.sparrow.swap.OfferDiscovery.of(false, true, java.time.Instant.now().minusSeconds(85),
+                    java.time.Instant.now(), makers().size()));
+            return null;
+        }));
+
+        //A tester had to type the receiving address again each time Swaps was opened: it is kept for the session now
+        fx(() -> {
+            AshigaruGui.get().getMainController().openTool(ToolsController.Tool.TOUR);
+            return null;
+        });
+        pause(1000);
+        fx(() -> {
+            AshigaruGui.get().getMainController().openTool(ToolsController.Tool.SWAPS);
+            return null;
+        });
+        pause(1500);
+        String kept = fx(() -> find(SwapOffersPane.class).getAddress());
+        if(!ADDRESS.equals(kept)) {
+            failures.add("the receiving XMR address was not kept when Swaps was opened again: \"" + kept + "\"");
+        }
+        step("swap-address-kept", () -> {});
 
         step("swap-progress", () -> {}, () -> fx(() -> {
             setSwapStatus();
@@ -642,6 +776,348 @@ class DocScreenshotsTest {
             pause(2000);
         });
         closeDialogs();
+
+        //Postmix: Swap to XMR is there, refuses a mixed coin with the reason, and takes the change coin. Postmix is chosen straight from
+        //Tools → Swaps in the sidebar, as from the field: Swap to XMR then did nothing, as Tools was still taken to be open
+        fire("postmixBtn");
+        pause(1500);
+        step("postmix-mixed-not-swappable", () -> {
+            String tooltip = fx(() -> {
+                tickPostmix(false);
+                Button swap = need("swapBtn");
+                assertTrue(swap.isVisible(), "Swap to XMR shows in Postmix with swaps on");
+                assertTrue(swap.isDisabled(), "a mixed coin can't be swapped");
+                return swap.getTooltip().getText();
+            });
+            assertTrue(tooltip.startsWith("Mixed coins can't be swapped"), tooltip);
+        });
+        step("postmix-change-swap", () -> {
+            String tooltip = fx(() -> {
+                tickPostmix(true);
+                Button swap = need("swapBtn");
+                assertFalse(swap.isDisabled(), "Postmix change can be swapped");
+                return swap.getTooltip().getText();
+            });
+            assertEquals(com.sparrowwallet.sparrow.swap.SwapCopy.POSTMIX_CHANGE_COIN, tooltip);
+        });
+        fire("swapBtn");
+        pause(1500);
+        String opened = fx(() -> {
+            Label crumb = need("crumbLabel");
+            javafx.scene.control.ToggleButton swaps = need("swapsButton");
+            com.sparrowwallet.sparrow.swap.SwapService.Coin chosen = com.sparrowwallet.sparrow.swap.SwapService.get().coinProperty().get();
+            if(!"TOOLS".equals(crumb.getText()) || !swaps.isSelected()) {
+                return "Swap to XMR stayed on " + crumb.getText();
+            }
+            if(chosen == null || chosen.source() != com.sparrowwallet.sparrow.swap.SwapSource.POSTMIX_CHANGE) {
+                return "the Postmix change coin was not chosen";
+            }
+            return null;
+        });
+        if(opened != null) {
+            failures.add(opened);
+        }
         assertTrue(failures.isEmpty(), String.join("\n", failures));
+    }
+
+    /**
+     * Every topic tour, step by step, with a wallet open: each box must point at a control that is really on screen (it and every
+     * container it sits in visible, inside the window and any scroll view), or be a card in the middle of the window. A box pointing
+     * at nothing is what testers saw when a tour did not open the screen its step was about. Writes tour-walk.txt beside the pictures.
+     */
+    @Test
+    @Order(4)
+    void tours() throws Exception {
+        List<String> report = new java.util.ArrayList<>();
+        List<String> problems = new java.util.ArrayList<>();
+        boolean beaconChecked = false;
+        for(GuidedTours.Topic topic : GuidedTours.Topic.values()) {
+            if(topic == GuidedTours.Topic.GETTING_STARTED
+                    || System.getenv("TOUR_ONLY") != null && !topic.getId().equals(System.getenv("TOUR_ONLY"))) {
+                continue;
+            }
+            closeDialogs();
+            fx(() -> {
+                AshigaruGui.get().getMainController().openTool(ToolsController.Tool.TOUR);
+                return null;
+            });
+            pause(1000);
+            fire("tour-" + topic.getId());
+            pause(2000);
+            for(int n = 1; n <= 14; n++) {
+                //A step that opens a screen waits for it, and one whose control never appears is skipped: give either time
+                String step = fx(DocScreenshotsTest::describeTourStep);
+                for(int wait = 0; wait < 12 && step.startsWith("no box") && !fx(() -> TourManager.current() == null || TourManager.current().finished()); wait++) {
+                    pause(500);
+                    step = fx(DocScreenshotsTest::describeTourStep);
+                }
+                if(step.startsWith("no box") && fx(() -> TourManager.current() != null && TourManager.current().finished())) {
+                    report.add(topic.getId() + " " + n + ": (the tour ended)");
+                    break;
+                }
+                report.add(topic.getId() + " " + n + ": " + step);
+                if(!beaconChecked && !step.startsWith("no box") && fx(() -> TourManager.current().currentAnchor() != null)) {
+                    beaconChecked = true;
+                    checkBeaconAndPresence(topic.getId(), problems);
+                }
+                if(step.contains("NOT ON SCREEN") || step.startsWith("no box")) {
+                    problems.add(topic.getId() + " step " + n + ": " + step);
+                }
+                if(step.startsWith("no box")) {
+                    break;
+                }
+                Files.write(out.resolve("tour-walk.txt"), report);
+                shot("tourwalk-" + topic.getId() + "-" + n);
+                //The picture's connection event redraws the screen: the box must find its control again by itself
+                pause(1200);
+                String after = fx(DocScreenshotsTest::describeTourStep);
+                //A control the redraw took away is skipped: wait for the box to come back on the next one
+                for(int wait = 0; wait < 24 && after.startsWith("no box") && !fx(() -> TourManager.current().finished()); wait++) {
+                    pause(500);
+                    after = fx(DocScreenshotsTest::describeTourStep);
+                }
+                if(!after.equals(step)) {
+                    report.add(topic.getId() + " " + n + " after a redraw: " + after);
+                    if(after.contains("NOT ON SCREEN") || after.startsWith("no box") && !fx(() -> TourManager.current().finished())) {
+                        problems.add(topic.getId() + " step " + n + " after a redraw: " + after);
+                        break;
+                    }
+                    if(after.startsWith("no box")) {
+                        break;
+                    }
+                }
+                boolean last = fx(() -> TourManager.current() != null && TourManager.current().currentStep() != null
+                        && TourManager.current().isLastStep());
+                pressInTour(last ? "Done" : "Next");
+                pause(1500);
+                if(last) {
+                    break;
+                }
+            }
+        }
+        Files.write(out.resolve("tour-walk.txt"), report);
+        //A tester found the accounts still highlighted after leaving a tour
+        String left = fx(() -> {
+            Set<Node> highlighted = AshigaruGui.get().getMainStage().getScene().getRoot().lookupAll(".tour-highlight");
+            return highlighted.isEmpty() ? null : "still highlighted after the tours: " + highlighted;
+        });
+        if(left != null) {
+            problems.add(left);
+        }
+
+        //The wallet tours open the real wizard, whose screens carry the tour's notes
+        closeDialogs();
+        fx(() -> {
+            AshigaruGui.get().getMainController().openTool(ToolsController.Tool.TOUR);
+            return null;
+        });
+        pause(1000);
+        fire("tour-create-wallet");
+        pause(2000);
+        pressInTour("Open the wizard");
+        pause(2000);
+        step("tour-wizard-name", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("CREATE A NEW WALLET") && note.contains("name"), note);
+        });
+        typeFirstInput("Guided");
+        fireText("Continue");
+        step("tour-wizard-type", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("Hot wallet"), note);
+        });
+        //A tester chose Watch-only, changed their mind, and could only cancel the whole wizard: Back goes to the screen before
+        clickLabel("Watch-only");
+        pause(1500);
+        step("tour-wizard-watch-only", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("xpub"), note);
+        });
+        fireText("Back");
+        step("tour-wizard-back-to-type", () -> {
+            String note = fx(() -> guideNote());
+            assertTrue(note.contains("Hot wallet"), "back on the type screen, with the tour's note: " + note);
+        });
+        fireText("Back");
+        step("tour-wizard-back-to-name", () -> {
+            String name = fx(() -> {
+                List<Node> all = new java.util.ArrayList<>();
+                collect(topWindow().getScene().getRoot(), all);
+                return all.stream().filter(n -> n instanceof TextInputControl && n.isVisible()).map(n -> ((TextInputControl)n).getText()).findFirst().orElse(null);
+            });
+            assertEquals("Guided", name, "the name typed before is kept");
+        });
+        closeDialogs();
+        pause(1500);
+        assertNull(fx(WizardGuide::active), "the guide ends with the wizard");
+        assertTrue(problems.isEmpty(), String.join("\n", problems));
+    }
+
+    /**
+     * The green beacon draws the eye to a box's control and fades; and a box is put away while Ashigaru is behind another app (a tester
+     * found one over their Signal window, on another desktop) and comes back with Ashigaru
+     */
+    private static void checkBeaconAndPresence(String topic, List<String> problems) throws Exception {
+        if(!fx(() -> TourManager.current().currentBeacon() != null)) {
+            problems.add(topic + ": no beacon when the box opened");
+        }
+        Process grab = new ProcessBuilder("import", "-window", "root", out.resolve("tour-beacon.png").toString()).redirectErrorStream(true).start();
+        assertTrue(grab.waitFor(30, TimeUnit.SECONDS));
+        pause((long)TourManager.BEACON_DURATION.toMillis() + 600);
+        if(fx(() -> TourManager.current().currentBeacon() != null)) {
+            problems.add(topic + ": the beacon was still there after it should have faded");
+        }
+        TourManager.appInFront = () -> false;
+        pause(1000);
+        if(fx(() -> TourManager.current().currentBox() != null || !TourManager.current().suspended())) {
+            problems.add(topic + ": the box stayed up with Ashigaru behind another app");
+        }
+        TourManager.appInFront = () -> true;
+        pause(1500);
+        if(fx(() -> TourManager.current().currentBox() == null)) {
+            problems.add(topic + ": the box did not come back with Ashigaru");
+        }
+    }
+
+    /** The text of the guided tour's note on the wizard screen on top */
+    private static String guideNote() {
+        Node guide = topWindow().getScene().getRoot().lookup("#wizardGuide");
+        if(guide == null) {
+            return "no note on " + topWindow();
+        }
+        List<Node> all = new java.util.ArrayList<>();
+        collect(guide, all);
+        StringBuilder text = new StringBuilder();
+        all.stream().filter(n -> n instanceof Label).forEach(n -> text.append(((Label)n).getText()).append(' '));
+        return text.toString();
+    }
+
+    /** Presses a button of the tour's own box: the newest window may be another popup */
+    private static void pressInTour(String text) throws Exception {
+        fx(() -> {
+            org.controlsfx.control.PopOver box = TourManager.current() == null ? null : TourManager.current().currentBox();
+            if(box == null) {
+                throw new AssertionError("no tour box to press " + text + " in");
+            }
+            List<Node> all = new java.util.ArrayList<>();
+            collect(box.getContentNode(), all);
+            ButtonBase button = all.stream().filter(n -> n instanceof ButtonBase b && b.getText() != null && text.equalsIgnoreCase(b.getText().trim()))
+                    .map(n -> (ButtonBase)n).findFirst().orElseThrow(() -> new AssertionError("no button " + text + " in the tour's box"));
+            button.fire();
+            return null;
+        });
+    }
+
+    /** What the tour's box on screen points at, and whether that is really there to see */
+    private static String describeTourStep() {
+        TourManager tour = TourManager.current();
+        TourManager.TourStep step = tour == null ? null : tour.currentStep();
+        if(step == null) {
+            return "no box on screen";
+        }
+        if(step.anchorId() == null) {
+            return "card \u201c" + step.title() + "\u201d";
+        }
+        Node anchor = tour.currentAnchor();
+        String where = "\u201c" + step.title() + "\u201d \u2192 #" + step.anchorId();
+        String why = whyNotOnScreen(anchor);
+        if(why == null) {
+            why = boxOutsideWindow(tour.currentBox());
+        }
+        org.controlsfx.control.PopOver dbg = tour.currentBox();
+        String box = dbg == null ? "" : String.format(java.util.Locale.ROOT, " [box at %.0f,%.0f %.0fx%.0f opacity %.2f arrow %s]", dbg.getX(), dbg.getY(),
+                dbg.getWidth(), dbg.getHeight(), dbg.getOpacity(), dbg.getArrowLocation());
+        return (why == null ? where + " ok" : where + " NOT ON SCREEN: " + why) + (System.getenv("TOUR_ONLY") != null ? box : "");
+    }
+
+    /** Null when the box sits inside the main window, else where it hangs out */
+    static String boxOutsideWindow(org.controlsfx.control.PopOver box) {
+        if(box == null) {
+            return "the box is not showing";
+        }
+        Stage main = AshigaruGui.get().getMainStage();
+        javafx.geometry.Bounds card = box.getRoot().localToScreen(box.getRoot().getBoundsInLocal());
+        Node content = box.getContentNode();
+        if(content != null && content.localToScreen(content.getBoundsInLocal()) != null) {
+            card = content.localToScreen(content.getBoundsInLocal());
+        }
+        double left = main.getX(), top = main.getY(), right = main.getX() + main.getWidth(), bottom = main.getY() + main.getHeight();
+        if(card == null) {
+            return "the box has no place";
+        }
+        //Every button whole inside the card: a long one ran past its edge and was cut off
+        List<Node> all = new java.util.ArrayList<>();
+        collect(content, all);
+        for(Node n : all) {
+            if(n instanceof ButtonBase button && button.isVisible()) {
+                javafx.geometry.Bounds b = button.localToScreen(button.getLayoutBounds());
+                if(b != null && b.getMaxX() > card.getMaxX() + 1) {
+                    return "the button \u201c" + button.getText() + "\u201d runs past the edge of the box";
+                }
+            }
+        }
+        if(card.getMinX() < left - 1 || card.getMaxX() > right + 1 || card.getMinY() < top - 1 || card.getMaxY() > bottom + 1) {
+            return String.format(java.util.Locale.ROOT, "the box hangs outside the window (%.0f..%.0f x %.0f..%.0f, window %.0f..%.0f x %.0f..%.0f)",
+                    card.getMinX(), card.getMaxX(), card.getMinY(), card.getMaxY(), left, right, top, bottom);
+        }
+        return null;
+    }
+
+    /** Null when the node can be seen, else why not */
+    static String whyNotOnScreen(Node node) {
+        if(node == null || node.getScene() == null) {
+            return "not in the window";
+        }
+        javafx.geometry.Bounds bounds = node.localToScene(node.getBoundsInLocal());
+        if(bounds.getWidth() <= 0 || bounds.getHeight() <= 0) {
+            return "no size";
+        }
+        for(Node n = node; n != null; n = n.getParent()) {
+            if(!n.isVisible() || n.getOpacity() == 0) {
+                return "inside hidden " + n.getClass().getSimpleName() + (n.getId() == null ? "" : " #" + n.getId());
+            }
+            if(n instanceof javafx.scene.control.ScrollPane scroll && n != node) {
+                Node viewport = scroll.lookup(".viewport");
+                if(viewport != null) {
+                    javafx.geometry.Bounds view = viewport.localToScene(viewport.getBoundsInLocal());
+                    if(!view.intersects(bounds)) {
+                        return "scrolled out of view";
+                    }
+                }
+            }
+        }
+        Scene scene = node.getScene();
+        if(bounds.getMaxX() < 0 || bounds.getMaxY() < 0 || bounds.getMinX() > scene.getWidth() || bounds.getMinY() > scene.getHeight()) {
+            return "outside the window";
+        }
+        return null;
+    }
+
+    /** Ticks exactly one Postmix coin: the change coin, or a mixed one */
+    private static void tickPostmix(boolean change) {
+        try {
+            java.lang.reflect.Field current = AshigaruMainController.class.getDeclaredField("currentWalletController");
+            current.setAccessible(true);
+            Object controller = current.get(AshigaruGui.get().getMainController());
+            java.lang.reflect.Field rowsField = AshigaruWalletController.class.getDeclaredField("utxoRows");
+            rowsField.setAccessible(true);
+            boolean ticked = false;
+            for(Object row : (List<?>)rowsField.get(controller)) {
+                AshigaruWalletController.UtxoRow utxoRow = (AshigaruWalletController.UtxoRow)row;
+                java.lang.reflect.Field entryField = AshigaruWalletController.UtxoRow.class.getDeclaredField("utxoEntry");
+                entryField.setAccessible(true);
+                com.sparrowwallet.sparrow.wallet.UtxoEntry entry = (com.sparrowwallet.sparrow.wallet.UtxoEntry)entryField.get(utxoRow);
+                java.lang.reflect.Field selectedField = AshigaruWalletController.UtxoRow.class.getDeclaredField("selected");
+                selectedField.setAccessible(true);
+                javafx.beans.property.BooleanProperty selected = (javafx.beans.property.BooleanProperty)selectedField.get(utxoRow);
+                boolean isChange = entry != null && entry.getNode().getKeyPurpose() == com.sparrowwallet.drongo.KeyPurpose.CHANGE;
+                boolean tick = !ticked && entry != null && isChange == change;
+                selected.set(tick);
+                ticked |= tick;
+            }
+            assertTrue(ticked, "no " + (change ? "change" : "mixed") + " coin in Postmix");
+        } catch(ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 }

@@ -60,7 +60,15 @@ public class ElectrumServer {
 
     private static Map<String, String> retrievedScriptHashes = Collections.synchronizedMap(new HashMap<>());
 
-    private static Map<Sha256Hash, BlockTransaction> retrievedTransactions = Collections.synchronizedMap(new HashMap<>());
+    private static final int MAX_CACHED_TRANSACTIONS = 500;
+
+    private static Map<Sha256Hash, BlockTransaction> retrievedTransactions = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Sha256Hash, BlockTransaction> eldest) {
+                    return size() > MAX_CACHED_TRANSACTIONS;
+                }
+            });
 
     private static Set<String> sameHeightTxioScriptHashes = Collections.synchronizedSet(new HashSet<>());
 
@@ -69,6 +77,22 @@ public class ElectrumServer {
     private static Cormorant cormorant;
 
     private static Server coreElectrumServer;
+
+    /** A gap limit for this instance's history fetch only, wider than the wallet's own; null to use the wallet's */
+    private final Integer scanGapLimit;
+
+    public ElectrumServer() {
+        this(null);
+    }
+
+    public ElectrumServer(Integer scanGapLimit) {
+        this.scanGapLimit = scanGapLimit;
+    }
+
+    /** The gap limit a fetch searches to: the wallet's own, or the scan's when that is wider, so a limit Whirlpool raised is never lowered */
+    static int effectiveGapLimit(Wallet wallet, Integer scanGapLimit) {
+        return scanGapLimit == null ? wallet.getGapLimit() : Math.max(wallet.getGapLimit(), scanGapLimit);
+    }
 
     private static final Pattern RPC_WALLET_LOADING_PATTERN = Pattern.compile(".*\"(Wallet loading failed[:.][^\"]*)\".*");
 
@@ -400,7 +424,7 @@ public class ElectrumServer {
     private int getGapLimitSize(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode purposeNode) {
         int highestIndex = nodeTransactionMap.keySet().stream().filter(node -> node.getDerivation().size() > 1 && purposeNode.getKeyPurpose() == node.getKeyPurpose())
                 .map(WalletNode::getIndex).max(Comparator.comparing(Integer::valueOf)).orElse(-1);
-        return highestIndex + wallet.getGapLimit() + 1;
+        return highestIndex + effectiveGapLimit(wallet, scanGapLimit) + 1;
     }
 
     public void getReferences(Wallet wallet, Collection<WalletNode> nodes, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, int startIndex) throws ServerException {
@@ -1111,10 +1135,6 @@ public class ElectrumServer {
         private boolean firstCall = true;
         private Thread reader;
         private long feeRatesRetrievedAt;
-        private final Bwt bwt = new Bwt();
-        private final ReentrantLock bwtStartLock = new ReentrantLock();
-        private final Condition bwtStartCondition = bwtStartLock.newCondition();
-        private Throwable bwtStartException;
         private boolean shutdown;
 
         public ConnectionService() {
@@ -1133,63 +1153,13 @@ public class ElectrumServer {
 
                     if(Config.get().getServerType() == ServerType.BITCOIN_CORE) {
                         try {
-                            if(Config.get().isUseLegacyCoreWallet()) {
-                                throw new CormorantBitcoindException("Legacy wallet configured");
-                            }
                             if(ElectrumServer.cormorant == null) {
                                 ElectrumServer.cormorant = new Cormorant(subscribe);
                                 ElectrumServer.coreElectrumServer = cormorant.start();
                             }
                         } catch(CormorantBitcoindException e) {
                             ElectrumServer.cormorant = null;
-                            log.debug("Cannot start cormorant: " + e.getMessage() + ". Starting BWT...");
-
-                            Bwt.initialize();
-
-                            if(!bwt.isRunning()) {
-                                Bwt.ConnectionService bwtConnectionService = bwt.getConnectionService(subscribe);
-                                bwtStartException = null;
-                                bwtConnectionService.setOnFailed(workerStateEvent -> {
-                                    log.error("Failed to start BWT", workerStateEvent.getSource().getException());
-                                    bwtStartException = workerStateEvent.getSource().getException();
-                                    try {
-                                        bwtStartLock.lock();
-                                        bwtStartCondition.signal();
-                                    } finally {
-                                        bwtStartLock.unlock();
-                                    }
-                                });
-                                Platform.runLater(bwtConnectionService::start);
-
-                                try {
-                                    bwtStartLock.lock();
-                                    bwtStartCondition.await();
-
-                                    if(!bwt.isReady()) {
-                                        if(bwtStartException != null) {
-                                            Matcher walletLoadingMatcher = RPC_WALLET_LOADING_PATTERN.matcher(bwtStartException.getMessage());
-                                            if(bwtStartException.getMessage().contains("Wallet file not specified")) {
-                                                throw new ServerException("Bitcoin Core requires Multi-Wallet to be enabled in the Server Preferences");
-                                            } else if(bwtStartException.getMessage().contains("Upgrade Bitcoin Core to v24 or later for Taproot wallet support")) {
-                                                throw new ServerException(bwtStartException.getMessage());
-                                            } else if(bwtStartException.getMessage().contains("Wallet file verification failed. Refusing to load database.")) {
-                                                throw new ServerException("Bitcoin Core wallet file verification failed. Try restarting Bitcoin Core.");
-                                            } else if(bwtStartException.getMessage().contains("This error could be caused by pruning or data corruption")) {
-                                                throw new ServerException("Scanning failed. Bitcoin Core is pruned to a date after the wallet birthday.");
-                                            } else if(walletLoadingMatcher.matches() && walletLoadingMatcher.group(1) != null) {
-                                                throw new ServerException(walletLoadingMatcher.group(1));
-                                            }
-                                        }
-
-                                        throw new ServerException("Check if Bitcoin Core is running, and the authentication details are correct.");
-                                    }
-                                } catch(InterruptedException ex) {
-                                    Thread.currentThread().interrupt();
-                                    return null;
-                                } finally {
-                                    bwtStartLock.unlock();
-                                }
-                            }
+                            throw new ServerException("Could not connect to Bitcoin Core: " + e.getMessage(), e);
                         }
                     }
 
@@ -1265,15 +1235,15 @@ public class ElectrumServer {
         }
 
         public boolean isConnecting() {
-            return isRunning() && firstCall && !shutdown && (Config.get().getServerType() != ServerType.BITCOIN_CORE || (cormorant != null && !cormorant.isRunning()) || (bwt.isRunning() && !bwt.isReady()));
+            return isRunning() && firstCall && !shutdown && (Config.get().getServerType() != ServerType.BITCOIN_CORE || (cormorant != null && !cormorant.isRunning()));
         }
 
         public boolean isConnectionRunning() {
-            return isRunning() && (Config.get().getServerType() != ServerType.BITCOIN_CORE || bwt.isRunning());
+            return isRunning() && (Config.get().getServerType() != ServerType.BITCOIN_CORE || (cormorant != null && cormorant.isRunning()));
         }
 
         public boolean isConnected() {
-            return isRunning() && !firstCall && (Config.get().getServerType() != ServerType.BITCOIN_CORE || (cormorant != null && cormorant.isRunning()) || (bwt.isRunning() && bwt.isReady()));
+            return isRunning() && !firstCall && (Config.get().getServerType() != ServerType.BITCOIN_CORE || (cormorant != null && cormorant.isRunning()));
         }
 
         public boolean isShutdown() {
@@ -1304,19 +1274,7 @@ public class ElectrumServer {
                 ElectrumServer.coreElectrumServer = null;
             }
 
-            if(Config.get().getServerType() == ServerType.BITCOIN_CORE && bwt.isRunning()) {
-                Bwt.DisconnectionService disconnectionService = bwt.getDisconnectionService();
-                disconnectionService.setOnSucceeded(workerStateEvent -> {
-                    ElectrumServer.coreElectrumServer = null;
-                    if(subscribe) {
-                        EventManager.get().post(new BwtShutdownEvent());
-                    }
-                });
-                disconnectionService.setOnFailed(workerStateEvent -> {
-                    log.error("Failed to stop BWT", workerStateEvent.getSource().getException());
-                });
-                disconnectionService.start();
-            } else if(subscribe) {
+            if(subscribe) {
                 Platform.runLater(() -> EventManager.get().post(new DisconnectionEvent()));
             }
         }
@@ -1331,35 +1289,6 @@ public class ElectrumServer {
         @Override
         public void uncaughtException(Thread t, Throwable e) {
             log.error("Uncaught error in ConnectionService", e);
-        }
-
-        @Subscribe
-        public void bwtElectrumReadyStatus(BwtElectrumReadyStatusEvent event) {
-            if(this.isRunning()) {
-                ElectrumServer.coreElectrumServer = new Server(Protocol.TCP.toUrlString(HostAndPort.fromString(event.getElectrumAddr())));
-            }
-        }
-
-        @Subscribe
-        public void bwtReadyStatus(BwtReadyStatusEvent event) {
-            if(this.isRunning()) {
-                try {
-                    bwtStartLock.lock();
-                    bwtStartCondition.signal();
-                } finally {
-                    bwtStartLock.unlock();
-                }
-            }
-        }
-
-        @Subscribe
-        public void bwtShutdown(BwtShutdownEvent event) {
-            try {
-                bwtStartLock.lock();
-                bwtStartCondition.signal();
-            } finally {
-                bwtStartLock.unlock();
-            }
         }
 
         @Subscribe
@@ -1391,18 +1320,23 @@ public class ElectrumServer {
         private final Wallet mainWallet;
         private final List<Wallet> filterToWallets;
         private final Set<WalletNode> filterToNodes;
+        private final Integer scanGapLimit;
         private final static Map<Integer, WalletLock> walletLocks = Collections.synchronizedMap(new HashMap<>());
 
         public TransactionHistoryService(Wallet wallet) {
-            this.mainWallet = wallet;
-            this.filterToWallets = null;
-            this.filterToNodes = null;
+            this(wallet, null, null, null);
         }
 
         public TransactionHistoryService(Wallet mainWallet, List<Wallet> filterToWallets, Set<WalletNode> filterToNodes) {
+            this(mainWallet, filterToWallets, filterToNodes, null);
+        }
+
+        /** @param scanGapLimit searches the main wallet this far past its last used address, for this fetch only; null for its own gap limit */
+        public TransactionHistoryService(Wallet mainWallet, List<Wallet> filterToWallets, Set<WalletNode> filterToNodes, Integer scanGapLimit) {
             this.mainWallet = mainWallet;
             this.filterToWallets = filterToWallets;
             this.filterToNodes = filterToNodes;
+            this.scanGapLimit = scanGapLimit;
         }
 
         @Override
@@ -1445,7 +1379,8 @@ public class ElectrumServer {
                 }
 
                 if(isConnected()) {
-                    ElectrumServer electrumServer = new ElectrumServer();
+                    //Nested BIP47 wallets keep their own gap limit: the wider scan is for the account that asked for it
+                    ElectrumServer electrumServer = new ElectrumServer(wallet == mainWallet ? scanGapLimit : null);
 
                     Map<String, String> previousScriptHashes = getCalculatedScriptHashes(wallet);
                     Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap = (nodes == null ? electrumServer.getHistory(wallet) : electrumServer.getHistory(wallet, nodes));

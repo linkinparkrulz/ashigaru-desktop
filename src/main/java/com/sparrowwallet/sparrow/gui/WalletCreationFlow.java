@@ -95,6 +95,8 @@ public class WalletCreationFlow {
             bindWrap(subtitleLabel);
             header.getChildren().add(subtitleLabel);
         }
+        //Opened from a guided tour, the screen carries the tour's note for it
+        WizardGuide.decorate(header, title);
         pane.setHeaderText(null);
         pane.setHeader(header);
     }
@@ -169,18 +171,55 @@ public class WalletCreationFlow {
         label.setMinHeight(Region.USE_PREF_SIZE);
     }
 
-    /** Entry point — call from the JavaFX UI thread. */
+    /** The two cards in the type step, and the value the step returns for each. */
+    private static final String TYPE_HOT = "Hot wallet", TYPE_WATCH = "Watch-only";
+
+    /** The wizard opened from a guided tour: each screen carries that tour's note. Call from the JavaFX UI thread. */
+    public void start(WizardGuide.Kind guide) {
+        WizardGuide.begin(guide);
+        try {
+            start();
+        } finally {
+            WizardGuide.end();
+        }
+    }
+
+    /**
+     * What a choice screen returns for Back. The screens before anything is generated or typed in (the wallet's type, the seed's length,
+     * the watch-only import) have Back: a tester who chose Watch-only and changed their mind could only cancel the whole wizard.
+     */
+    private static final String BACK = "\u0000back";
+    private static final int BACK_COUNT = -1;
+
+    /** A Back button for a wizard screen, at the left of its buttons */
+    private static ButtonType backButton() {
+        //LEFT, not BACK_PREVIOUS: on Linux the button bar puts BACK_PREVIOUS after Cancel, at the far right
+        return new ButtonType("Back", ButtonBar.ButtonData.LEFT);
+    }
+
+    /** Entry point — call from the JavaFX UI thread. Name, then type, then that type's screens; Back steps to the screen before. */
     public void start() {
-        String walletName = askWalletName();
-        if (walletName == null) return;
-
-        String walletType = askWalletType();
-        if (walletType == null) return;
-
-        if ("Hot Wallet".equals(walletType)) {
-            showBip39Dialog(walletName);
-        } else {
-            showWatchOnlyDialog(walletName);
+        String walletName = null;
+        String walletType = null;
+        int step = 0;
+        while (true) {
+            switch (step) {
+                case 0 -> {
+                    walletName = askWalletName(walletName);
+                    if (walletName == null) return;
+                    step = 1;
+                }
+                case 1 -> {
+                    walletType = askWalletType();
+                    if (walletType == null) return;
+                    step = BACK.equals(walletType) ? 0 : 2;
+                }
+                default -> {
+                    boolean ended = TYPE_HOT.equals(walletType) ? showBip39Dialog(walletName) : showWatchOnlyDialog(walletName);
+                    if (ended) return;
+                    step = 1;
+                }
+            }
         }
     }
 
@@ -188,7 +227,8 @@ public class WalletCreationFlow {
     // Step 1 – wallet name
     // -------------------------------------------------------------------------
 
-    private String askWalletName() {
+    /** @param initial the name typed before, when the user came back to this screen */
+    private String askWalletName(String initial) {
         while (true) {
             Dialog<ButtonType> dlg = new Dialog<>();
             dlg.setTitle("Create Wallet");
@@ -203,6 +243,9 @@ public class WalletCreationFlow {
             lbl.getStyleClass().add("field-label");
             TextField nameField = new TextField();
             nameField.setPromptText("e.g. Savings");
+            if (initial != null) {
+                nameField.setText(initial);
+            }
             VBox content = new VBox(8, lbl, nameField);
             content.setPadding(new Insets(20));
             content.setPrefWidth(WIZARD_DIALOG_WIDTH);
@@ -212,7 +255,7 @@ public class WalletCreationFlow {
             AppServices.moveToActiveWindowScreen(dlg);
 
             Button continueNode = (Button) dlg.getDialogPane().lookupButton(continueType);
-            continueNode.setDisable(true);
+            continueNode.setDisable(nameField.getText().trim().isEmpty());
             nameField.textProperty().addListener((o, a, b) -> continueNode.setDisable(b.trim().isEmpty()));
             styleWizardButtons(dlg.getDialogPane());
             Platform.runLater(nameField::requestFocus);
@@ -222,8 +265,9 @@ public class WalletCreationFlow {
             if (result.isEmpty() || result.get() != continueType) return null;
 
             String name = nameField.getText().trim();
+            initial = name;
             if (name.isEmpty()) {
-                showError("Invalid Name", "Please enter a name for the wallet.");
+                showError("Name needed", "Enter a name for the wallet.");
                 continue;
             }
             if (Storage.walletExists(name)) {
@@ -244,12 +288,13 @@ public class WalletCreationFlow {
         dlg.initOwner(owner);
         styleWizardDialog(dlg, "NEW / RESTORE WALLET", "Choose wallet type",
                 "How do you want to set up this wallet?");
-        dlg.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
+        ButtonType backType = backButton();
+        dlg.getDialogPane().getButtonTypes().addAll(backType, ButtonType.CANCEL);
 
-        Button hot = typeCard("Hot Wallet", "Create a new wallet or restore from a BIP39 seed phrase.");
-        Button watch = typeCard("Watch Only", "Import an xpub or output descriptor to watch addresses.");
-        hot.setOnAction(e -> { dlg.setResult("Hot Wallet"); dlg.close(); });
-        watch.setOnAction(e -> { dlg.setResult("Watch Only"); dlg.close(); });
+        Button hot = typeCard(TYPE_HOT, "Create a new wallet, or restore one from its seed words.");
+        Button watch = typeCard(TYPE_WATCH, "Import an xpub or output descriptor to watch addresses.");
+        hot.setOnAction(e -> { dlg.setResult(TYPE_HOT); dlg.close(); });
+        watch.setOnAction(e -> { dlg.setResult(TYPE_WATCH); dlg.close(); });
 
         VBox content = new VBox(12, hot, watch);
         content.setPadding(new Insets(20));
@@ -260,7 +305,7 @@ public class WalletCreationFlow {
         AppServices.moveToActiveWindowScreen(dlg);
         styleWizardButtons(dlg.getDialogPane());
 
-        dlg.setResultConverter(bt -> null);
+        dlg.setResultConverter(bt -> bt == backType ? BACK : null);
         return dlg.showAndWait().orElse(null);
     }
 
@@ -268,17 +313,20 @@ public class WalletCreationFlow {
     // Step 3a – BIP39 hot wallet dialog
     // -------------------------------------------------------------------------
 
-    private void showBip39Dialog(String walletName) {
+    /** @return false when the user went Back from its first screen, true when it ended any other way */
+    private boolean showBip39Dialog(String walletName) {
         // Step 1: seed length
         Integer count = askWordCount();
-        if (count == null) return;
+        if (count != null && count == BACK_COUNT) return false;
+        if (count == null) return true;
 
         // Step 2: enter / generate the seed on a numbered word grid (reused widget,
         // with live BIP39 autocomplete, paste-fill, Generate New, and checksum gating).
         SeedEntryDialog seedDialog = new SeedEntryDialog(walletName, count);
+        WizardGuide.decorate(seedDialog.getDialogPane(), "Seed words");
         seedDialog.initOwner(owner);
         Optional<List<String>> seedResult = seedDialog.showAndWait();
-        if (seedResult.isEmpty() || seedResult.get() == null) return;
+        if (seedResult.isEmpty() || seedResult.get() == null) return true;
         List<String> words = seedResult.get();
 
         // Step 3: BIP39 passphrase. A freshly generated seed gets the guided, dice-first flow; a typed-in
@@ -286,7 +334,7 @@ public class WalletCreationFlow {
         String passphrase = seedDialog.isGenerated()
                 ? askPassphrase(walletName, words)
                 : askBip39Passphrase(walletName, words, true);
-        if (passphrase == null) return;
+        if (passphrase == null) return true;
 
         try {
             Bip39 importer = new Bip39();
@@ -298,8 +346,10 @@ public class WalletCreationFlow {
             wallet.setDefaultPolicy(Policy.getPolicy(PolicyType.SINGLE, ScriptType.P2WPKH, wallet.getKeystores(), 1));
             discoverAndSave(walletName, List.of(wallet));
         } catch (ImportException e) {
-            showError("Invalid Seed", "Could not import wallet from seed: " + e.getMessage());
+            log.warn("Could not import the wallet from its seed words", e);
+            showError("Seed not accepted", "Could not make a wallet from those seed words. Check them and try again.");
         }
+        return true;
     }
 
     private Integer askWordCount() {
@@ -308,7 +358,8 @@ public class WalletCreationFlow {
         dlg.initOwner(owner);
         styleWizardDialog(dlg, "NEW / RESTORE WALLET", "Seed length",
                 "How many words is your seed phrase?");
-        dlg.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
+        ButtonType backType = backButton();
+        dlg.getDialogPane().getButtonTypes().addAll(backType, ButtonType.CANCEL);
 
         Button w12 = typeCard("12 words", "Standard length, used by most wallets.");
         Button w24 = typeCard("24 words", "Maximum entropy — recommended for new wallets.");
@@ -324,7 +375,7 @@ public class WalletCreationFlow {
         AppServices.moveToActiveWindowScreen(dlg);
         styleWizardButtons(dlg.getDialogPane());
 
-        dlg.setResultConverter(bt -> null);
+        dlg.setResultConverter(bt -> bt == backType ? BACK_COUNT : null);
         return dlg.showAndWait().orElse(null);
     }
 
@@ -384,6 +435,7 @@ public class WalletCreationFlow {
                 "\nThe master fingerprint identifies the keystore and changes as the passphrase changes." +
                 "\nMake sure you recognise it before proceeding.");
         CopyButton copyFpBtn = new CopyButton();
+        copyFpBtn.setTooltipText("Copy master fingerprint");
         copyFpBtn.disableProperty().bind(masterFingerprint.isNull());
         copyFpBtn.setOnAction(e -> {
             if (fingerprintHex.getText().isEmpty()) return;
@@ -696,6 +748,7 @@ public class WalletCreationFlow {
         LifeHashIcon lifeHashIcon = new LifeHashIcon();
         lifeHashIcon.dataProperty().bind(masterFingerprint);
         CopyButton copyFpBtn = new CopyButton();
+        copyFpBtn.setTooltipText("Copy master fingerprint");
         copyFpBtn.disableProperty().bind(masterFingerprint.isNull());
         copyFpBtn.setOnAction(e -> {
             if (fingerprintHex.getText().isEmpty()) return;
@@ -744,12 +797,13 @@ public class WalletCreationFlow {
     }
 
     // -------------------------------------------------------------------------
-    // Step 3b – Watch Only wallet dialog
+    // Step 3b – watch-only wallet dialog
     // -------------------------------------------------------------------------
 
-    private void showWatchOnlyDialog(String walletName) {
+    /** @return false when the user went Back, true when it ended any other way */
+    private boolean showWatchOnlyDialog(String walletName) {
         Dialog<ButtonType> dlg = new Dialog<>();
-        dlg.setTitle("Create Watch Only Wallet – " + walletName);
+        dlg.setTitle("Create watch-only wallet – " + walletName);
         dlg.initOwner(owner);
         styleWizardDialog(dlg, "NEW / RESTORE WALLET", "Watch-only wallet",
                 "Import an xpub or output descriptor to watch addresses without spending.");
@@ -769,7 +823,8 @@ public class WalletCreationFlow {
         dlg.getDialogPane().setPrefWidth(WIZARD_DIALOG_WIDTH);
 
         ButtonType importType = new ButtonType("Import Wallet", ButtonBar.ButtonData.OK_DONE);
-        dlg.getDialogPane().getButtonTypes().addAll(importType, ButtonType.CANCEL);
+        ButtonType backType = backButton();
+        dlg.getDialogPane().getButtonTypes().addAll(backType, importType, ButtonType.CANCEL);
 
         Label errorLabel = new Label();
         errorLabel.getStyleClass().add("field-label");
@@ -799,17 +854,19 @@ public class WalletCreationFlow {
         dlg.setResultConverter(bt -> bt);
 
         Optional<ButtonType> result = dlg.showAndWait();
-        if (result.isEmpty() || result.get() != importType) return;
+        if (result.isPresent() && result.get() == backType) return false;
+        if (result.isEmpty() || result.get() != importType) return true;
 
         Wallet wallet;
         try {
             wallet = WatchOnlyWalletBuilder.build(walletName, descriptorArea.getText());
         } catch (WatchOnlyWalletBuilder.InvalidWatchOnlyInputException e) {
             showError("Invalid Input", e.getMessage());
-            return;
+            return true;
         }
 
         discoverAndSave(walletName, List.of(wallet));
+        return true;
     }
 
     // -------------------------------------------------------------------------
@@ -914,7 +971,7 @@ public class WalletCreationFlow {
             wallet.checkWallet();
         } catch (InvalidWalletException e) {
             log.error("Refusing to save incomplete wallet " + walletName, e);
-            showError("Save Error", "Could not save wallet: it is incomplete (" + e.getMessage() + ").");
+            showError("Wallet not saved", "Could not save the wallet because it is incomplete. See Tools → Logs for the details.");
             return;
         }
 
@@ -967,8 +1024,8 @@ public class WalletCreationFlow {
                 @Override
                 protected void failed() {
                     log.error("Error saving wallet", getException());
-                    Platform.runLater(() -> showError("Save Error",
-                            "Could not save wallet: " + getException().getMessage()));
+                    Platform.runLater(() -> showError("Wallet not saved",
+                            "Could not save the wallet. See Tools → Logs for the details."));
                 }
             }).start();
         } else {
@@ -1015,8 +1072,8 @@ public class WalletCreationFlow {
                     @Override
                     protected void failed() {
                         log.error("Error saving encrypted wallet", getException());
-                        Platform.runLater(() -> showError("Save Error",
-                                "Could not save wallet: " + getException().getMessage()));
+                        Platform.runLater(() -> showError("Wallet not saved",
+                                "Could not save the wallet. See Tools → Logs for the details."));
                     }
                 }).start();
             });

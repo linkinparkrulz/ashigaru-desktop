@@ -18,7 +18,6 @@ import javafx.scene.shape.Circle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.InputStream;
 import java.net.Proxy;
 import java.net.URL;
 import java.util.Collections;
@@ -32,8 +31,13 @@ public class PayNymAvatar extends StackPane {
 
     private boolean forceLoad = false;
 
+    /** The robots as paynym.rs sent them, by payment code, so each is fetched once whatever sizes it is drawn at */
+    private static final Map<String, byte[]> paymentCodeBytes = Collections.synchronizedMap(new HashMap<>());
+    /** The robots decoded at the sizes they are drawn at, by payment code and size in screen pixels */
     private static final Map<String, Image> paymentCodeCache = Collections.synchronizedMap(new HashMap<>());
     private static final Map<String, Object> paymentCodeLoading = Collections.synchronizedMap(new HashMap<>());
+    /** The size the event carries, for the wallet's icon, which is made from it */
+    private static final int EVENT_SIZE = 150;
 
     public PayNymAvatar() {
         super();
@@ -42,11 +46,15 @@ public class PayNymAvatar extends StackPane {
             if(paymentCode == null) {
                 getChildren().clear();
             } else if((forceLoad || Config.get().isUsePayNym()) && (oldValue == null || !oldValue.toString().equals(paymentCode.toString()))) {
-                String cacheId = getCacheId(paymentCode, getPrefWidth());
+                int pixels = pixelSize(getAvatarSize(), renderScale());
+                String cacheId = getCacheId(paymentCode, pixels);
+                byte[] fetched = paymentCodeBytes.get(paymentCode.toString());
                 if(paymentCodeCache.containsKey(cacheId)) {
                     setImage(paymentCodeCache.get(cacheId));
+                } else if(fetched != null) {
+                    setImage(decode(paymentCode, fetched, pixels));
                 } else if(AppServices.isConnected()) {
-                    PayNymAvatarService payNymAvatarService = new PayNymAvatarService(paymentCode, getPrefWidth());
+                    PayNymAvatarService payNymAvatarService = new PayNymAvatarService(paymentCode, pixels);
                     payNymAvatarService.setOnRunning(runningEvent -> {
                         getChildren().clear();
                     });
@@ -108,17 +116,41 @@ public class PayNymAvatar extends StackPane {
         this.forceLoad = forceLoad;
     }
 
-    private static String getCacheId(PaymentCode paymentCode, double width) {
-        return paymentCode.toString();
+    private static String getCacheId(PaymentCode paymentCode, int pixels) {
+        return paymentCode + "@" + pixels;
+    }
+
+    /**
+     * How many of the screen's pixels an avatar this wide covers: its width at the sharpest display scale attached (2 on a Retina or other
+     * HiDPI screen). The robot is decoded at exactly that, so it is drawn pixel for pixel. Decoded larger and left for the circle's fill to
+     * shrink, it was resampled without averaging and looked rough.
+     */
+    static int pixelSize(double size, double scale) {
+        return (int)Math.ceil(size * Math.max(1, Math.min(scale, 4)));
+    }
+
+    private static double renderScale() {
+        try {
+            return javafx.stage.Screen.getScreens().stream().mapToDouble(javafx.stage.Screen::getOutputScaleX).max().orElse(1);
+        } catch(Exception e) {
+            return 1;
+        }
+    }
+
+    /** The robot at this size in screen pixels, smoothly scaled from what paynym.rs sent; kept for the next avatar of that size */
+    private static Image decode(PaymentCode paymentCode, byte[] bytes, int pixels) {
+        Image image = new Image(new java.io.ByteArrayInputStream(bytes), pixels, pixels, true, true);
+        paymentCodeCache.put(getCacheId(paymentCode, pixels), image);
+        return image;
     }
 
     private static class PayNymAvatarService extends Service<Image> {
         private final PaymentCode paymentCode;
-        private final double width;
+        private final int pixels;
 
-        public PayNymAvatarService(PaymentCode paymentCode, double width) {
+        public PayNymAvatarService(PaymentCode paymentCode, int pixels) {
             this.paymentCode = paymentCode;
-            this.width = width;
+            this.pixels = pixels;
         }
 
         @Override
@@ -127,18 +159,19 @@ public class PayNymAvatar extends StackPane {
                 @Override
                 protected Image call() throws Exception {
                     String paymentCodeStr = paymentCode.toString();
-                    String cacheId = getCacheId(paymentCode, width);
 
-                    Object lock = paymentCodeLoading.get(cacheId);
+                    //One fetch per payment code: another avatar waiting on the same robot decodes it at its own size once it is in
+                    Object lock = paymentCodeLoading.get(paymentCodeStr);
                     if(lock != null) {
                         synchronized(lock) {
-                            if(paymentCodeCache.containsKey(cacheId)) {
-                                return paymentCodeCache.get(cacheId);
+                            byte[] fetched = paymentCodeBytes.get(paymentCodeStr);
+                            if(fetched != null) {
+                                return decode(paymentCode, fetched, pixels);
                             }
                         }
                     } else {
                         lock = new Object();
-                        paymentCodeLoading.put(cacheId, lock);
+                        paymentCodeLoading.put(paymentCodeStr, lock);
                     }
 
                     synchronized(lock) {
@@ -151,10 +184,12 @@ public class PayNymAvatar extends StackPane {
                         }
 
                         //Through the shared client's SOCKS4a proxy, so the onion name is never looked up here
-                        try(InputStream is = new java.io.ByteArrayInputStream(AppServices.getHttpClientService().requestBytes(url, java.util.Map.of()))) {
-                            Image image = new Image(is, 150, 150, true, false);
-                            paymentCodeCache.put(cacheId, image);
-                            Platform.runLater(() -> EventManager.get().post(new PayNymImageLoadedEvent(paymentCode, image)));
+                        try {
+                            byte[] bytes = AppServices.getHttpClientService().requestBytes(url, java.util.Map.of());
+                            Image image = decode(paymentCode, bytes, pixels);
+                            paymentCodeBytes.put(paymentCodeStr, bytes);
+                            Image forEvent = new Image(new java.io.ByteArrayInputStream(bytes), EVENT_SIZE, EVENT_SIZE, true, true);
+                            Platform.runLater(() -> EventManager.get().post(new PayNymImageLoadedEvent(paymentCode, forEvent)));
                             return image;
                         } catch(Exception e) {
                             log.debug("Error loading PayNym avatar", e);

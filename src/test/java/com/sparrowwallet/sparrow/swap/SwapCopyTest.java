@@ -38,7 +38,7 @@ class SwapCopyTest {
     @Test
     void approvalTermsLeadWithTheDepositWhenThereIsOne() {
         //2% of 0.0499876 BTC
-        String terms = BadbankSwapHost.recoveryTerms(4_998_760, 99_975, false);
+        String terms = WalletSwapHost.recoveryTerms(4_998_760, 99_975, false);
         assertTrue(terms.startsWith("If this swap fails, the maker may keep 2.0% of your locked BTC (0.00099975 BTC)"));
         //The refund is what is left after the deposit
         assertTrue(terms.contains("up to 0.04898785 BTC"));
@@ -58,11 +58,11 @@ class SwapCopyTest {
 
     @Test
     void noDepositMeansTheWholeLockIsRefundable() {
-        String none = BadbankSwapHost.recoveryTerms(4_998_760, 0, false);
+        String none = WalletSwapHost.recoveryTerms(4_998_760, 0, false);
         assertFalse(none.contains("anti-spam"));
         assertTrue(none.contains("up to 0.04998760 BTC"));
         //A full refund signature overrides any deposit amount
-        String full = BadbankSwapHost.recoveryTerms(4_998_760, 99_975, true);
+        String full = WalletSwapHost.recoveryTerms(4_998_760, 99_975, true);
         assertFalse(full.contains("anti-spam"));
         assertTrue(full.contains("up to 0.04998760 BTC"));
     }
@@ -101,6 +101,6 @@ class SwapCopyTest {
 
     @Test
     void anAcceptedWorsePriceIsNamedInTheReview() {
-        assertEquals("You accepted a price 3.0% below the offer you chose.", SwapCopy.priceAccepted(3.0));
+        assertEquals("You accepted 3.0% less XMR than the offer you chose.", SwapCopy.priceAccepted(3.0));
     }
 }

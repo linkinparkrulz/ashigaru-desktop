@@ -155,8 +155,8 @@ public class StatsController implements Initializable {
 
         task.setOnFailed(e -> Platform.runLater(() -> {
             Throwable ex = task.getException();
-            log.error("Failed to fetch whirlpool stats", ex);
-            statusLabel.setText("Could not fetch statistics: " + (ex == null ? "unknown error" : ex.getMessage()));
+            log.error("Could not fetch the Whirlpool statistics", ex);
+            statusLabel.setText("Could not fetch the statistics. See Tools → Logs for the details.");
             refreshBtn.setDisable(false);
         }));
 
@@ -501,7 +501,7 @@ public class StatsController implements Initializable {
             txidLabel.setText(shortTxid);
             Region midSpacer = new Region();
             HBox.setHgrow(midSpacer, Priority.ALWAYS);
-            midLine.getChildren().setAll(txidLabel, AshigaruWalletController.makeCopyButton(row.txid()), midSpacer);
+            midLine.getChildren().setAll(txidLabel, AshigaruWalletController.makeCopyButton(row.txid(), "Copy TxID"), midSpacer);
             if(!Config.get().isBlockExplorerDisabled()) {
                 explorerLink.setOnAction(e -> AppServices.openBlockExplorer(row.txid()));
                 midLine.getChildren().add(explorerLink);

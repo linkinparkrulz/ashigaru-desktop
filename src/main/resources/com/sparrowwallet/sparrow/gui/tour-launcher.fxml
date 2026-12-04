@@ -3,7 +3,6 @@
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<?import org.controlsfx.glyphfont.Glyph?>
 
 <ScrollPane xmlns="http://javafx.com/javafx"
             xmlns:fx="http://javafx.com/fxml"
@@ -19,21 +18,14 @@
             <HBox spacing="16" alignment="CENTER_LEFT" styleClass="verifier-hero">
                 <padding><Insets top="18" right="20" bottom="18" left="20"/></padding>
                 <VBox spacing="3" HBox.hgrow="ALWAYS">
-                    <Label text="Guided Tour" styleClass="verifier-hero-title"/>
-                    <Label minHeight="-Infinity" text="A quick walkthrough of Ashigaru: wallets, accounts, receiving funds and mixing."
+                    <Label text="Guided Tours" styleClass="verifier-hero-title"/>
+                    <Label minHeight="-Infinity" text="Pick a topic. Each tour points at the real controls on screen, and you can stop at any time."
                            wrapText="true" styleClass="verifier-hero-sub"/>
                 </VBox>
             </HBox>
 
-            <!-- Body -->
-            <VBox spacing="14" styleClass="ag-card">
-                <padding><Insets top="16" right="16" bottom="16" left="16"/></padding>
-                <Label minHeight="-Infinity" styleClass="tour-step-body" wrapText="true"
-                       text="The tour starts with a short intro, then highlights the real controls on screen. If you haven't opened a wallet yet, it continues automatically once you do."/>
-                <HBox>
-                    <Button minWidth="-Infinity" fx:id="startTourBtn" text="Start guided tour" onAction="#onStart" styleClass="primary-btn"/>
-                </HBox>
-            </VBox>
+            <!-- One section of topic cards per group, filled by the controller -->
+            <VBox fx:id="topicsBox" spacing="18"/>
         </VBox>
     </content>
 </ScrollPane>

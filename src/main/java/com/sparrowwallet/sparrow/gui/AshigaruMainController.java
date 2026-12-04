@@ -28,6 +28,7 @@ import com.sparrowwallet.sparrow.event.*;
 import com.sparrowwallet.sparrow.preferences.PreferencesController;
 import com.sparrowwallet.sparrow.preferences.PreferenceGroup;
 import com.sparrowwallet.sparrow.io.Config;
+import com.sparrowwallet.sparrow.io.Server;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.io.StorageException;
 import com.sparrowwallet.sparrow.io.WalletAndKey;
@@ -60,7 +61,7 @@ import java.net.URL;
 import java.util.*;
 import javafx.concurrent.Task;
 
-public class AshigaruMainController implements Initializable {
+public class AshigaruMainController implements Initializable, GuidedTours.Navigator {
     private static final Logger log = LoggerFactory.getLogger(AshigaruMainController.class);
 
     @FXML private Label networkLabel;
@@ -116,7 +117,7 @@ public class AshigaruMainController implements Initializable {
             status.whirlpool(whirlpoolServices.anyStarted(), whirlpoolServices.anyStarting());
             CoordinatorStatus.State state = status.state();
             String text = switch (state) {
-                case OK -> "Coordinator \u00b7 online";
+                case OK -> "Coordinator";
                 case CONNECTING -> "Coordinator \u00b7 connecting\u2026";
                 case UNREACHABLE -> "Coordinator \u00b7 unreachable";
                 case UNKNOWN -> "Coordinator \u00b7 idle";
@@ -135,7 +136,7 @@ public class AshigaruMainController implements Initializable {
         SwapLight.State swapState = SwapLight.state(swapService.isEnabled(), swapService.runningProperty().get(), swapService.statusProperty().get(),
                 swapService.unfinishedCount(), swapService.olderIdentityUnfinishedCount());
         switch (swapState) {
-            case OK -> setLight(swapLightLabel, "Swaps \u00b7 on", swapService.statusProperty().get(), "connected");
+            case OK -> setLight(swapLightLabel, "Swaps", swapService.statusProperty().get(), "connected");
             case STARTING -> setLight(swapLightLabel, "Swaps \u00b7 starting\u2026", swapService.statusProperty().get(), "connecting");
             case FAILED -> setLight(swapLightLabel, "Swaps \u00b7 not running", swapService.statusProperty().get(), "unreachable");
             case UNFINISHED_DOWN -> {
@@ -166,17 +167,37 @@ public class AshigaruMainController implements Initializable {
     /** Shows a pill in one of the connection colours, or hides it when there is no text */
     private static void setLight(Label label, String text, String tooltip, String stateClass) {
         boolean show = text != null;
-        label.setVisible(show);
-        label.setManaged(show);
-        label.getStyleClass().removeAll("connected", "connecting", "disconnected", "unreachable");
+        if (label.isVisible() != show) {
+            label.setVisible(show);
+            label.setManaged(show);
+        }
         if (!show) {
+            label.getStyleClass().removeAll("connected", "connecting", "disconnected", "unreachable");
             return;
         }
-        label.setText(text);
-        if (stateClass != null) {
-            label.getStyleClass().add(stateClass);
+        if (!text.equals(label.getText())) {
+            label.setText(text);
         }
-        label.setTooltip(tooltip == null ? null : new Tooltip(tooltip));
+        boolean hasTarget = stateClass != null && label.getStyleClass().contains(stateClass);
+        if (!hasTarget || label.getStyleClass().stream().anyMatch(c ->
+                !c.equals(stateClass) && ("connected".equals(c) || "connecting".equals(c) || "disconnected".equals(c) || "unreachable".equals(c)))) {
+            label.getStyleClass().removeAll("connected", "connecting", "disconnected", "unreachable");
+            if (stateClass != null) {
+                label.getStyleClass().add(stateClass);
+            }
+        }
+        if (tooltip == null) {
+            if (label.getTooltip() != null) {
+                label.setTooltip(null);
+            }
+        } else {
+            Tooltip existing = label.getTooltip();
+            if (existing == null) {
+                label.setTooltip(new Tooltip(tooltip));
+            } else if (!tooltip.equals(existing.getText())) {
+                existing.setText(tooltip);
+            }
+        }
     }
 
     @Subscribe
@@ -279,6 +300,13 @@ public class AshigaruMainController implements Initializable {
             setConnState(ConnState.DISCONNECTED);
         }
         connectionLabel.setContextMenu(createTorMenu());
+        //The server pill opens a small menu: rename the server, manage the saved ones, or go to Server settings, without disconnecting
+        serverLabel.setCursor(javafx.scene.Cursor.HAND);
+        serverLabel.setOnMouseClicked(event -> {
+            if(event.getButton() == javafx.scene.input.MouseButton.PRIMARY) {
+                showServerMenu();
+            }
+        });
 
         Icons.set(toolsBtn, FontAwesome5.Glyph.TH_LARGE);
         Icons.set(settingsBtn, FontAwesome5.Glyph.SLIDERS_H);
@@ -390,6 +418,19 @@ public class AshigaruMainController implements Initializable {
     // Navigation
     // -------------------------------------------------------------------------
 
+    /** The Tools panel now in the centre, or the last one shown; Tools is open only while this is the centre */
+    private Node toolsScreen;
+
+    /**
+     * Another screen replaced Tools (an account chosen in the sidebar, the welcome screen): Tools is no longer open. Without this the
+     * content pane still named Tools, and Swap to XMR, finding "Tools on Swaps already", stayed where it was.
+     */
+    private void forgetLeftTools() {
+        if (contentPane.getUserData() instanceof ToolsController) {
+            contentPane.setUserData(null);
+        }
+    }
+
     private void maybeReconnectOnLeavingPrefs() {
         if (contentPane.getUserData() instanceof PreferencesController prefsController) {
             contentPane.setUserData(null);
@@ -406,6 +447,7 @@ public class AshigaruMainController implements Initializable {
             currentWalletController = null;
         }
         maybeReconnectOnLeavingPrefs();
+        forgetLeftTools();
         contentPane.setCenter(welcomePane);
         walletMenuBtn.setVisible(false);
         walletMenuBtn.setManaged(false);
@@ -454,6 +496,7 @@ public class AshigaruMainController implements Initializable {
         if (currentWalletForm == null) return;
 
         maybeReconnectOnLeavingPrefs();
+        forgetLeftTools();
         try {
             // Unregister previous controller
             if (currentWalletController != null) {
@@ -493,11 +536,11 @@ public class AshigaruMainController implements Initializable {
             // Continue the guided tour with the wallet-scoped steps once the first wallet appears.
             if (tourAwaitingWallet) {
                 tourAwaitingWallet = false;
-                runTour(walletTourSteps(), null, this::ensureWalletTourView);
+                runTour(GuidedTours.walletSteps(this), null, this::ensureWalletTourView, null);
             }
         } catch (Exception e) {
             log.error("Error loading wallet panel", e);
-            showError("Error", "Could not load wallet view: " + e.getMessage());
+            showError("Wallet view didn't load", "Could not load the wallet view. See Tools → Logs for the details.");
         }
     }
 
@@ -550,7 +593,10 @@ public class AshigaruMainController implements Initializable {
         connState = state;
         connectionLabel.getStyleClass().removeAll("connected", "disconnected", "connecting");
         boolean online = state == ConnState.CONNECTED && Config.get().hasServer();
-        serverLabel.setText(online ? Config.get().getServerDisplayName() : "");
+        //The pill keeps to a short name (a personal onion server without a nickname would fill the bar); the tooltip has the full address
+        Server server = online ? Config.get().getServer() : null;
+        serverLabel.setText(server == null ? "" : server.getShortDisplayName());
+        serverLabel.setTooltip(server == null ? null : new Tooltip(server.getAlias() == null ? server.getUrl() : server.getAlias() + "\n" + server.getUrl()));
         serverLabel.setVisible(online);
         serverLabel.setManaged(online);
         //The server and the block height it reports are green while connected, like Tor, the network, the coordinator and swaps beside
@@ -563,7 +609,7 @@ public class AshigaruMainController implements Initializable {
         }
         switch (state) {
             case CONNECTED -> {
-                connectionLabel.setText("Tor \u00b7 connected");
+                connectionLabel.setText(pillText(Config.get().getMode(), state));
                 connectionLabel.getStyleClass().add("connected");
                 connectionLabel.setTooltip(new Tooltip("Connection and Tor options"));
             }
@@ -655,10 +701,67 @@ public class AshigaruMainController implements Initializable {
         return wantsOnline(mode) ? "Go offline" : "Go online";
     }
 
+    private void showServerMenu() {
+        Server server = Config.get().getServer();
+        ContextMenu menu = new ContextMenu();
+        //Only a private Electrum server is one of the user's saved servers, with a name they choose
+        if(server != null && Config.get().getServerType() == com.sparrowwallet.sparrow.net.ServerType.ELECTRUM_SERVER) {
+            MenuItem rename = new MenuItem("Rename this server\u2026");
+            rename.setOnAction(event -> renameServer(server));
+            MenuItem manage = new MenuItem("Manage saved servers\u2026");
+            manage.setOnAction(event -> {
+                com.sparrowwallet.sparrow.preferences.ServerAliasDialog dialog =
+                        new com.sparrowwallet.sparrow.preferences.ServerAliasDialog(com.sparrowwallet.sparrow.net.ServerType.ELECTRUM_SERVER, false);
+                dialog.initOwner(serverLabel.getScene().getWindow());
+                dialog.showAndWait();
+                setConnState(connState);
+            });
+            menu.getItems().addAll(rename, manage, new SeparatorMenuItem());
+        }
+        MenuItem settings = new MenuItem("Server settings\u2026");
+        settings.setOnAction(event -> openPreferences(PreferenceGroup.SERVER));
+        menu.getItems().add(settings);
+        menu.show(serverLabel, javafx.geometry.Side.BOTTOM, 0, 4);
+    }
+
+    /** Names the server in use, in the saved servers and on the connection itself, without reconnecting */
+    private void renameServer(Server server) {
+        Dialog<ButtonType> dlg = new Dialog<>();
+        dlg.initOwner(serverLabel.getScene().getWindow());
+        WalletCreationFlow.styleWizardDialog(dlg, "SERVER", "Rename this server", server.getUrl());
+        TextField name = new TextField(server.getAlias() == null ? "" : server.getAlias());
+        name.setPromptText("A name for this server");
+        Label hint = new Label("Leave it empty to show the address instead.");
+        hint.getStyleClass().addAll("ag-read", "faint");
+        VBox content = new VBox(8, name, hint);
+        content.setPadding(new Insets(20));
+        ButtonType save = new ButtonType("Save", ButtonBar.ButtonData.OK_DONE);
+        dlg.getDialogPane().setContent(content);
+        dlg.getDialogPane().getButtonTypes().addAll(save, new ButtonType("Cancel", ButtonBar.ButtonData.CANCEL_CLOSE));
+        WalletCreationFlow.styleWizardButtons(dlg.getDialogPane());
+        dlg.getDialogPane().setPrefWidth(480);
+        javafx.application.Platform.runLater(name::requestFocus);
+        if(dlg.showAndWait().filter(answer -> answer == save).isEmpty()) {
+            return;
+        }
+        Server renamed = renamedServer(server, name.getText());
+        if(!Config.get().getRecentElectrumServers().contains(renamed)) {
+            Config.get().addRecentElectrumServer(renamed);
+        }
+        Config.get().setElectrumServerAlias(renamed);
+        setConnState(connState);
+    }
+
+    /** The same server under a new name; a blank name means none, so the address is shown */
+    static Server renamedServer(Server server, String name) {
+        String alias = name == null || name.isBlank() ? null : name.strip();
+        return new Server(server.getUrl(), alias);
+    }
+
     /** The connection pill: connected, connecting, online but not connected, or offline because the user chose it */
     static String pillText(Mode mode, ConnState state) {
         return switch(state) {
-            case CONNECTED -> "Tor \u00b7 connected";
+            case CONNECTED -> "Tor";
             case CONNECTING -> "Connecting\u2026";
             case DISCONNECTED -> wantsOnline(mode) ? "Online \u00b7 not connected" : "Offline";
         };
@@ -724,9 +827,11 @@ public class AshigaruMainController implements Initializable {
             verifySvc.setOnFailed(e -> {
                 Throwable ex = verifySvc.getException();
                 if (ex instanceof InvalidPasswordException) {
-                    showError("Wrong Password", "Incorrect password — wallet not deleted.");
+                    showError("Password not verified", "Incorrect password. The wallet was not deleted.");
                 } else {
-                    showError("Verification Failed", "Could not verify password: " + ex.getMessage());
+                    log.error("Could not verify the wallet password", ex);
+                    showError("Password not verified",
+                            "Could not verify the password, so the wallet was not deleted. See Tools → Logs for the details.");
                 }
             });
             verifySvc.start();
@@ -1119,12 +1224,24 @@ public class AshigaruMainController implements Initializable {
     }
 
     /**
-     * Launch the tour from the Tools view: leave Tools first (restoring the wallet or welcome
-     * view) so the coach-mark anchors are present, then run the tour.
+     * Launch the Getting started tour from the Tools view or the wallet's "New here?" link: leave Tools
+     * first (restoring the wallet or welcome view) so the coach-mark anchors are present, then run it.
      */
     public void startGuidedTour() {
         closeTool();
         startTour();
+    }
+
+    /**
+     * Run one topic from Tools → Guided Tour. Getting started keeps its welcome slides; every other topic
+     * goes straight to its coach-marks and, when it ends, comes back to the list of topics.
+     */
+    public void startTopic(GuidedTours.Topic topic) {
+        if (topic == GuidedTours.Topic.GETTING_STARTED) {
+            startGuidedTour();
+            return;
+        }
+        runTour(GuidedTours.steps(topic, this), null, () -> openTool(ToolsController.Tool.TOUR), topic.getTitle());
     }
 
     private void startTour() {
@@ -1135,20 +1252,19 @@ public class AshigaruMainController implements Initializable {
         }
 
         tourAwaitingWallet = false;
-        if (currentWalletController != null) {
+        if (hasWallet()) {
             // A wallet is already open — everything is on screen, so run it in one pass.
-            List<TourManager.TourStep> allSteps = new ArrayList<>(shellTourSteps());
-            allSteps.addAll(walletTourSteps());
-            runTour(allSteps, null, this::ensureWalletTourView);
+            runTour(GuidedTours.gettingStarted(this), null, this::ensureWalletTourView, null);
         } else {
             // No wallet yet — run the shell steps, then wait for the first wallet to continue.
-            runTour(shellTourSteps(), () -> tourAwaitingWallet = true, this::ensureWalletTourView);
+            runTour(GuidedTours.gettingStarted(this), () -> tourAwaitingWallet = true, this::ensureWalletTourView, null);
         }
     }
 
-    private void runTour(List<TourManager.TourStep> steps, Runnable onComplete, Runnable onExit) {
+    private void runTour(List<TourManager.TourStep> steps, Runnable onComplete, Runnable onExit, String topic) {
         Stage stage = AshigaruGui.get().getMainStage();
         TourManager manager = new TourManager(stage, steps, onComplete, onExit);
+        manager.setTopic(topic);
         // Defer until the modal dialog has fully closed and layout has settled,
         // so the popovers anchor to correctly positioned nodes.
         Platform.runLater(manager::start);
@@ -1171,55 +1287,51 @@ public class AshigaruMainController implements Initializable {
         }
     }
 
-    /** Intro steps — always present, even with no wallet open (sidebar + status bar). */
-    private List<TourManager.TourStep> shellTourSteps() {
-        List<TourManager.TourStep> steps = new ArrayList<>();
-        steps.add(new TourManager.TourStep("walletSelector", "Current wallet",
-                "Switch between your loaded wallets from this dropdown. It stays here at all times."));
-        if(noWalletBox.isVisible()) {
-            steps.add(new TourManager.TourStep("openWalletBtn", "Open a wallet",
-                    "Load an existing wallet file from disk."));
-            steps.add(new TourManager.TourStep("createWalletBtn", "New or restore",
-                    "Create a brand-new wallet, or restore one from an existing seed phrase. The tour continues automatically once you open your first wallet."));
-        } else {
-            //With a wallet open, Open and New / Restore live in the wallet menu with the other actions
-            steps.add(new TourManager.TourStep("walletMenuBtn", "Wallet actions",
-                    "Everything you can do to a wallet is in this menu: view its seed words, export or import labels, lock it, open another wallet, create or restore one, or delete it."));
+    // GuidedTours.Navigator: the screens a topic tour opens as it goes. Each is idempotent, so Back and
+    // Next can enter a step any number of times.
+
+    @Override
+    public void showWallet() {
+        if (contentPane.getUserData() instanceof PreferencesController) {
+            closePreferences();
+        } else if (contentPane.getUserData() instanceof ToolsController) {
+            closeTool();
         }
-        steps.add(new TourManager.TourStep("connectionLabel", "Connection & network",
-                "Your connection status. Click it to connect or disconnect, request a new Tor identity, restart Tor, or see who learns what. The server, block height and network sit beside it."));
-        return steps;
     }
 
-    /**
-     * Wallet-scoped steps, plus the Settings walk-through. Each wallet step re-establishes the
-     * wallet view on entry, and the Settings steps open the Settings screen in place, so Back/Next
-     * navigation stays correct across the Settings boundary.
-     */
-    private List<TourManager.TourStep> walletTourSteps() {
-        return List.of(
-                new TourManager.TourStep("accountButtonsBox", "Wallet accounts",
-                        "Your coins move down this line: Deposit, then Premix after a Tx0, then Postmix once mixed. Badbank holds Tx0 change, kept apart. Each account shows its balance; click one to open it.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("balanceLabel", "Your balance",
-                        "Your confirmed balance for the selected account, with its UTXO count and anything pending. The ring on the right shows how much of the whole wallet is private.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("receiveBtn", "Receive funds",
-                        "Generate a fresh receive address and QR code to fund your wallet.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("mixSelectedBtn", "Mixing",
-                        "Select coins and preview a Tx0, which splits them into equal outputs ready to mix. Start Mixing and Mix To, at the bottom, drive mixing from there.",
-                        this::ensureWalletTourView),
-                new TourManager.TourStep("generalPrefsBtn", "General settings",
-                        "This is Settings. Under General you'll find the fee-rates source, block explorer and notification options.",
-                        () -> ensureSettingsTourView(PreferenceGroup.GENERAL)),
-                new TourManager.TourStep("serverPrefsBtn", "Server settings",
-                        "Under Server you choose how Ashigaru connects to Bitcoin — your own node or a public Electrum server, over Tor.",
-                        () -> ensureSettingsTourView(PreferenceGroup.SERVER)),
-                new TourManager.TourStep("toolsBtn", "Replay anytime",
-                        "That's the tour! You can replay it whenever you like from Tools → Guided Tour.",
-                        this::ensureWalletTourView)
-        );
+    @Override
+    public void showSettings(PreferenceGroup group) {
+        ensureSettingsTourView(group);
+    }
+
+    @Override
+    public void showTool(ToolsController.Tool tool) {
+        openTool(tool);
+    }
+
+    @Override
+    public void showAccount(GuidedTours.Account account) {
+        showWallet();
+        ToggleButton button = switch (account) {
+            case DEPOSIT -> depositBtn;
+            case PREMIX -> premixBtn;
+            case POSTMIX -> postmixBtn;
+            case BADBANK -> badbankBtn;
+        };
+        if (button.isVisible() && button.isManaged() && !button.isSelected()) {
+            button.fire();
+        }
+    }
+
+    @Override
+    public boolean hasWallet() {
+        return !noWalletBox.isVisible();
+    }
+
+    @Override
+    public void startWalletCreation(WizardGuide.Kind guide) {
+        showWallet();
+        new WalletCreationFlow(AshigaruGui.get().getMainStage(), this).start(guide);
     }
 
     @FXML
@@ -1245,18 +1357,28 @@ public class AshigaruMainController implements Initializable {
             VBox wrapper = new VBox(pageHeader, toolsPanel);
 
             contentPane.setCenter(wrapper);
+            toolsScreen = wrapper;
             contentPane.setUserData(loader.getController());
         } catch(IOException e) {
-            log.error("Error opening tools", e);
-            showError("Error", "Could not open tools: " + e.getMessage());
+            log.error("Could not open the tools panel", e);
+            showError("Tools didn't open", "Could not open the tools panel. See Tools → Logs for the details.");
         }
     }
 
     /** Opens Tools on Swaps, after a Badbank coin was chosen to swap */
     public void openSwapTool() {
-        onTools();
-        if(contentPane.getUserData() instanceof ToolsController tools) {
-            tools.showSwaps();
+        openTool(ToolsController.Tool.SWAPS);
+    }
+
+    /** Opens Tools on the given tool, or switches to it when Tools is already showing */
+    public void openTool(ToolsController.Tool tool) {
+        //Open unless the Tools panel is the one on screen: what the content pane says about itself is not enough
+        if(!(contentPane.getUserData() instanceof ToolsController) || toolsScreen == null || contentPane.getCenter() != toolsScreen) {
+            maybeReconnectOnLeavingPrefs();
+            onTools();
+        }
+        if(contentPane.getUserData() instanceof ToolsController tools && tools.selected() != tool) {
+            tools.show(tool);
         }
     }
 
@@ -1268,6 +1390,13 @@ public class AshigaruMainController implements Initializable {
         closeTool();
         if(badbankBtn.isVisible() && badbankBtn.isManaged() && !badbankBtn.isSelected()) {
             badbankBtn.fire();
+        }
+    }
+
+    /** Shows the open wallet's Premix account, as its sidebar button does: where a Tx0's new coins arrive */
+    public void openPremix() {
+        if(premixBtn.isVisible() && premixBtn.isManaged() && !premixBtn.isSelected()) {
+            premixBtn.fire();
         }
     }
 
@@ -1283,7 +1412,12 @@ public class AshigaruMainController implements Initializable {
 
     @FXML
     private void onPreferences() {
-        walletSelector.getSelectionModel().clearSelection();
+        openPreferences(PreferenceGroup.GENERAL);
+    }
+
+    /** Opens Settings on the given tab */
+    public void openPreferences(PreferenceGroup group) {
+        //The sidebar stays as it is (the open wallet and its accounts), as it does for Tools
         try {
             FXMLLoader loader = new FXMLLoader(AppServices.class.getResource("preferences/preferences.fxml"));
             Node prefsPanel = loader.load();
@@ -1291,7 +1425,7 @@ public class AshigaruMainController implements Initializable {
             PreferencesController prefsController = loader.getController();
             prefsController.initializeView(Config.get());
             prefsController.reconnectOnClosingProperty().set(AppServices.isConnecting() || AppServices.isConnected());
-            prefsController.selectGroup(PreferenceGroup.GENERAL);
+            prefsController.selectGroup(group);
 
             Button backBtn = new Button("Back");
             backBtn.setOnAction(e -> closePreferences());
@@ -1311,8 +1445,8 @@ public class AshigaruMainController implements Initializable {
             contentPane.setCenter(wrapper);
             contentPane.setUserData(prefsController);
         } catch (IOException e) {
-            log.error("Error loading preferences panel", e);
-            showError("Error", "Could not load preferences: " + e.getMessage());
+            log.error("Could not load the preferences panel", e);
+            showError("Settings didn't open", "Could not open settings. See Tools → Logs for the details.");
         }
     }
 
@@ -1333,7 +1467,9 @@ public class AshigaruMainController implements Initializable {
                             item -> walletSelector.getSelectionModel().select(item),
                             this::showWelcome);
         } else {
+            //The selection was left alone on the way in, so choosing it again would not repaint
             walletSelector.getSelectionModel().select(PLACEHOLDER);
+            showWelcome();
         }
     }
 

@@ -72,6 +72,9 @@ public class AshigaruWalletController implements Initializable {
     @FXML private ToggleButton whirlpoolViewBtn;
     @FXML private WhirlpoolView whirlpoolView;
     @FXML private Label heroEyebrow;
+    /** What the ring's "private" counts, for its tooltips */
+    static final String PRIVATE_MEANS = "Private: mixed coins in Postmix. Change left over from spending mixed coins is linked to that spend, "
+            + "so it counts as unmixed, and Private can be less than Postmix's balance.";
     @FXML private Label privacyTotalLabel;
     @FXML private Label privacyPercentLabel;
     @FXML private StackPane donutPane;
@@ -90,7 +93,10 @@ public class AshigaruWalletController implements Initializable {
 
     private WalletForm currentWalletForm;   // master wallet form
     private WalletForm activeAccountForm;   // currently shown account form
-    private boolean activeAccountSyncing;   // true while the active account's history is refreshing
+    private boolean activeAccountSyncing;
+    //A Refresh empties the wallet's history before fetching it again. Until the fetch ends, the view keeps what it showed rather than
+    //drawing the empty wallet: zero balances and the first-run cards for a few seconds read as coins gone.
+    private boolean refreshPending;   // true while the active account's history is refreshing
 
     private final ObservableList<UtxoRow> utxoRows = FXCollections.observableArrayList();
     private final ObservableList<TxnRow> txnRows   = FXCollections.observableArrayList();
@@ -146,10 +152,17 @@ public class AshigaruWalletController implements Initializable {
             legendValues[i].getStyleClass().add("legend-value");
             GridPane.setHgrow(name, Priority.ALWAYS);
             privacyLegend.addRow(i, swatch, name, legendValues[i]);
+            if(i == 0) {
+                Tooltip.install(name, new Tooltip(PRIVATE_MEANS));
+            }
         }
+        //"Private" matched no balance a tester could see: it is mixed coins only, so say so where it is shown
+        Tooltip.install(donutPane, new Tooltip(PRIVATE_MEANS));
         Icons.set(receiveBtn, FontAwesome5.Glyph.ARROW_DOWN);
         Icons.set(swapBtn, FontAwesome5.Glyph.EXCHANGE_ALT);
         Icons.set(refreshBtn, FontAwesome5.Glyph.SYNC_ALT);
+        refreshBtn.setTooltip(new Tooltip("Downloads this account's history again, and Deposit's, searching " + String.format(java.util.Locale.ROOT, "%,d", REFRESH_GAP_LIMIT)
+                + " unused addresses past the last one used. Over Tor this can take a few minutes."));
         badbankIcon.setGraphic(Icons.of(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13));
         coordinatorIcon.setGraphic(Icons.of(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13));
 
@@ -336,11 +349,15 @@ public class AshigaruWalletController implements Initializable {
         boolean isBadbank = wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_BADBANK;
         badbankInfoBar.setVisible(isBadbank);
         badbankInfoBar.setManaged(isBadbank);
+        boolean isPostmix = wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX;
         boolean canSwap = isBadbank && SwapService.get().isEnabled();
-        swapBtn.setVisible(canSwap);
-        swapBtn.setManaged(canSwap);
+        //Postmix change can be swapped too, one whole coin at a time; mixed coins never
+        boolean showSwap = (isBadbank || isPostmix) && SwapService.get().isEnabled();
+        swapBtn.setVisible(showSwap);
+        swapBtn.setManaged(showSwap);
         //With swaps on, the bar points at the way out of Badbank that is on this screen
-        badbankInfoLabel.setText("This is change from your Tx0. It is tied to the coins you deposited, so it is kept apart from Postmix. "
+        badbankInfoLabel.setText("This is change from your Tx0. It is not private: it is tied to the coins you deposited, so it is kept apart from Postmix. "
+                + "Never spend it together with other coins, least of all mixed ones: that ties them back to you. "
                 + (canSwap ? "Tick one coin and choose Swap to XMR, or mix it in a smaller pool, before you spend it."
                            : "Mix it in a smaller pool, or swap it to XMR, before you spend it."));
         updateSwapButton();
@@ -365,7 +382,7 @@ public class AshigaruWalletController implements Initializable {
     // Rebinds the mix button's start/stop/mixing listener to the given wallet's Whirlpool
     // engine, so button text recovers on its own after a start/stop transition (including one
     // that produces no eligible-to-mix UTXOs, or a failed start) instead of staying stuck on
-    // "Starting..."/"Stopping..." until some unrelated event happens to call configureMixButtons.
+    // "Starting…"/"Stopping…" until some unrelated event happens to call configureMixButtons.
     private void bindWhirlpoolState(Wallet wallet) {
         rebindWhirlpoolState(AppServices.getWhirlpoolServices().getWhirlpool(wallet));
     }
@@ -510,7 +527,7 @@ public class AshigaruWalletController implements Initializable {
 
             boolean isMixing = isMixing(wallet);
             startMixBtn.setText(isMixing ? "Stop Mixing" : "Start Mixing");
-            startMixBtn.setDisable(!AppServices.onlineProperty().get());
+            updateStartMixButton(wallet, isMixing);
 
             // Postmix also shows Mix To and Mix Selected
             if (wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX) {
@@ -535,6 +552,42 @@ public class AshigaruWalletController implements Initializable {
         updateActionButtons();
     }
 
+    /**
+     * Start/Stop Mixing needs coins in this account to mix: any coin in Premix, a mixed coin in Postmix. No selection is needed, as the
+     * engine mixes the whole account. With nothing to mix the button is off either way, and its tooltip says whether Whirlpool is on.
+     */
+    private void updateStartMixButton(Wallet wallet, boolean isMixing) {
+        boolean postmix = wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX;
+        boolean hasCoins = postmix
+                ? utxoRows.stream().anyMatch(r -> WalletPrivacy.isMixedCoin(wallet, r.utxoEntry.getNode()))
+                : !utxoRows.isEmpty();
+        startMixBtn.setDisable(startMixDisabled(AppServices.onlineProperty().get(), activeAccountSyncing, isMixing, hasCoins));
+        String why = startMixDisabledReason(AppServices.onlineProperty().get(), activeAccountSyncing, isMixing, hasCoins, postmix);
+        startMixBtn.setTooltip(why == null ? null : new javafx.scene.control.Tooltip(why));
+    }
+
+    static boolean startMixDisabled(boolean online, boolean syncing, boolean mixing, boolean hasCoins) {
+        return startMixDisabledReason(online, syncing, mixing, hasCoins, false) != null;
+    }
+
+    static String startMixDisabledReason(boolean online, boolean syncing, boolean mixing, boolean hasCoins, boolean postmix) {
+        if(!online) {
+            return "Connect to start mixing.";
+        }
+        if(syncing) {
+            return "Wait for the wallet to finish syncing.";
+        }
+        if(!hasCoins) {
+            //Whirlpool may already be running (it starts on its own once connected): with nothing here to mix, there is nothing to
+            //start or stop from this account, so say what it is doing instead
+            if(mixing) {
+                return postmix ? "Whirlpool is on and will remix mixed coins as they arrive in Postmix." : "Whirlpool is on and will mix coins as they arrive in Premix.";
+            }
+            return postmix ? "No mixed coins in Postmix yet." : "No coins in Premix to mix yet.";
+        }
+        return null;
+    }
+
     private boolean isMixing(Wallet wallet) {
         Whirlpool wp = AppServices.getWhirlpoolServices().getWhirlpool(wallet);
         return wp != null && wp.isMixing();
@@ -553,7 +606,7 @@ public class AshigaruWalletController implements Initializable {
                 mixToBtn.setText("⚠ Mix-to wallet not open");
             }
         } else {
-            mixToBtn.setText("Mix To...");
+            mixToBtn.setText("Mix To…");
         }
     }
 
@@ -637,12 +690,35 @@ public class AshigaruWalletController implements Initializable {
         updateSwapButton();
     }
 
-    //Swap to XMR takes exactly one Badbank coin: the whole coin is swapped, with no change
+    //Swap to XMR takes exactly one coin: the whole coin is swapped, with no change. From Postmix only change qualifies.
     private void updateSwapButton() {
-        long selected = utxoRows.stream().filter(r -> r.selected.get()).count();
-        swapBtn.setDisable(selected != 1);
-        swapBtn.setTooltip(new Tooltip(selected == 1 ? "Swap this whole coin for XMR"
-                : "Tick one coin to swap it for XMR. The whole coin is swapped, with no change."));
+        List<UtxoRow> selected = utxoRows.stream().filter(r -> r.selected.get()).toList();
+        String refusal = selected.size() == 1 ? swapRefusal(selected.get(0)) : null;
+        swapBtn.setDisable(selected.size() != 1 || refusal != null);
+        String tooltip;
+        if(selected.size() != 1) {
+            tooltip = isPostmixView() ? "Tick one Postmix change coin to swap it for XMR. The whole coin is swapped, with no change."
+                    : "Tick one coin to swap it for XMR. The whole coin is swapped, with no change.";
+        } else if(refusal != null) {
+            tooltip = refusal;
+        } else {
+            tooltip = isPostmixView() ? com.sparrowwallet.sparrow.swap.SwapCopy.POSTMIX_CHANGE_COIN : "Swap this whole coin for XMR";
+        }
+        swapBtn.setTooltip(new Tooltip(tooltip));
+    }
+
+    private boolean isPostmixView() {
+        return activeAccountForm != null && activeAccountForm.getWallet().getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX;
+    }
+
+    /** Why this coin can't be swapped, or null when it can: in Postmix, only change from the user's own spend */
+    private String swapRefusal(UtxoRow row) {
+        if(!isPostmixView() || row.utxoEntry == null) {
+            return null;
+        }
+        com.sparrowwallet.sparrow.swap.PostmixChangeRule.Refusal refusal = com.sparrowwallet.sparrow.swap.PostmixChangeRule.check(
+                activeAccountForm.getWallet(), row.utxoEntry.getHashIndex(), row.utxoEntry.getNode());
+        return refusal == null ? null : refusal.getMessage();
     }
 
     // -------------------------------------------------------------------------
@@ -663,7 +739,10 @@ public class AshigaruWalletController implements Initializable {
         if(show) {
             //A named stage, not "step 3 of 10": a count reads as nearly finished however long the waits ahead are
             String milestone = com.sparrowwallet.sparrow.swap.SwapDashboard.milestone(status.step());
-            swapBannerLabel.setText("Swap to XMR in progress: " + (milestone != null ? milestone + ", " : "") + status.step().getTitle().toLowerCase(java.util.Locale.ROOT) + ".");
+            com.sparrowwallet.sparrow.swap.SwapDetails details = service.getDetails(service.getCurrentSwapId());
+            String title = com.sparrowwallet.sparrow.swap.SwapCopy.forSource(status.step().getTitle(),
+                    details == null ? com.sparrowwallet.sparrow.swap.SwapSource.BADBANK : details.source());
+            swapBannerLabel.setText("Swap to XMR in progress: " + (milestone != null ? milestone + ", " : "") + title.toLowerCase(java.util.Locale.ROOT) + ".");
         }
     }
 
@@ -678,8 +757,13 @@ public class AshigaruWalletController implements Initializable {
         if(currentWalletForm == null || activeAccountForm == null || selected.size() != 1) {
             return;
         }
-        SwapService.get().chooseCoin(currentWalletForm.getWallet().getMasterName(), activeAccountForm.getWallet(),
-                selected.get(0).utxoEntry.getHashIndex());
+        try {
+            SwapService.get().chooseCoin(currentWalletForm.getWallet().getMasterName(), activeAccountForm.getWallet(),
+                    selected.get(0).utxoEntry.getHashIndex());
+        } catch(IllegalArgumentException e) {
+            AppServices.showAlertDialog("This coin can't be swapped", e.getMessage(), Alert.AlertType.INFORMATION);
+            return;
+        }
         AshigaruGui.get().getMainController().openSwapTool();
     }
 
@@ -762,7 +846,7 @@ public class AshigaruWalletController implements Initializable {
 
     private void startMixing(Wallet wallet) {
         startMixBtn.setDisable(true);
-        startMixBtn.setText("Starting...");
+        startMixBtn.setText("Starting…");
         Platform.runLater(() -> {
             wallet.getMasterMixConfig().setMixOnStartup(Boolean.TRUE);
             EventManager.get().post(new WalletMasterMixConfigChangedEvent(wallet));
@@ -770,12 +854,15 @@ public class AshigaruWalletController implements Initializable {
             Whirlpool wp = AppServices.getWhirlpoolServices().getWhirlpool(wallet);
             if (wp != null && !wp.isStarted() && AppServices.isConnected()) {
                 AppServices.getWhirlpoolServices().startWhirlpool(wallet, wp, true);
+            } else if (activeAccountForm != null) {
+                //Nothing was started, so no engine state will change to put the button right: do it here, not leave it on "Starting…"
+                configureMixButtons(activeAccountForm.getWallet());
             }
         });
     }
 
     private void stopMixing(Wallet wallet) {
-        startMixBtn.setText("Stopping...");
+        startMixBtn.setText("Stopping…");
         Platform.runLater(() -> {
             wallet.getMasterMixConfig().setMixOnStartup(Boolean.FALSE);
             EventManager.get().post(new WalletMasterMixConfigChangedEvent(wallet));
@@ -824,28 +911,35 @@ public class AshigaruWalletController implements Initializable {
         if (!AppServices.isConnected()) {
             AppServices.showAlertDialog("Not connected yet",
                     "Ashigaru isn't connected to a server yet. Mixing will be available once the "
-                            + "connection is established — please try again in a moment.",
+                            + "connection is established. Try again in a moment.",
                     Alert.AlertType.INFORMATION);
             return;
         }
         if (activeAccountSyncing) {
             AppServices.showAlertDialog("Still syncing",
-                    "Your wallet is still syncing to the latest block. Please wait until syncing "
+                    "Your wallet is still syncing to the latest block. Wait until syncing "
                             + "finishes, then try mixing again.",
                     Alert.AlertType.INFORMATION);
             return;
         }
 
         Wallet activeWallet = activeAccountForm.getWallet();
+        //A swap refund came back from a failed swap: Whirlpool never takes it, neither by Tx0 nor by remix
+        if (selectedEntries.stream().anyMatch(entry -> com.sparrowwallet.sparrow.swap.SwapRefunds.isRefundNode(entry.getNode()))) {
+            AppServices.showAlertDialog("A swap refund can't be mixed",
+                    "One of the ticked coins came back from a swap that did not complete. Swap refunds are never mixed. Untick it and try again.",
+                    Alert.AlertType.INFORMATION);
+            return;
+        }
         if (!forceTx0 && activeWallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX) {
             Whirlpool wp = AppServices.getWhirlpoolServices().getWhirlpool(activeAccountForm.getMasterWalletId());
             if (wp == null) {
-                AppServices.showErrorDialog("Mix error", "Whirlpool service not available for this wallet");
+                AppServices.showErrorDialog("Mixing unavailable", "The mixing service is not available for this wallet.");
                 return;
             }
             if (!wp.isStarted()) {
                 AppServices.showAlertDialog("Mixing is starting up",
-                        "The mixing service is still starting up for this wallet. Please try again "
+                        "The mixing service is still starting up for this wallet. Try again "
                                 + "in a moment.",
                         Alert.AlertType.INFORMATION);
                 return;
@@ -861,9 +955,9 @@ public class AshigaruWalletController implements Initializable {
             }
             log.info("Queued " + queued + " of " + selectedEntries.size() + " Postmix UTXO(s) for remix");
             if (queued == 0) {
-                AppServices.showErrorDialog("Could not queue remix",
-                        "None of the selected UTXOs could be queued for remixing. See the log file "
-                                + "(Help menu) for details.");
+                AppServices.showErrorDialog("Remix not queued",
+                        "None of the selected UTXOs could be queued for remixing. See Tools → Logs "
+                                + "for the details.");
             } else {
                 AppServices.showSuccessDialog("Remix queued",
                         "Queued " + queued + " UTXO" + (queued == 1 ? "" : "s") + " for remix. They'll "
@@ -877,11 +971,9 @@ public class AshigaruWalletController implements Initializable {
             // ensures the Premix account first; on success it returns the Tx0 txid.
             Sha256Hash txid = AshigaruTx0Controller.show(
                     activeAccountForm.getMasterWalletId(), activeAccountForm, selectedEntries);
-            if (txid != null && accountTabs != null) {
-                accountTabs.getTabs().stream()
-                        .filter(t -> "Premix".equals(t.getText()))
-                        .findFirst()
-                        .ifPresent(t -> accountTabs.getSelectionModel().select(t));
+            if (txid != null) {
+                //The Tx0's coins are in Premix: go there, as the sidebar does
+                AshigaruGui.get().getMainController().openPremix();
             }
         } catch (Exception e) {
             log.error("Error in Mix Selected", e);
@@ -897,11 +989,21 @@ public class AshigaruWalletController implements Initializable {
 
     @FXML
     private void onRefresh() {
+        //Offline, history would be wiped and never fetched again
+        if (!AppServices.isConnected()) return;
+        //Set before the history is cleared: the cleared event is delivered as it is posted
+        refreshPending = activeAccountForm != null;
         refreshForm(currentWalletForm);
         if (activeAccountForm != null && activeAccountForm != currentWalletForm) {
             refreshForm(activeAccountForm);
         }
     }
+
+    /**
+     * How far past the last used address Refresh searches, on each chain of each account it refreshes. Only that
+     * fetch searches this far: the wallet's saved gap limit, and every other sync, are left as they are.
+     */
+    static final int REFRESH_GAP_LIMIT = 1000;
 
     private void refreshForm(WalletForm walletForm) {
         if (walletForm == null) return;
@@ -909,7 +1011,7 @@ public class AshigaruWalletController implements Initializable {
         Wallet pastWallet = wallet.copy();
         wallet.clearHistory();
         AppServices.clearTransactionHistoryCache(wallet);
-        EventManager.get().post(new WalletHistoryClearedEvent(wallet, pastWallet, walletForm.getWalletId()));
+        EventManager.get().post(new WalletHistoryClearedEvent(wallet, pastWallet, walletForm.getWalletId(), REFRESH_GAP_LIMIT));
     }
 
     // -------------------------------------------------------------------------
@@ -918,6 +1020,7 @@ public class AshigaruWalletController implements Initializable {
 
     @Subscribe
     public void walletNodesChanged(WalletNodesChangedEvent event) {
+        if (refreshPending) return;
         if (activeAccountForm != null && event.getWallet().equals(activeAccountForm.getWallet())) {
             Platform.runLater(this::refreshAccountView);
         }
@@ -925,6 +1028,7 @@ public class AshigaruWalletController implements Initializable {
 
     @Subscribe
     public void walletHistoryChanged(WalletHistoryChangedEvent event) {
+        if (refreshPending) return;
         if (activeAccountForm != null && event.getWallet().equals(activeAccountForm.getWallet())) {
             Platform.runLater(() -> {
                 activeAccountForm.getWalletUtxosEntry().updateUtxos();
@@ -953,11 +1057,12 @@ public class AshigaruWalletController implements Initializable {
     public void walletHistoryFinished(WalletHistoryFinishedEvent event) {
         if (activeAccountForm != null && event.getWallet().equals(activeAccountForm.getWallet())) {
             activeAccountSyncing = false;
+            //The fetch has filled the wallet again (or failed): from here the view follows it as usual
+            refreshPending = false;
             Platform.runLater(() -> {
                 refreshBtn.setDisable(false);
                 refreshBtn.setText("Refresh");
                 setSyncingBarVisible(false);
-                startMixBtn.setDisable(false);
                 // Re-enable Mix Selected based on the current selection.
                 mixSelectedBtn.setDisable(utxoRows.stream().noneMatch(r -> r.selected.get()));
                 // Always refresh the view when a sync finishes — ensures UTXOs are shown
@@ -1071,8 +1176,9 @@ public class AshigaruWalletController implements Initializable {
     // Helpers
     // -------------------------------------------------------------------------
 
-    static CopyButton makeCopyButton(String textToCopy) {
+    static CopyButton makeCopyButton(String textToCopy, String tooltipText) {
         CopyButton btn = new CopyButton();
+        btn.setTooltipText(tooltipText);
         btn.setOnAction(e -> btn.copy(textToCopy));
         return btn;
     }

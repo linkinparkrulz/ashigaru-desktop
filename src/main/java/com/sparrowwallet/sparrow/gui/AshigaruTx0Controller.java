@@ -71,6 +71,7 @@ public class AshigaruTx0Controller implements Initializable {
     @FXML private Label stepSigning;
     @FXML private Label stepBroadcasting;
     @FXML private Label stepComplete;
+    private javafx.animation.RotateTransition broadcastSpin;
 
     // Set by show() before the dialog is displayed
     private String walletId;
@@ -99,7 +100,11 @@ public class AshigaruTx0Controller implements Initializable {
 
         try {
             broadcastGif.setImage(new Image(getClass().getResourceAsStream(
-                    "/image/Ashigaru_Whirlpool_Logo_GIF_White_On_Transparent.gif")));
+                    "/image/Ashigaru_Whirlpool_Logo_White.png"), 96, 96, true, true));
+            broadcastSpin = new javafx.animation.RotateTransition(Duration.seconds(2.5), broadcastGif);
+            broadcastSpin.setByAngle(360);
+            broadcastSpin.setInterpolator(javafx.animation.Interpolator.LINEAR);
+            broadcastSpin.setCycleCount(javafx.animation.Animation.INDEFINITE);
         } catch (Exception e) {
             log.warn("Could not load broadcast animation", e);
         }
@@ -170,10 +175,10 @@ public class AshigaruTx0Controller implements Initializable {
         svc.setOnFailed(e -> {
             Throwable ex = e.getSource().getException();
             while (ex.getCause() != null) ex = ex.getCause();
-            String msg = ex.getMessage();
+            log.warn("Could not reach the Whirlpool coordinator", ex);
             Platform.runLater(() -> {
                 var result = AppServices.showWarningDialog(
-                        "Error fetching pools", "Could not reach Whirlpool coordinator. Try again?\n" + msg,
+                        "Pools not fetched", "Could not reach the Whirlpool coordinator. Try again?",
                         ButtonType.CANCEL, ButtonType.OK);
                 if (result.isPresent() && result.get() == ButtonType.OK) {
                     fetchPools(true);
@@ -238,20 +243,20 @@ public class AshigaruTx0Controller implements Initializable {
         previewSvc.setOnFailed(e -> {
             Throwable ex = e.getSource().getException();
             while (ex.getCause() != null) ex = ex.getCause();
-            String msg = ex.getMessage();
-            Platform.runLater(() ->
-                    AppServices.showErrorDialog("Error fetching Tx0 preview", msg));
+            log.warn("Could not calculate the Tx0 preview", ex);
+            Platform.runLater(() -> AppServices.showErrorDialog("Tx0 preview not calculated",
+                    "Could not calculate the Tx0 preview. See Tools → Logs for the details."));
         });
         previewSvc.start();
     }
 
     private void setPreviewCalculating() {
         flow.clear("Calculating\u2026");
-        premixOutputsValue.setText("Calculating...");
-        amountToWhirlpoolValue.setText("Calculating...");
-        unmixedChangeValue.setText("Calculating...");
-        minerFeeValue.setText("Calculating...");
-        totalFeesValue.setText("Calculating...");
+        premixOutputsValue.setText("Calculating…");
+        amountToWhirlpoolValue.setText("Calculating…");
+        unmixedChangeValue.setText("Calculating…");
+        minerFeeValue.setText("Calculating…");
+        totalFeesValue.setText("Calculating…");
         broadcastBtn.setDisable(true);
         selectedPool = null;
     }
@@ -327,6 +332,9 @@ public class AshigaruTx0Controller implements Initializable {
         toBroadcasting.play();
 
         svc.setOnSucceeded(e -> {
+            if (broadcastSpin != null) {
+                broadcastSpin.stop();
+            }
             Sha256Hash txid = svc.getValue();
             markStep(stepBroadcasting, "Broadcasting");
             markStep(stepComplete, "Complete");
@@ -341,9 +349,10 @@ public class AshigaruTx0Controller implements Initializable {
         svc.setOnFailed(e -> {
             Throwable ex = e.getSource().getException();
             while (ex != null && ex.getCause() != null) ex = ex.getCause();
-            String msg = ex != null ? ex.getMessage() : "Unknown error";
+            log.error("Could not broadcast Transaction Zero", ex);
             hideOverlay();
-            AppServices.showErrorDialog("Error broadcasting Transaction Zero", msg);
+            AppServices.showErrorDialog("Transaction Zero not broadcast",
+                    "The transaction was not sent. See Tools → Logs for the details.");
         });
         svc.start();
     }
@@ -353,6 +362,9 @@ public class AshigaruTx0Controller implements Initializable {
         formBox.setManaged(false);
         broadcastOverlay.setVisible(true);
         broadcastOverlay.setManaged(true);
+        if (broadcastSpin != null) {
+            broadcastSpin.play();
+        }
         setButtonsShown(false);
         resetSteps();
         markStep(stepSigning, "Signing");
@@ -360,6 +372,9 @@ public class AshigaruTx0Controller implements Initializable {
     }
 
     private void hideOverlay() {
+        if (broadcastSpin != null) {
+            broadcastSpin.stop();
+        }
         broadcastOverlay.setVisible(false);
         broadcastOverlay.setManaged(false);
         formBox.setVisible(true);
@@ -402,7 +417,7 @@ public class AshigaruTx0Controller implements Initializable {
     record DisplayPool(Pool pool) {
         @Override
         public String toString() {
-            if (pool == null) return "Fetching pools...";
+            if (pool == null) return "Fetching pools…";
             UnitFormat fmt = Config.get().getUnitFormat() == null ? UnitFormat.DOT : Config.get().getUnitFormat();
             return fmt.formatBtcValue(pool.getDenomination()) + " BTC";
         }

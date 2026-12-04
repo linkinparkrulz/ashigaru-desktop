@@ -7,7 +7,6 @@ import com.sparrowwallet.drongo.wallet.*;
 import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.EventManager;
 import com.sparrowwallet.sparrow.WalletTabData;
-import com.sparrowwallet.sparrow.control.WalletIcon;
 import com.sparrowwallet.sparrow.event.*;
 import com.sparrowwallet.sparrow.io.ImageUtils;
 import com.sparrowwallet.sparrow.io.StorageException;
@@ -151,15 +150,21 @@ public class WalletForm {
     }
 
     public void refreshHistory(Integer blockHeight, List<Wallet> filterToWallets, Set<WalletNode> nodes) {
+        refreshHistory(blockHeight, filterToWallets, nodes, null);
+    }
+
+    /** @param scanGapLimit searches this far past the last used address, for this fetch only; null for the wallet's own gap limit */
+    public void refreshHistory(Integer blockHeight, List<Wallet> filterToWallets, Set<WalletNode> nodes, Integer scanGapLimit) {
         Wallet previousWallet = wallet.copy();
         if(wallet.isValid() && AppServices.isConnected()) {
             if(log.isDebugEnabled()) {
-                log.debug(nodes == null ? wallet.getFullName() + " refreshing full wallet history" : wallet.getFullName() + " requesting node wallet history for " + nodeRangesToString(nodes));
+                log.debug(nodes == null ? wallet.getFullName() + " refreshing full wallet history" + (scanGapLimit == null ? "" : " to a gap limit of " + scanGapLimit)
+                        : wallet.getFullName() + " requesting node wallet history for " + nodeRangesToString(nodes));
             }
 
             Set<WalletNode> walletTransactionNodes = getWalletTransactionNodes(nodes);
             if(!wallet.isNested() && (walletTransactionNodes == null || !walletTransactionNodes.isEmpty())) {
-                ElectrumServer.TransactionHistoryService historyService = new ElectrumServer.TransactionHistoryService(wallet, filterToWallets, walletTransactionNodes);
+                ElectrumServer.TransactionHistoryService historyService = new ElectrumServer.TransactionHistoryService(wallet, filterToWallets, walletTransactionNodes, scanGapLimit);
                 historyService.setOnSucceeded(workerStateEvent -> {
                     if(historyService.getValue()) {
                         EventManager.get().post(new WalletHistoryFinishedEvent(wallet));
@@ -428,7 +433,7 @@ public class WalletForm {
 
             //Clear the cache - we will need to fetch everything again
             AppServices.clearTransactionHistoryCache(wallet);
-            refreshHistory(AppServices.getCurrentBlockHeight());
+            refreshHistory(AppServices.getCurrentBlockHeight(), null, null, event.getScanGapLimit());
         }
     }
 
@@ -711,7 +716,7 @@ public class WalletForm {
         if(wallet.isMasterWallet() && wallet.hasPaymentCode() && event.getPaymentCode().equals(wallet.getPaymentCode())) {
             WalletConfig walletConfig = wallet.getMasterWalletConfig();
             if(!walletConfig.isUserIcon()) {
-                byte[] iconData = ImageUtils.resize(event.getImage(), WalletIcon.SAVE_WIDTH, WalletIcon.SAVE_HEIGHT);
+                byte[] iconData = ImageUtils.resize(event.getImage(), 24, 24);
                 if(walletConfig.getIconData() == null || !Arrays.equals(walletConfig.getIconData(), iconData)) {
                     walletConfig.setIconData(iconData, false);
                     EventManager.get().post(new WalletConfigChangedEvent(wallet));

@@ -60,4 +60,28 @@ public final class SampleWallets {
         node.updateTransactionOutputs(wallet, Set.of(coin));
         return coin;
     }
+
+    /**
+     * Spends {@code spent}, a coin of the wallet, paying {@code paymentSats} away and the rest less the fee back to the wallet's change chain at
+     * {@code changeIndex}, the way a server's answer would record it. Returns the change coin.
+     */
+    public static BlockTransactionHashIndex spendWithChange(Wallet wallet, BlockTransactionHashIndex spent, long paymentSats, long changeSats, int changeIndex,
+                                                          int height, Date date) {
+        WalletNode purpose = wallet.getNode(KeyPurpose.CHANGE);
+        purpose.fillToIndex(wallet, changeIndex + 5);
+        WalletNode node = purpose.getChildren().stream().filter(child -> child.getIndex() == changeIndex).findFirst().orElseThrow();
+
+        Transaction tx = new Transaction();
+        tx.addInput(spent.getHash(), spent.getIndex(), new com.sparrowwallet.drongo.protocol.Script(new byte[0]));
+        tx.addOutput(paymentSats, new ECKey());
+        tx.addOutput(changeSats, node.getAddress());
+        Sha256Hash txid = tx.getTxId();
+        long fee = spent.getValue() - paymentSats - changeSats;
+        wallet.updateTransactions(Map.of(txid, new BlockTransaction(txid, height, date, fee, tx)));
+
+        BlockTransactionHashIndex coin = new BlockTransactionHashIndex(txid, height, date, fee, 1, changeSats);
+        node.updateTransactionOutputs(wallet, Set.of(coin));
+        spent.setSpentBy(new BlockTransactionHashIndex(txid, height, date, fee, 0, spent.getValue()));
+        return coin;
+    }
 }

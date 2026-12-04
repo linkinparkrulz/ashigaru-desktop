@@ -115,15 +115,22 @@ public class AshigaruGui extends Application {
         // Set app icon (window + macOS Dock). Use the padded variant: the full-bleed circle logo
         // touches the canvas edges, so the OS renders it larger than neighbouring dock icons (which
         // follow the ~80% content / transparent-margin convention). Dock_ has that safe-area margin.
+        // macOS icons are rounded squares, so there the square logo in that shape is used, as in the app bundle.
+        String iconResource = System.getProperty("os.name", "").startsWith("Mac")
+                ? "/image/Ashigaru_Terminal_Logo_Mac.png" : "/image/Ashigaru_Terminal_Logo_Dock.png";
         try {
-            Image icon = new Image(getClass().getResourceAsStream("/image/Ashigaru_Terminal_Logo_Dock.png"));
+            Image icon = new Image(getClass().getResourceAsStream(iconResource));
             stage.getIcons().add(icon);
             try {
                 if (java.awt.Taskbar.isTaskbarSupported()) {
                     java.awt.Taskbar taskbar = java.awt.Taskbar.getTaskbar();
                     if (taskbar.isSupported(java.awt.Taskbar.Feature.ICON_IMAGE)) {
-                        java.awt.image.BufferedImage awtIcon = javafx.embed.swing.SwingFXUtils.fromFXImage(icon, null);
-                        taskbar.setIconImage(awtIcon);
+                        try (java.io.InputStream iconStream = getClass().getResourceAsStream(iconResource)) {
+                            if (iconStream != null) {
+                                java.awt.image.BufferedImage awtIcon = javax.imageio.ImageIO.read(iconStream);
+                                taskbar.setIconImage(awtIcon);
+                            }
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -136,36 +143,45 @@ public class AshigaruGui extends Application {
         // Show splash and hold main window until connected (or timeout)
         Stage splashStage = showSplash();
         AtomicBoolean shown = new AtomicBoolean(false);
+        AshigaruSplashController splashCtrl = splashStage != null && splashStage.getUserData() instanceof AshigaruSplashController ctrl ? ctrl : null;
 
-        Runnable revealMain = () -> {
+        Runnable showMain = () -> {
             if (shown.compareAndSet(false, true)) {
                 Platform.runLater(() -> showMainWindow(splashStage, stage));
             }
         };
+        //Startup is done: the splash's ring closes into a full circle first (well under a second), then the main window opens
+        Runnable revealMain = () -> {
+            if (splashCtrl == null) {
+                showMain.run();
+            } else {
+                Platform.runLater(() -> splashCtrl.finish(showMain));
+            }
+        };
 
-        if (splashStage != null && splashStage.getUserData() instanceof AshigaruSplashController splashCtrl) {
-            splashCtrl.setOnOpenNow(revealMain);
+        if (splashCtrl != null) {
+            splashCtrl.setOnOpenNow(showMain);
         }
 
         AppServices.get().start();
 
         if (Config.get().getMode() != Mode.ONLINE) {
-            setSplashStatus(splashStage, "Offline mode enabled. Opening workspace...");
+            setSplashStatus(splashStage, "Offline mode enabled. Opening workspace…");
             skipRemainingSplashSteps(splashStage);
             PauseTransition offlineDelay = new PauseTransition(Duration.seconds(3));
             offlineDelay.setOnFinished(e -> revealMain.run());
             offlineDelay.play();
         } else {
-            setSplashStatus(splashStage, "Starting network services...");
+            setSplashStatus(splashStage, "Starting network services…");
             PauseTransition timeout = new PauseTransition(Duration.seconds(30));
             timeout.setOnFinished(e -> {
-                setSplashStatus(splashStage, "Opening workspace while network connects...");
+                setSplashStatus(splashStage, "Opening workspace while network connects…");
                 revealMain.run();
             });
 
             AppServices.onlineProperty().addListener((obs, wasOnline, isOnline) -> {
                 if (isOnline) {
-                    setSplashStatus(splashStage, "Connected. Opening workspace...");
+                    setSplashStatus(splashStage, "Connected. Opening workspace…");
                     timeout.stop();
                     revealMain.run();
                 }
@@ -192,15 +208,22 @@ public class AshigaruGui extends Application {
             Parent splashRoot = splashLoader.load();
             AshigaruSplashController splashCtrl = splashLoader.getController();
 
+            //The splash is the round logo in a see-through window; where windows cannot be see-through, a dark square around it
+            boolean seeThrough = SplashWindow.canBeSeeThrough();
             Stage splashStage = new Stage();
-            splashStage.initStyle(StageStyle.UNDECORATED);
+            splashStage.initStyle(seeThrough ? StageStyle.TRANSPARENT : StageStyle.UNDECORATED);
             splashStage.setTitle("Ashigaru Desktop " + AshigaruTerminal.APP_VERSION + AshigaruTerminal.APP_VERSION_SUFFIX);
-            Scene splashScene = new Scene(splashRoot, 600, 400);
+            if (!seeThrough) {
+                splashRoot.getStyleClass().add("splash-opaque");
+            }
+            Scene splashScene = new Scene(splashRoot);
             AppServices.addAshigaruStylesheets(splashScene.getStylesheets());
-            splashScene.setFill(APP_BACKGROUND);
+            splashScene.setFill(seeThrough ? Color.TRANSPARENT : APP_BACKGROUND);
             splashStage.setScene(splashScene);
             splashStage.setUserData(splashCtrl);
+            splashStage.getIcons().addAll(mainStage.getIcons());
             splashStage.show();
+            splashCtrl.playIntro(splashStage, seeThrough);
             return splashStage;
         } catch (Exception e) {
             log.warn("Could not load splash screen", e);

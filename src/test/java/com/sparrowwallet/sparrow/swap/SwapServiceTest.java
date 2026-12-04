@@ -129,7 +129,7 @@ class SwapServiceTest {
     void theEngineIsNotRestartedForANewTorProxyWhileASwapIsBeingSetUp() {
         assertFalse(SwapService.restartAllowed(true));
         assertTrue(SwapService.restartAllowed(false));
-        //No host, no setup; a host's setup lasts only until its keys are wiped (checked through BadbankSwapHost.isSetupOver)
+        //No host, no setup; a host's setup lasts only until its keys are wiped (checked through WalletSwapHost.isSetupOver)
         assertFalse(SwapService.isSettingUp(null));
     }
 
@@ -238,6 +238,16 @@ class SwapServiceTest {
         String status = SwapService.restartFailedStatus("The proxy in Settings could not be shown to be Tor.");
         assertEquals(SwapLight.State.FAILED, SwapLight.state(true, false, status), "red, not On");
         assertEquals(SwapLight.State.UNFINISHED_DOWN, SwapLight.state(true, false, status, 1), "and with a swap unfinished, it says so");
+    }
+
+    @Test
+    void aMoneroWalletStillOpenElsewhereIsSaidPlainly() {
+        String engine = "Could not open the Monero wallet: Failed to initialize re-opened wallet: Something went wrong while creating the wallet "
+                + "(not null pointer, though): internal error: \"/home/u/.ashigaru/swaps/abc/monero/main.keys\" is opened by another wallet program";
+        String said = SwapService.startFailure(engine);
+        assertTrue(said.contains("another copy of Ashigaru"), said);
+        assertFalse(said.contains("null pointer"), said);
+        assertEquals("No Monero node configured", SwapService.startFailure("No Monero node configured"), "any other reason as the engine gave it");
     }
 
     @Test
@@ -380,6 +390,19 @@ class SwapServiceTest {
     }
 
     @Test
+    void theEnginesServerErrorsFromTheFieldAreSaidInPlainWords() {
+        //Both seen from a tester's own onion server: a self-signed certificate, and an onion slow to answer through Tor
+        String certificate = SwapService.notStartedMessage(java.util.List.of("Bitcoin server (Electrum): Failed to subscribe to header notifications: 1 errors occurred\n"
+                + "  1: Made one or multiple attempts, all errored:\n    - invalid peer certificate: Other(OtherError(CaUsedAsEndEntity))"), "ssl://abc.onion:50002");
+        assertTrue(certificate.contains("did not accept the server's TLS certificate"), certificate);
+        assertTrue(certificate.contains("CaUsedAsEndEntity"), "the engine's own words stay, for the log");
+        String timeout = SwapService.notStartedMessage(java.util.List.of("Bitcoin server (Electrum): Failed to subscribe to header notifications: 1 errors occurred\n"
+                + "  1: Resource temporarily unavailable (os error 11)"), "ssl://abc.onion:50002");
+        assertTrue(timeout.contains("did not answer in time through Tor"), timeout);
+        assertEquals("", SwapService.bitcoinServerHint(java.util.List.of("Bitcoin server (Electrum): connection refused")));
+    }
+
+    @Test
     void theMessageNamesTheServerTheEngineAsked() {
         //From the field: the user had switched servers, Ashigaru was connected, and the engine still asked the old one
         String message = SwapService.notStartedMessage(java.util.List.of("Bitcoin server (Electrum): timed out"), "tcp://192.168.1.20:50001");
@@ -392,6 +415,26 @@ class SwapServiceTest {
         assertFalse(SwapService.serverChanged("tcp://abcdef.onion:50001", "tcp://abcdef.onion:50001"));
         //No server configured is not a server to move to
         assertFalse(SwapService.serverChanged("tcp://abcdef.onion:50001", null));
+    }
+
+    @Test
+    void theEngineIsOnlyWantedWhileSomethingNeedsIt() {
+        //Nothing to do: leaving the engine up only makes Tor dial makers no one is looking at
+        assertFalse(SwapService.wanted(false, false, 0));
+        assertTrue(SwapService.wanted(true, false, 0), "the Swaps screen is open");
+        assertTrue(SwapService.wanted(false, true, 0), "a swap is running or being set up");
+        assertTrue(SwapService.wanted(false, false, 1), "a swap still holds BTC");
+        //A missing unfinished list is not a reason to assume there is nothing to finish
+        assertTrue(SwapService.wanted(false, false, UnfinishedSwaps.UNKNOWN));
+    }
+
+    @Test
+    void theOnDemandStatusDoesNotLookLikeAStartOrAFailure() {
+        //The top bar shows no light while idle; it must not show "starting" or "not running" for an engine that is simply not needed
+        assertEquals(SwapLight.State.HIDDEN, SwapLight.state(true, false, SwapService.ON_DEMAND));
+        assertEquals(SwapLight.State.UNFINISHED_DOWN, SwapLight.state(true, false, SwapService.ON_DEMAND, 1),
+                "a swap that still holds BTC is shown even while the engine is idle for lack of use");
+        assertFalse(SwapService.ON_DEMAND.contains("Tor"), "Tor in a status reads as starting to the light");
     }
 
     @Test

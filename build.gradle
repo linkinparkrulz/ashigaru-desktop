@@ -51,7 +51,14 @@ javafx {
     // Pinned: a floating "21" resolves the newest 21.0.x at build time, which
     // breaks reproducibility between builds.
     version = "21.0.11"
-    modules = [ 'javafx.controls', 'javafx.fxml', 'javafx.swing', 'javafx.graphics' ]
+    modules = [ 'javafx.controls', 'javafx.fxml', 'javafx.graphics' ]
+}
+
+configurations.all {
+    // Compile-time-only annotation jars pulled in transitively by Guava; not needed at runtime
+    exclude group: 'org.checkerframework', module: 'checker-qual'
+    exclude group: 'com.google.errorprone', module: 'error_prone_annotations'
+    exclude group: 'com.google.j2objc', module: 'j2objc-annotations'
 }
 
 java {
@@ -75,10 +82,10 @@ dependencies {
         exclude group: 'org.slf4j'
     }
     implementation('org.flywaydb:flyway-core:8.5.13')
-    implementation('org.fxmisc.richtext:richtextfx:0.10.4')
     implementation('no.tornado:tornadofx-controls:1.0.4')
     implementation('com.google.zxing:javase:3.4.0') {
         exclude group: 'com.beust', module: 'jcommander'
+        exclude group: 'com.github.jai-imageio', module: 'jai-imageio-core'
     }
     implementation('com.beust:jcommander:1.81')
     implementation('com.github.arteam:simple-json-rpc-core:1.3')
@@ -88,9 +95,6 @@ dependencies {
     implementation('com.github.arteam:simple-json-rpc-server:1.3') {
         exclude group: 'org.slf4j'
     }
-    implementation('com.sparrowwallet:hummingbird:1.7.3')
-    implementation('co.nstant.in:cbor:0.9')
-    implementation('org.openpnp:openpnp-capture-java:0.0.28-0')
     implementation("io.matthewnelson.kmp-tor:runtime:${vKmpTor}")
     implementation("io.matthewnelson.kmp-tor:resource-exec-tor-gpl:${vTor}")
     implementation('org.jetbrains.kotlinx:kotlinx-coroutines-javafx:1.10.2') {
@@ -106,24 +110,15 @@ dependencies {
         exclude group: 'org.openjfx', module: 'javafx-web'
         exclude group: 'org.openjfx', module: 'javafx-media'
     }
-    implementation('com.sparrowwallet:bwt-jni:0.1.8')
-    implementation('net.sourceforge.javacsv:javacsv:2.0')
     implementation ('org.slf4j:slf4j-api:2.0.12')
     implementation('org.slf4j:jul-to-slf4j:2.0.12') {
         exclude group: 'org.slf4j'
     }
-    implementation('com.sparrowwallet:bokmakierie:1.0')
     implementation('io.reactivex.rxjava2:rxjava:2.2.15')
     implementation('io.reactivex.rxjava2:rxjavafx:2.2.2')
     implementation('org.apache.commons:commons-lang3:3.7')
-    implementation('org.apache.commons:commons-compress:1.25.0')
-    implementation('net.sourceforge.streamsupport:streamsupport:1.7.0')
-    implementation('com.github.librepdf:openpdf:1.3.30')
-    implementation('com.googlecode.lanterna:lanterna:3.1.1')
-    implementation('net.coobird:thumbnailator:0.4.18')
-    implementation('com.sparrowwallet:fxsvgimage:1.1')
     implementation('com.sparrowwallet:toucan:0.9.0')
-    implementation('com.jcraft:jzlib:1.1.3')
+    implementation('net.java.dev.jna:jna:5.8.0')
     implementation('javax.servlet:javax.servlet-api:4.0.1')
     testImplementation('org.junit.jupiter:junit-jupiter-api:5.10.0')
     testRuntimeOnly('org.junit.jupiter:junit-jupiter-engine:5.10.0')
@@ -157,12 +152,17 @@ application {
     mainClass = 'com.sparrowwallet.sparrow.AshigaruTerminal'
 
     applicationDefaultJvmArgs = ["-XX:+HeapDumpOnOutOfMemoryError",
-                                 // Bound the heap: without -Xmx the JVM scales the max to 25% of
-                                 // system RAM (~4 GB here), which reads as heavy memory use in
-                                 // system monitors. 1g is generous headroom over the ~150 MB
-                                 // actually used; packaged launchers get the same cap below.
-                                 "-Xms256m",
-                                 "-Xmx1g",
+                                 // Bound the heap and return unused pages to the OS when idle:
+                                 // -Xms64m avoids eagerly committing 256 MB before it is needed;
+                                 // G1 periodic concurrent GC uncommits idle heap after sync/mix bursts.
+                                 "-Xms64m",
+                                 "-Xmx768m",
+                                 "-XX:MinHeapFreeRatio=15",
+                                 "-XX:MaxHeapFreeRatio=35",
+                                 "-XX:G1PeriodicGCInterval=60000",
+                                 "-XX:+G1PeriodicGCInvokesConcurrent",
+                                 "-XX:ParallelGCThreads=2",
+                                 "-XX:ConcGCThreads=1",
                                  "--add-opens=javafx.graphics/com.sun.javafx.css=org.controlsfx.controls",
                                  "--add-opens=javafx.graphics/javafx.scene=org.controlsfx.controls",
                                  "--add-opens=javafx.controls/com.sun.javafx.scene.control.behavior=org.controlsfx.controls",
@@ -182,7 +182,6 @@ application {
                                  "--add-opens=javafx.graphics/javafx.scene.input=com.sparrowwallet.sparrow",
                                  "--add-opens=java.base/java.net=com.sparrowwallet.sparrow",
                                  "--add-opens=java.base/java.io=com.google.gson",
-                                 "--add-opens=java.smartcardio/sun.security.smartcardio=com.sparrowwallet.sparrow",
                                  "--add-reads=kotlin.stdlib=kotlinx.coroutines.core",
                                  "--add-reads=com.sparrowwallet.merged.module=org.slf4j",
                                  "--add-reads=com.sparrowwallet.merged.module=com.sparrowwallet.sparrow"]
@@ -198,9 +197,9 @@ application {
 
 jlink {
     addExtraDependencies('jackson-core', 'jackson-annotations', 'jackson-databind',
-                         'protobuf-java', 'jcommander',
+                         'jcommander',
                          'javafx-base', 'javafx-graphics', 'javafx-controls',
-                         'javafx-fxml', 'javafx-swing', 'javax.servlet-api',
+                         'javafx-fxml', 'javax.servlet-api',
                          'slf4j-api', 'gson', 'kotlin-stdlib', 'annotations',
                          'kotlinx-coroutines-core')
     //jdk.crypto.ec provides the SunEC security provider. It is a service provider, so jlink does
@@ -209,7 +208,7 @@ jlink {
     //"Received fatal alert: handshake_failure", in packaged builds only: a development run uses the
     //full JDK and works, which is why this went unnoticed.
     options = ['--strip-debug', '--no-header-files', '--no-man-pages',
-               '--ignore-signing-information', '--compress=1',
+               '--ignore-signing-information', '--compress=zip-6',
                '--add-modules', 'jdk.crypto.ec']
     launcher {
         name = 'Ashigaru'
@@ -414,20 +413,11 @@ extraJavaModuleInfo {
         requires('org.slf4j')
         requires('com.fasterxml.jackson.databind')
     }
-    module('openpnp-capture-java-0.0.28-0.jar', 'openpnp.capture.java', '0.0.28-0') {
-        exports('org.openpnp.capture')
-        exports('org.openpnp.capture.library')
-        requires('java.desktop')
-        requires('com.sun.jna')
-    }
     module('centerdevice-nsmenufx-2.1.7.jar', 'centerdevice.nsmenufx', '2.1.7') {
         exports('de.codecentric.centerdevice')
         requires('javafx.base')
         requires('javafx.controls')
         requires('javafx.graphics')
-    }
-    module('javacsv-2.0.jar', 'net.sourceforge.javacsv', '2.0') {
-        exports('com.csvreader')
     }
     module('jeromq-0.5.0.jar', 'jeromq', '0.5.0') {
         exports('org.zeromq')
@@ -438,7 +428,6 @@ extraJavaModuleInfo {
     }
     module('listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar', 'com.google.guava.listenablefuture', '9999.0-empty-to-avoid-conflict-with-guava')
     module('jsr305-3.0.2.jar', 'com.google.code.findbugs.jsr305', '3.0.2')
-    module('j2objc-annotations-2.8.jar', 'com.google.j2objc.j2objc.annotations', '2.8')
     module('jdbi3-core-3.20.0.jar', 'org.jdbi.v3.core', '3.20.0') {
         exports('org.jdbi.v3.core')
         exports('org.jdbi.v3.core.mapper')
@@ -454,67 +443,15 @@ extraJavaModuleInfo {
     module('geantyref-1.3.11.jar', 'io.leangen.geantyref', '1.3.11') {
         exports('io.leangen.geantyref')
     }
-    module('richtextfx-0.10.4.jar', 'org.fxmisc.richtext', '0.10.4') {
-        exports('org.fxmisc.richtext')
-        exports('org.fxmisc.richtext.event')
-        exports('org.fxmisc.richtext.model')
-        requires('javafx.base')
-        requires('javafx.controls')
-        requires('javafx.graphics')
-        requires('org.fxmisc.flowless')
-        requires('org.reactfx.reactfx')
-        requires('org.fxmisc.undo.undofx')
-        requires('org.fxmisc.wellbehaved')
-    }
-    module('undofx-2.1.0.jar', 'org.fxmisc.undo.undofx', '2.1.0') {
-        requires('javafx.base')
-        requires('javafx.controls')
-        requires('javafx.graphics')
-        requires('org.reactfx.reactfx')
-    }
-    module('flowless-0.6.1.jar', 'org.fxmisc.flowless', '0.6.1') {
-        exports('org.fxmisc.flowless')
-        requires('javafx.base')
-        requires('javafx.controls')
-        requires('javafx.graphics')
-        requires('org.reactfx.reactfx')
-    }
-    module('reactfx-2.0-M5.jar', 'org.reactfx.reactfx', '2.0-M5') {
-        exports('org.reactfx')
-        exports('org.reactfx.value')
-        exports('org.reactfx.collection')
-        exports('org.reactfx.util')
-        requires('javafx.base')
-        requires('javafx.graphics')
-        requires('javafx.controls')
-    }
     module('rxjavafx-2.2.2.jar', 'io.reactivex.rxjava2fx', '2.2.2') {
         exports('io.reactivex.rxjavafx.schedulers')
         requires('io.reactivex.rxjava2')
         requires('javafx.graphics')
     }
-    module('wellbehavedfx-0.3.3.jar', 'org.fxmisc.wellbehaved', '0.3.3') {
-        requires('javafx.base')
-        requires('javafx.graphics')
-    }
-    module('jai-imageio-core-1.4.0.jar', 'com.github.jai.imageio.jai.imageio.core', '1.4.0')
-    module('hummingbird-1.7.3.jar', 'com.sparrowwallet.hummingbird', '1.7.3') {
-        exports('com.sparrowwallet.hummingbird')
-        exports('com.sparrowwallet.hummingbird.registry')
-        exports('com.sparrowwallet.hummingbird.registry.pathcomponent')
-        requires('co.nstant.in.cbor')
-    }
-    module('cbor-0.9.jar', 'co.nstant.in.cbor', '0.9') {
-        exports('co.nstant.in.cbor')
-        exports('co.nstant.in.cbor.model')
-        exports('co.nstant.in.cbor.builder')
-    }
     module('darkjar-0.2.41.jar', 'com.sparrowwallet.nightjar', '0.2.41') {
         requires('com.google.common')
-        requires('net.sourceforge.streamsupport')
         requires('org.slf4j')
         requires('org.bouncycastle.provider')
-        requires('org.bouncycastle.pkix')
         requires('com.fasterxml.jackson.databind')
         requires('com.fasterxml.jackson.annotation')
         requires('com.fasterxml.jackson.core')
@@ -531,14 +468,6 @@ extraJavaModuleInfo {
         exports('com.samourai.wallet.util')
         exports('com.samourai.wallet.bip47.rpc')
         exports('com.samourai.wallet.bip47.rpc.java')
-        exports('com.samourai.wallet.cahoots')
-        exports('com.samourai.wallet.cahoots.psbt')
-        exports('com.samourai.wallet.cahoots.stonewallx2')
-        exports('com.samourai.soroban.cahoots')
-        exports('com.samourai.soroban.client')
-        exports('com.samourai.soroban.client.cahoots')
-        exports('com.samourai.soroban.client.meeting')
-        exports('com.samourai.soroban.client.rpc')
         exports('com.samourai.wallet.send')
         exports('com.samourai.whirlpool.client.event')
         exports('com.samourai.whirlpool.client.wallet')
@@ -568,64 +497,12 @@ extraJavaModuleInfo {
     module('throwing-supplier-1.0.3.jar', 'zeroleak.throwingsupplier', '1.0.3') {
         exports('com.zeroleak.throwingsupplier')
     }
-    module('okhttp-2.7.5.jar', 'com.squareup.okhttp', '2.7.5') {
-        exports('com.squareup.okhttp')
-    }
-    module('okio-1.6.0.jar', 'com.squareup.okio', '1.6.0') {
-        exports('okio')
-    }
-    module('java-jwt-3.8.1.jar', 'com.auth0.jwt', '3.8.1') {
-        exports('com.auth0.jwt')
-    }
     module('json-20180130.jar', 'org.json', '20180130') {
         exports('org.json')
-    }
-    module('scrypt-1.4.0.jar', 'com.lambdaworks.scrypt', '1.4.0') {
-        exports('com.lambdaworks.codec')
-        exports('com.lambdaworks.crypto')
-    }
-    module('streamsupport-1.7.0.jar', 'net.sourceforge.streamsupport', '1.7.0') {
-        requires('jdk.unsupported')
-        exports('java8.util')
-        exports('java8.util.function')
-        exports('java8.util.stream')
-    }
-    module('protobuf-java-2.6.1.jar', 'com.google.protobuf', '2.6.1') {
-        exports('com.google.protobuf')
-    }
-    module('commons-text-1.2.jar', 'org.apache.commons.text', '1.2') {
-        exports('org.apache.commons.text')
-    }
-    module('jcip-annotations-1.0.jar', 'net.jcip.annotations', '1.0') {
-        exports('net.jcip.annotations')
-    }
-    module('thumbnailator-0.4.18.jar', 'net.coobird.thumbnailator', '0.4.18') {
-        exports('net.coobird.thumbnailator')
-        requires('java.desktop')
-    }
-    module('fxsvgimage-1.1.jar', 'com.github.hervegirod', '1.1') {
-        exports('org.girod.javafx.svgimage')
-        requires('javafx.graphics')
-        requires('java.xml')
     }
     module('jnacl-1.0.0.jar', 'eu.neilalexander.jnacl', '1.0.0')
     module('jcommander-1.81.jar', 'com.beust.jcommander', '1.81') {
         exports('com.beust.jcommander')
-    }
-    module('pgpainless-core-1.6.6.jar', 'org.pgpainless.core', '1.6.6') {
-        exports('org.pgpainless')
-        exports('org.pgpainless.key')
-        exports('org.pgpainless.key.parsing')
-        exports('org.pgpainless.decryption_verification')
-        exports('org.pgpainless.exception')
-        exports('org.pgpainless.signature')
-        exports('org.pgpainless.util')
-        requires('org.bouncycastle.provider')
-        requires('org.bouncycastle.pg')
-        requires('org.slf4j')
-    }
-    module('jzlib-1.1.3.jar', 'com.jcraft.jzlib', '1.1.3') {
-        exports('com.jcraft.jzlib')
     }
     module('javax.servlet-api-4.0.1.jar', 'java.servlet', '4.0.1') {
         exports('javax.servlet')
@@ -633,16 +510,130 @@ extraJavaModuleInfo {
         exports('javax.servlet.descriptor')
         exports('javax.servlet.http')
     }
-    module('bwt-jni-0.1.8.jar', 'dev.bwt.jni', '0.1.8') {
-        exports('dev.bwt.libbwt.daemon')
-    }
-    module('bokmakierie-1.0.jar', 'com.sparrowwallet.bokmakierie', '1.0') {
-        exports('com.sparrowwallet.bokmakierie')
-        requires('java.desktop')
-    }
 }
 
 //The Tor resource jars carry Tor for every platform kmp-tor supports. Keep only the one this build is for.
 kmpTorResourceFilterJar {
     keepTorCompilation("current", "current")
+}
+
+//macOS hands out executable memory only to a hardened-runtime binary that carries allow-jit and
+//allow-unsigned-executable-memory. kmp-tor's daemon is hardened-runtime signed with neither, so Tor cannot
+//compile its proof-of-work solver and interprets it instead: a core per onion service that asks for a puzzle.
+//Sign the daemon inside the resource jar here, before jlink links that jar into the image, so the copy
+//kmp-tor extracts at start is one macOS lets compile it. The signature lives in the binary, so the jar only
+//has to be rewritten once and a later build sees it already signed.
+if (os.macOsX) {
+    def torEntry = "io/matthewnelson/kmp/tor/resource/exec/tor/native/macos/${releaseArch}/tor.gz"
+    def torEntitlements = file('src/main/deploy/package/osx/Ashigaru.entitlements')
+    def torResourceJar = file("${buildDir}/jlinkbase/jlinkjars/resource-exec-tor-gpl-jvm-${vTor}-filtered.jar")
+    def jitEntitlement = 'com.apple.security.cs.allow-jit'
+
+    tasks.register('signTorDaemon') {
+        description = 'Signs the Tor daemon in the resource jar so macOS lets it compile its proof of work'
+        //prepareModulesDir is what copies the filtered resource jar into the directory jlink reads
+        dependsOn 'prepareModulesDir'
+        inputs.file(torEntitlements)
+        outputs.file(torResourceJar)
+
+        doLast {
+            if(!torResourceJar.isFile()) {
+                throw new GradleException("${torResourceJar} is not there to sign")
+            }
+
+            byte[] daemon = null
+            new java.util.zip.ZipFile(torResourceJar).withCloseable { zip ->
+                def entry = zip.getEntry(torEntry)
+                if(entry == null) {
+                    throw new GradleException("${torResourceJar} carries no ${torEntry}")
+                }
+                new java.util.zip.GZIPInputStream(zip.getInputStream(entry)).withCloseable { stream ->
+                    daemon = stream.readAllBytes()
+                }
+            }
+
+            //An already signed daemon needs nothing: re-signing it would rewrite the jar on every build
+            if(new String(daemon, 'ISO-8859-1').contains(jitEntitlement)) {
+                return
+            }
+
+            def signDir = file("${buildDir}/tmp/signTorDaemon")
+            delete(signDir)
+            signDir.mkdirs()
+            def binary = new File(signDir, 'tor')
+            binary.bytes = daemon
+            binary.setExecutable(true)
+
+            exec {
+                commandLine 'codesign', '--force', '--sign', '-', '--options', 'runtime',
+                            '--entitlements', torEntitlements.absolutePath, binary.absolutePath
+            }
+
+            byte[] signed = binary.bytes
+            if(!new String(signed, 'ISO-8859-1').contains(jitEntitlement)) {
+                throw new GradleException('codesign did not put the JIT entitlement on the Tor daemon')
+            }
+
+            def compressed = new java.io.ByteArrayOutputStream()
+            new java.util.zip.GZIPOutputStream(compressed).withCloseable { it.write(signed) }
+
+            //Rewrite the jar with that one entry replaced and every other entry, manifest and versioned module
+            //descriptor included, copied as it was, so the jar stays the module jlink links
+            def rewritten = new File(signDir, torResourceJar.name)
+            new java.util.zip.ZipOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(rewritten))).withCloseable { out ->
+                new java.util.zip.ZipFile(torResourceJar).withCloseable { zip ->
+                    zip.entries().each { entry ->
+                        def copy = new java.util.zip.ZipEntry(entry.name)
+                        copy.time = entry.time
+                        if(!entry.isDirectory() && entry.extra != null) {
+                            copy.setExtra(entry.extra)
+                        }
+                        out.putNextEntry(copy)
+                        if(entry.name == torEntry) {
+                            out.write(compressed.toByteArray())
+                        } else if(!entry.isDirectory()) {
+                            zip.getInputStream(entry).withCloseable { it.transferTo(out) }
+                        }
+                        out.closeEntry()
+                    }
+                }
+            }
+            java.nio.file.Files.move(rewritten.toPath(), torResourceJar.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            logger.lifecycle("Signed the Tor daemon in ${torResourceJar.name} for compiled proof of work")
+        }
+    }
+
+    //jlink links that jar into lib/modules, so the signing has to land before it runs
+    tasks.named('jlink').configure {
+        dependsOn 'signTorDaemon'
+    }
+}
+
+//JNA and Argon2 bundle native libraries for ~20 OS/architectures into the merged module.
+//Keep only the target OS/architecture to cut ~5 MB from the packaged image.
+tasks.named('prepareMergedJarsDir').configure {
+    doLast {
+        def jnaOs = os.macOsX ? 'darwin' : (os.windows ? 'win32' : 'linux')
+        def jnaArch = (osArch == 'aarch64') ? 'aarch64' : 'x86-64'
+        def targetPlatform = "${jnaOs}-${jnaArch}"
+        def mergedDir = file("${buildDir}/jlinkbase/mergedjars")
+
+        // Prune non-target JNA native directories (com/sun/jna/<os>-<arch>)
+        def jnaDir = new File(mergedDir, "com/sun/jna")
+        if (jnaDir.isDirectory()) {
+            jnaDir.listFiles()?.each { f ->
+                if (f.isDirectory() && f.name.contains('-') && f.name != targetPlatform) {
+                    delete(f)
+                }
+            }
+        }
+
+        // Prune non-target Argon2 native directories at the merged root (<os>-<arch>)
+        def argonPrefixes = ['darwin-', 'linux-', 'win32-']
+        mergedDir.listFiles()?.each { f ->
+            if (f.isDirectory() && argonPrefixes.any { f.name.startsWith(it) } && f.name != targetPlatform) {
+                delete(f)
+            }
+        }
+    }
 }

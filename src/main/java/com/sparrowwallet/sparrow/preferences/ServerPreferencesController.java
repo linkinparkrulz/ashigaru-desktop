@@ -17,7 +17,7 @@ import com.sparrowwallet.sparrow.io.Config;
 import com.sparrowwallet.sparrow.io.Server;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.net.*;
-import com.sparrowwallet.sparrow.net.dojo.DojoNodeDiscovery;
+import com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory;
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
@@ -59,7 +59,10 @@ import java.util.stream.Collectors;
 public class ServerPreferencesController extends PreferencesDetailController {
     private static final Logger log = LoggerFactory.getLogger(ServerPreferencesController.class);
 
-    private static final Server MANAGE_ALIASES_SERVER = new Server("tcp://localhost", "Manage Aliases...");
+    private static final Server MANAGE_ALIASES_SERVER = new Server("tcp://localhost", "Manage aliases\u2026");
+
+    //True while initializeView puts the saved servers into the fields, so the fields' listeners do not save them half filled
+    private boolean filling;
 
     @FXML
     private GridPane serverDetailPane;
@@ -146,7 +149,7 @@ public class ServerPreferencesController extends PreferencesDetailController {
     private ComboBox<Server> recentElectrumServers;
 
     @FXML
-    private Hyperlink discoverNodesLink;
+    private Button browseDojoBayBtn;
 
     @FXML
     private Label discoverNodesStatus;
@@ -463,13 +466,17 @@ public class ServerPreferencesController extends PreferencesDetailController {
         boolean isConnected = AppServices.isConnecting() || AppServices.isConnected();
 
         if(Config.get().getServerType() == ServerType.BITCOIN_CORE && AppServices.isConnecting()) {
-            testResults.appendText("Connecting to server, please wait...");
+            testResults.appendText("Connecting to the server\u2026");
         }
 
         testConnection.managedProperty().bind(testConnection.visibleProperty());
+        testConnection.visibleProperty().addListener((observable, wasVisible, visible) -> updateTestConnectionCue());
         testConnection.setVisible(!isConnected);
+        updateTestConnectionCue();
         setTestResultsFont();
         testConnection.setOnAction(event -> {
+            connectionTesting = true;
+            updateTestConnectionCue();
             testConnection.setGraphic(getGlyph(FontAwesome5.Glyph.ELLIPSIS_H, null));
             testResults.setText("Connecting " + (config.hasServer() ? "to " + config.getServer().getUrl() : "") + "...");
 
@@ -495,7 +502,7 @@ public class ServerPreferencesController extends PreferencesDetailController {
         restartTor.setOnAction(event -> {
             if(AppServices.get().restartTor()) {
                 restartingTor = true;
-                testResults.setText("Restarting Tor...");
+                testResults.setText("Restarting Tor\u2026");
             }
         });
 
@@ -509,6 +516,10 @@ public class ServerPreferencesController extends PreferencesDetailController {
             publicElectrumServer.setValue(configPublicElectrumServer);
         }
 
+        //The saved servers are put into the fields below. The fields' listeners save what they hold, and while they are only half filled
+        //that is wrong: the alias went in before the port, was taken for a server on another port, and was swapped for the bare host,
+        //so every visit here saved tcp://host.onion with neither alias nor port. Nothing is saved until the fields are filled.
+        filling = true;
         if(coreHost != null) {
             Server coreServer = config.getCoreServer();
             if(coreServer != null) {
@@ -556,6 +567,12 @@ public class ServerPreferencesController extends PreferencesDetailController {
             if(hostAndPort.hasPort()) {
                 electrumPort.setText(Integer.toString(hostAndPort.getPort()));
             }
+        }
+
+        filling = false;
+        //As before, with no Core server saved the defaults just put in the fields become it
+        if(coreHost != null && config.getCoreServer() == null) {
+            setCoreServerInConfig(config);
         }
 
         File certificateFile = config.getElectrumServerCert();
@@ -683,10 +700,29 @@ public class ServerPreferencesController extends PreferencesDetailController {
         connectionService.start();
     }
 
+    //True from pressing Test Connection until it has succeeded or failed
+    private boolean connectionTesting;
+    private static final javafx.scene.control.Tooltip TEST_CONNECTION_CUE = new javafx.scene.control.Tooltip("Not connected. Press to connect with these settings.");
+
+    /**
+     * While Ashigaru is not connected, Test Connection is what connects it again (Edit Existing Connection disconnects so the
+     * settings can change, and browsing or switching between Public and Private does not reconnect). It is lit green then, so it
+     * reads as the step to take before leaving, and plain while a test runs.
+     */
+    private void updateTestConnectionCue() {
+        boolean ready = testConnection.isVisible() && !connectionTesting;
+        testConnection.getStyleClass().remove("test-connection-ready");
+        if(ready) {
+            testConnection.getStyleClass().add("test-connection-ready");
+        }
+        testConnection.setTooltip(ready ? TEST_CONNECTION_CUE : null);
+    }
+
     private void setFieldsEditable(boolean editable) {
         serverTypeToggleGroup.getToggles().forEach(toggle -> ((ToggleButton)toggle).setDisable(!editable));
 
         publicElectrumServer.setDisable(!editable);
+        browseDojoBayBtn.setDisable(!editable);
         publicUseProxy.setDisable(!editable);
         publicProxyHost.setDisable(!editable);
         publicProxyPort.setDisable(!editable);
@@ -714,6 +750,8 @@ public class ServerPreferencesController extends PreferencesDetailController {
 
     private void showConnectionSuccess(List<String> serverVersion, String serverBanner) {
         testConnection.setGraphic(getGlyph(FontAwesome5.Glyph.CHECK_CIRCLE, "success"));
+        connectionTesting = false;
+        updateTestConnectionCue();
         if(serverVersion != null) {
             testResults.setText("Connected to " + serverVersion.get(0) + " on protocol version " + serverVersion.get(1));
             if(ElectrumServer.supportsBatching(serverVersion)) {
@@ -723,7 +761,7 @@ public class ServerPreferencesController extends PreferencesDetailController {
         if(serverBanner != null) {
             testResults.setText(testResults.getText() + "\nServer Banner: " + serverBanner);
         }
-        testResults.appendText("\n\nSettings saved. Establishing connection in the background...");
+        testResults.appendText("\n\nSettings saved. Establishing a connection in the background\u2026");
     }
 
     private void showConnectionFailure(Throwable exception) {
@@ -750,7 +788,7 @@ public class ServerPreferencesController extends PreferencesDetailController {
                             Platform.runLater(this::startElectrumConnection);
                             return;
                         } else {
-                            AppServices.showErrorDialog("Could not delete certificate", "The certificate file at " + savedCrtFile.getAbsolutePath() + " could not be deleted.\n\nPlease delete this file manually.");
+                            AppServices.showErrorDialog("Could not delete certificate", "The certificate file at " + savedCrtFile.getAbsolutePath() + " could not be deleted.\n\nDelete it yourself, then try again.");
                         }
                     }
                 }
@@ -769,6 +807,8 @@ public class ServerPreferencesController extends PreferencesDetailController {
 
         testResults.setText("Could not connect:\n\n" + reason);
         testConnection.setGraphic(getGlyph(FontAwesome5.Glyph.EXCLAMATION_CIRCLE, "failure"));
+        connectionTesting = false;
+        updateTestConnectionCue();
     }
 
     private void setupValidation() {
@@ -837,6 +877,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     @NotNull
     private ChangeListener<String> getBitcoinCoreListener(Config config) {
         return (observable, oldValue, newValue) -> {
+            if(filling) {
+                return;
+            }
             Server existingServer = config.getRecentCoreServers().stream().filter(server -> coreHost.getText().equals(server.getAlias())).findFirst().orElse(null);
             if(existingServer != null && !existingServer.portEquals(corePort.getText())) {
                 coreHost.setText(existingServer.getHost());
@@ -848,6 +891,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     }
 
     private void setCoreServerInConfig(Config config) {
+        if(filling) {
+            return;
+        }
         Server existingServer = config.getRecentCoreServers().stream().filter(server -> coreHost.getText().equals(server.getAlias())).findFirst().orElse(null);
         if(existingServer != null) {
             config.setCoreServer(existingServer);
@@ -876,6 +922,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     @NotNull
     private ChangeListener<String> getElectrumServerListener(Config config) {
         return (observable, oldValue, newValue) -> {
+            if(filling) {
+                return;
+            }
             Server existingServer = config.getRecentElectrumServers().stream().filter(server -> electrumHost.getText().equals(server.getAlias())).findFirst().orElse(null);
             if(existingServer != null && !existingServer.portEquals(electrumPort.getText())) {
                 electrumHost.setText(existingServer.getHost());
@@ -887,6 +936,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     }
 
     private void setElectrumServerInConfig(Config config) {
+        if(filling) {
+            return;
+        }
         Server existingServer = config.getRecentElectrumServers().stream().filter(server -> electrumHost.getText().equals(server.getAlias())).findFirst().orElse(null);
         if(existingServer != null) {
             config.setElectrumServer(existingServer);
@@ -1050,55 +1102,65 @@ public class ServerPreferencesController extends PreferencesDetailController {
                 servers.add(discovered);
             }
         }
+        //A Dojo chosen from Dojo Bay in an earlier session stays in the list while it is the one in use
+        Server current = Config.get().getPublicElectrumServer();
+        if(current != null && !servers.contains(current)) {
+            servers.add(current);
+        }
         return FXCollections.observableList(servers);
     }
 
+    /**
+     * Dojo Bay, the Sentinel way: a privacy note, the list of community Dojos (checked against Dojo Bay's operator and each Dojo's
+     * own), and a confirmation. Nothing is added to the server list until the user confirms a Dojo; that Dojo is then selected and
+     * its connection tested.
+     */
     @FXML
-    private void discoverNodes(ActionEvent event) {
-        discoverNodesLink.setDisable(true);
-        discoverNodesStatus.setText("Discovering Dojo Electrum servers over Tor…");
-
-        Task<DojoNodeDiscovery.DiscoveryResult> task = new Task<>() {
-            @Override
-            protected DojoNodeDiscovery.DiscoveryResult call() throws Exception {
-                return DojoNodeDiscovery.discover(AppServices.getHttpClientService());
-            }
-        };
-
-        task.setOnSucceeded(e -> {
-            DojoNodeDiscovery.DiscoveryResult result = task.getValue();
-            int verified = 0;
-            int unverified = result.getUnverified();
-            for(DojoNodeDiscovery.DiscoveredNode node : result.getNodes()) {
-                if(node.isVerified()) {
-                    Config.get().addDiscoveredServer(node.getIndexerServer());
-                    if(node.getExplorerServer() != null) {
-                        Config.get().addDiscoveredExplorer(node.getExplorerServer());
+    private void browseDojoBay(ActionEvent event) {
+        java.util.Optional<DojoBayDirectory.Listing> chosen = com.sparrowwallet.sparrow.gui.DojoBayDialog.show(browseDojoBayBtn.getScene().getWindow(),
+                () -> new Task<>() {
+                    @Override
+                    protected DojoBayDirectory.Result call() throws Exception {
+                        return DojoBayDirectory.fetch(AppServices.getHttpClientService());
                     }
-                    verified++;
-                }
-            }
+                });
+        if(chosen.isEmpty()) {
+            return;
+        }
+        DojoBayDirectory.Listing listing = chosen.get();
+        Server server = listing.server();
+        Config.get().addDiscoveredServer(server);
+        boolean explorerSet = false;
+        if(listing.explorer() != null) {
+            //The Dojo's own explorer is listed under Settings -> General -> Block explorer, and used, unless explorer links are off
+            Server explorer = withoutTrailingSlash(listing.explorer());
+            Config.get().addDiscoveredExplorer(explorer);
+            Server use = explorerToUse(Config.get().getBlockExplorer(), explorer);
+            explorerSet = use.equals(explorer);
+            Config.get().setBlockExplorer(use);
+        }
+        refreshPublicServerList();
+        publicElectrumServer.setValue(server);
+        discoverNodesStatus.setText("Using " + listing.displayName() + " from Dojo Bay" + (explorerSet ? ", and its block explorer." : "."));
+        if(testConnection.isVisible() && !testConnection.isDisabled()) {
+            testConnection.fire();
+        }
+    }
 
-            refreshPublicServerList();
+    /** The block explorer to use once a Dojo with its own is chosen: the Dojo's, unless explorer links were turned off (None) */
+    static Server explorerToUse(Server current, Server dojoExplorer) {
+        if(current != null && com.sparrowwallet.sparrow.net.BlockExplorer.NONE.getServer().equals(current)) {
+            return current;
+        }
+        return dojoExplorer;
+    }
 
-            if(verified == 0 && unverified == 0) {
-                discoverNodesStatus.setText("No Dojos found for this network.");
-            } else {
-                discoverNodesStatus.setText("Added " + verified + " Dojo Electrum server" + (verified == 1 ? "" : "s")
-                        + "; " + unverified + " unverified. Directory courtesy of dojobay.pw");
-            }
-            discoverNodesLink.setDisable(false);
-        });
-
-        task.setOnFailed(e -> {
-            Throwable ex = task.getException();
-            discoverNodesStatus.setText("Discovery failed: " + (ex != null ? ex.getMessage() : "unknown error"));
-            discoverNodesLink.setDisable(false);
-        });
-
-        Thread thread = new Thread(task, "dojo-node-discovery");
-        thread.setDaemon(true);
-        thread.start();
+    private static Server withoutTrailingSlash(Server server) {
+        String url = server.getUrl().trim();
+        while(url.endsWith("/")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        return new Server(url, server.getAlias());
     }
 
     private void refreshPublicServerList() {
@@ -1131,28 +1193,6 @@ public class ServerPreferencesController extends PreferencesDetailController {
     }
 
     @Subscribe
-    public void bwtStatus(BwtStatusEvent event) {
-        if(!(event instanceof BwtSyncStatusEvent)) {
-            testResults.appendText("\n" + event.getStatus());
-        }
-        if(event instanceof BwtReadyStatusEvent) {
-            editConnection.setDisable(false);
-        }
-    }
-
-    @Subscribe
-    public void bwtSyncStatus(BwtSyncStatusEvent event) {
-        editConnection.setDisable(false);
-        if(connectionService != null && connectionService.isRunning() && event.getProgress() < 100) {
-            DateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm");
-            testResults.appendText("\nThe connection to the Bitcoin Core node was successful, but it is still syncing and cannot be used yet.");
-            testResults.appendText("\nCurrently " + event.getProgress() + "% completed to date " + dateFormat.format(event.getTip()));
-            testConnection.setGraphic(getGlyph(FontAwesome5.Glyph.QUESTION_CIRCLE, null));
-            connectionService.cancel();
-        }
-    }
-
-    @Subscribe
     public void torStatus(TorStatusEvent event) {
         Platform.runLater(() -> {
             if((torService != null && torService.isRunning()) || restartingTor) {
@@ -1160,7 +1200,7 @@ public class ServerPreferencesController extends PreferencesDetailController {
             }
             if(restartingTor && event instanceof TorReadyStatusEvent) {
                 restartingTor = false;
-                testResults.appendText("\nTor restarted, reconnecting...");
+                testResults.appendText("\nTor restarted, reconnecting\u2026");
             } else if(restartingTor && event instanceof TorFailedStatusEvent) {
                 restartingTor = false;
                 testResults.appendText("\nTor failed to restart");

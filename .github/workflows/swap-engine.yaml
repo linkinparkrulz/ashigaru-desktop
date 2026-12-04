@@ -213,13 +213,23 @@ jobs:
             swap-engine/build/eigenwallet/target/${{ matrix.target }}/release/.fingerprint/monero-sys-*
           # The lock overlay and this workflow (its flags change every compiled file) are in the key: when either changes, the key changes, so the
           # new build is saved instead of the old cache being restored from restore-keys and never saved again (Monero rebuilt every run)
-          key: swap-engine-${{ matrix.target }}-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/workflows/swap-engine.yaml') }}
+          key: swap-engine-${{ matrix.target }}-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/vendor/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/workflows/swap-engine.yaml') }}
           restore-keys: swap-engine-${{ matrix.target }}-
 
+      # With the vendored simple-request (swap-engine/vendor), whose fix keeps the Monero node connection usable
       - name: Test ashigaru-swap
         if: matrix.test
         working-directory: swap-engine/build/eigenwallet
-        run: cargo test -p ashigaru-swap --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
+        run: cargo test -p ashigaru-swap -p simple-request --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
+
+      # The Electrum TLS check (patch 0009 and the vendored electrum-client): onion servers unchecked, a pinned certificate for the user's own
+      # server. Only these tests: the rest of electrum-client's and electrum-pool's suites dial public servers.
+      - name: Test the Electrum certificate check
+        if: matrix.test
+        working-directory: swap-engine/build/eigenwallet
+        run: |
+          cargo test -p electrum-client@0.24.1 --lib danger --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
+          cargo test -p electrum-pool --lib an_onion_server --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
 
       # Ashigaru's own crate only (--no-deps): eigenwallet's crates are linted upstream. Warnings fail the job too.
       - name: Clippy ashigaru-swap
@@ -229,6 +239,11 @@ jobs:
 
       - name: Build ashigaru-swap
         working-directory: swap-engine/build/eigenwallet
+        env:
+          # Strip non-exported/debug symbols and enable thin LTO for a smaller shared library without changing Cargo.lock
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: |
           start=$(date +%s)
           cargo build -p ashigaru-swap --lib --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
@@ -330,11 +345,40 @@ jobs:
               exit 1
             fi
             echo "Version: \`$(cargo audit --version)\`"
-            echo '```'
             status=0
-            cargo audit > "$RUNNER_TEMP/cargo-audit.log" 2>&1 || status=$?
-            tail -n 60 "$RUNNER_TEMP/cargo-audit.log"
-            echo '```'
+            cargo audit --json > "$RUNNER_TEMP/cargo-audit.json" 2> "$RUNNER_TEMP/cargo-audit.log" || status=$?
+            # What is compiled into the library, on any platform, so each advisory says whether it reaches Ashigaru at all
+            cargo tree -p ashigaru-swap --locked --target all -e normal,build --prefix none --format '{p}' 2>/dev/null \
+              | sed 's/ (.*//' | sort -u > "$RUNNER_TEMP/engine-deps.txt" || true
+            # Every vulnerability as a row (the plain output's tail used to show only the warnings), then the warnings by kind
+            if ! python3 - "$RUNNER_TEMP/cargo-audit.json" "$RUNNER_TEMP/engine-deps.txt" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          engine = {line.strip() for line in open(sys.argv[2]) if line.strip()}
+          def in_engine(pkg):
+              return "yes" if f"{pkg['name']} v{pkg['version']}" in engine else "no"
+          vulns = report["vulnerabilities"]["list"]
+          built = sum(1 for v in vulns if in_engine(v["package"]) == "yes")
+          print(f"**{len(vulns)} vulnerabilities**, {built} in crates built into the swap engine.\n")
+          if vulns:
+              print("| Advisory | Crate | In the engine | Title | Fixed in |")
+              print("|---|---|---|---|---|")
+              for v in sorted(vulns, key=lambda v: (in_engine(v["package"]) == "no", v["package"]["name"], v["advisory"]["id"])):
+                  adv, pkg = v["advisory"], v["package"]
+                  fixed = ", ".join(v["versions"]["patched"]) or "no fix yet"
+                  title = adv["title"].replace("|", "\\|")
+                  print(f"| [{adv['id']}](https://rustsec.org/advisories/{adv['id']}) | {pkg['name']} {pkg['version']} | {in_engine(pkg)} | {title} | {fixed} |")
+          for kind, warnings in sorted(report.get("warnings", {}).items()):
+              names = sorted({f"{w['package']['name']} {w['package']['version']}" for w in warnings})
+              print(f"\n**{len(warnings)} {kind}**: {', '.join(names)}")
+          PY
+            then
+              echo "The report could not be read:"
+              echo '```'
+              tail -n 30 "$RUNNER_TEMP/cargo-audit.log"
+              echo '```'
+            fi
+            echo ""
             echo "cargo audit exit status: $status"
             exit "$status"
           } >> "$GITHUB_STEP_SUMMARY"
