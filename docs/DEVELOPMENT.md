@@ -71,7 +71,7 @@ version from the tag and are not stamped.
 | Module | Location | Coverage |
 |---|---|---|
 | `drongo` | `drongo/src/test/...` (18 files) | The valuable ones: PSBT, BIP47, script/address, wallet, output descriptors |
-| `sparrow` | `src/test/...` (13 files) | Mostly `io/` wallet-import round-trips (Electrum, Coldcard, etc.) and storage |
+| `sparrow` | `src/test/...` (13 files) | Mostly `io/` wallet-import round-trips (Electrum, Sparrow) and storage |
 | `darkjar` | none | Vendored code ships without tests — behavior is pinned by upstream provenance, not local tests |
 
 There are **no tests over the Whirlpool integration layer** (`sparrow/whirlpool/*` bridges).
