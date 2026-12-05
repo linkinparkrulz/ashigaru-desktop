@@ -2155,8 +2155,11 @@
 .dojobay-why { -fx-text-fill: -ag-warn-ink; }
 .dojobay-key { -fx-font-family: "Roboto", sans-serif; -fx-font-size: 12.5px; -fx-text-fill: -ag-text-faint; }
 .dojobay-value { -fx-font-family: "Roboto", sans-serif; -fx-font-size: 13px; -fx-text-fill: -ag-text; }
-.dojobay-note { -fx-text-fill: -ag-warn-ink; }
-.dojobay-note .ag-icon { -fx-text-fill: -ag-warn-ink; }
+.dojobay-note { -fx-text-fill: -ag-text-dim; }
+.dojobay-note .ag-icon { -fx-text-fill: -ag-text-dim; }
+.dojobay-note.signed { -fx-text-fill: -ag-green-ink; }
+.dojobay-note.signed .ag-icon { -fx-text-fill: -ag-green-ink; }
+.dojobay-why .ag-icon { -fx-text-fill: -ag-warn-ink; }
 
 /* ── Swap screens, restyled with the rest ────────────────────────────────────
    Their colours now come from the tokens above (amber for attention, green for done, red for the

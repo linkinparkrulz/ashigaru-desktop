@@ -204,6 +204,9 @@ public final class DojoBayDialog {
         note.setGraphic(Icons.of(listing.addressSigned() ? FontAwesome5.Glyph.CHECK_CIRCLE : FontAwesome5.Glyph.INFO_CIRCLE, 12));
         note.setGraphicTextGap(9);
         note.getStyleClass().add("dojobay-note");
+        if(listing.addressSigned()) {
+            note.getStyleClass().add("signed");
+        }
         content.getChildren().add(note);
         content.setPadding(new Insets(20));
         return content;
@@ -215,9 +218,10 @@ public final class DojoBayDialog {
         ButtonType dont = new ButtonType("Don't connect", ButtonBar.ButtonData.CANCEL_CLOSE);
         VBox content = confirmContent(listing);
         Label verifyStatus = new Label();
-        verifyStatus.getStyleClass().addAll("ag-read", "dojobay-why");
+        verifyStatus.getStyleClass().add("ag-read");
         verifyStatus.setWrapText(true);
         verifyStatus.setMinHeight(Region.USE_PREF_SIZE);
+        verifyStatus.setGraphicTextGap(9);
         verifyStatus.setVisible(false);
         verifyStatus.setManaged(false);
         content.getChildren().add(verifyStatus);
@@ -226,19 +230,16 @@ public final class DojoBayDialog {
         boolean[] verified = {listing.addressSigned()};
         Task<?>[] running = {null};
         Button connectBtn = (Button)dlg.getDialogPane().lookupButton(connect);
+        Button dontBtn = (Button)dlg.getDialogPane().lookupButton(dont);
         connectBtn.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
             if(verified[0]) {
                 return;
             }
             event.consume();
+            //Disabling the focused Connect button would hand focus to the Signed by field and select its whole payment code
+            dontBtn.requestFocus();
             connectBtn.setDisable(true);
-            verifyStatus.getStyleClass().remove("dojobay-why");
-            if(!verifyStatus.getStyleClass().contains("faint")) {
-                verifyStatus.getStyleClass().add("faint");
-            }
-            verifyStatus.setText("Verifying Electrum address with the operator's signed Dojo over Tor\u2026");
-            verifyStatus.setVisible(true);
-            verifyStatus.setManaged(true);
+            showStatus(dlg, verifyStatus, "Verifying the Electrum address with the operator's signed Dojo over Tor\u2026", false);
             Task<String> task = new Task<>() {
                 @Override
                 protected String call() throws Exception {
@@ -255,15 +256,7 @@ public final class DojoBayDialog {
             task.setOnFailed(e -> {
                 running[0] = null;
                 connectBtn.setDisable(false);
-                verifyStatus.getStyleClass().remove("faint");
-                if(!verifyStatus.getStyleClass().contains("dojobay-why")) {
-                    verifyStatus.getStyleClass().add("dojobay-why");
-                }
-                Throwable ex = task.getException();
-                String reason = ex == null || ex.getMessage() == null || ex.getMessage().isBlank()
-                        ? "the operator's Dojo did not confirm this Electrum address."
-                        : ex.getMessage();
-                verifyStatus.setText("Could not verify this Electrum address: " + reason);
+                showStatus(dlg, verifyStatus, verifyFailure(task.getException()), true);
             });
             Thread thread = new Thread(task, "dojo-bay-verify");
             thread.setDaemon(true);
@@ -276,6 +269,31 @@ public final class DojoBayDialog {
             }
         });
         return dlg.showAndWait().filter(answer -> answer == connect).isPresent() && verified[0];
+    }
+
+    /** Shows the line under the details, and grows the window to fit it so the buttons stay in view */
+    private static void showStatus(Dialog<ButtonType> dlg, Label status, String text, boolean failed) {
+        status.getStyleClass().removeAll("faint", "dojobay-why");
+        status.getStyleClass().add(failed ? "dojobay-why" : "faint");
+        status.setGraphic(failed ? Icons.of(FontAwesome5.Glyph.EXCLAMATION_CIRCLE, 12) : null);
+        status.setText(text);
+        status.setVisible(true);
+        status.setManaged(true);
+        if(dlg.getDialogPane().getScene() != null && dlg.getDialogPane().getScene().getWindow() != null) {
+            javafx.application.Platform.runLater(() -> dlg.getDialogPane().getScene().getWindow().sizeToScene());
+        }
+    }
+
+    /** Why the Electrum address could not be verified, said once: the verifier's own message often already opens with "Could not verify" */
+    static String verifyFailure(Throwable ex) {
+        String reason = ex == null || ex.getMessage() == null || ex.getMessage().isBlank() ? null : ex.getMessage().strip();
+        if(reason == null) {
+            return "Could not verify this Electrum address. The operator's Dojo did not confirm it.";
+        }
+        if(reason.startsWith("Could not verify")) {
+            return reason;
+        }
+        return "Could not verify this Electrum address. " + reason;
     }
 
     static String place(Listing listing) {

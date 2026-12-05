@@ -1103,13 +1103,20 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         VBox content = new VBox(10, body);
         content.setPadding(new Insets(20));
 
-        ButtonType dojoBay = new ButtonType("Browse Dojo Bay\u2026", ButtonBar.ButtonData.OK_DONE);
-        ButtonType privateServer = new ButtonType("Private Electrum\u2026", ButtonBar.ButtonData.OTHER);
+        //Private server sits on the left, as Refresh list does in the Dojo Bay list, so Later and Browse Dojo Bay pair up on the right.
+        //Every label is shown whole: no button is allowed to shrink to an ellipsis.
+        ButtonType dojoBay = new ButtonType("Browse Dojo Bay", ButtonBar.ButtonData.OK_DONE);
+        ButtonType privateServer = new ButtonType("Private server", ButtonBar.ButtonData.LEFT);
         ButtonType later = new ButtonType("Later", ButtonBar.ButtonData.CANCEL_CLOSE);
         dlg.getDialogPane().setContent(content);
         dlg.getDialogPane().getButtonTypes().addAll(dojoBay, privateServer, later);
         WalletCreationFlow.styleWizardButtons(dlg.getDialogPane());
-        dlg.getDialogPane().setPrefWidth(520);
+        for (ButtonType type : dlg.getDialogPane().getButtonTypes()) {
+            if (dlg.getDialogPane().lookupButton(type) instanceof Button button) {
+                button.setMinWidth(Region.USE_PREF_SIZE);
+            }
+        }
+        dlg.getDialogPane().setPrefWidth(560);
         AppServices.moveToActiveWindowScreen(dlg);
 
         Optional<ButtonType> choice = dlg.showAndWait();
