@@ -14,7 +14,7 @@ misunderstand, and the interface typeface changes across the whole app.
   in plain words (nothing was locked; choose another maker), and leaves that maker out of the offers
   for coins it would refuse again until Ashigaru is closed. A maker with a fault of its own is left
   out for 15 minutes. If every maker refuses a very small coin, it is too small to swap.
-- **The swap engine is eigenwallet 5.0.5.** Makers are moving to version 5, which changed the swap
+- **The swap engine is eigenwallet 5.1.0.** Makers are moving to version 5, which changed the swap
   protocol: both sides must run it, so a version 4 engine could not swap with them. Ashigaru now
   can, and offers from makers still on version 4 are left out and counted in the "not shown" line.
   Version 5 makes a taker prove, while the swap is set up, that it controls the coin. Ashigaru
@@ -51,6 +51,14 @@ misunderstand, and the interface typeface changes across the whole app.
   servers, so one server stuck on an old block no longer freezes confirmations and timelocks. The
   Monero node pool no longer fails after a node closes an idle connection. Nothing changes in the
   swap protocol, and 5.0.5's GUI change to turn Apollo on by default does not apply to Ashigaru.
+- **Engine 5.0.6 and 5.1.0: stricter signatures, fewer connections, more makers.** The engine only
+  connects directly to a maker's own addresses (its "wormhole") once you have started a swap with that
+  maker, instead of to every maker it has heard of. It accepts a maker's fee rate down to a quarter of
+  its own estimate (it was half), so fewer swaps fail on fee disagreement when fees are moving. During
+  setup it now requires low-S Bitcoin signatures from the maker, and both sides' signatures are put in
+  the standard low-S form before a transaction is published. Swaps set up before the update still load
+  and refund as before. Nothing changes in the timelocks or the approval time, and makers on any 5.x
+  version can still be used. 5.1.0's other changes are to eigenwallet's own window and do not apply.
 - **A Bitcoin server on your own network works with swaps.** The swap engine used to reach every
   Electrum server through Tor, and Tor refuses private addresses, so a Dojo or Electrum server at
   192.168.x.x, on this computer or at a `.local` name could never publish the swap's lock: the swap

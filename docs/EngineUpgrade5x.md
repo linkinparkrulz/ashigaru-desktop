@@ -229,3 +229,25 @@ fix is in `monero-rpc-pool`, which Ashigaru does not use (the engine reaches the
   `zeroize`, `webpki-roots`) are listed in the lock but are not built into the engine. cargo-audit is unchanged at 52.
 - **Not done.** monero-oxide asks for the distribution uncompressed (`compress: 0`, a TODO upstream). A compressed
   request would make each claim attempt much shorter.
+
+
+## Update: 5.0.5 to 5.1.0
+
+Pin `93839a2d2d3740048000c0651c0a461ea99d8c2b` (tag 5.1.0, through 5.0.6). 12 upstream commits, 63 files. No protocol or
+wire change, so `MIN_MAKER_VERSION` stays 5.0.0. Timelocks (30 and 144) and the approval timeout are unchanged.
+
+What changed for Ashigaru, and what was done:
+
+- **Patches:** all nine apply in order with `fetch.sh` (checked in a scratch clone).
+- **Shim** (`swap-engine/ashigaru-swap`): `EventLoop::new` is now `async`: it reads the peers of past swaps from the
+  database (`Database::get_swap_peer_ids`, implemented by eigenwallet's `SqliteDatabase`) so that their wormholes can
+  still be dialled. The shim awaits it. `TorDialFilter::new`'s flag is renamed (`allow_onion_dials`); Ashigaru passes
+  `true`, as before, since every dial goes through Tor.
+- **Taken as is:** wormholes are only dialled for swap partners (5.0.6); a maker's fee rate is accepted down to a
+  quarter of the local estimate, not half (5.0.6); low-S signatures are required from the maker during setup, and
+  witness signatures are normalized to low-S before broadcast (5.1.0). Swaps set up before 5.1.0 verify the maker's
+  stored signatures without the low-S rule, so they still load.
+- **Not applicable:** the GUI's zoom and full-screen changes, the onion-dial setting (Ashigaru dials only through Tor),
+  and the maker's price sources (HTX, Hyperliquid, KuCoin removed).
+- **Lock:** 5.1.0's `Cargo.lock` differs from 5.0.5's only in eigenwallet's own crate versions, so the overlay is the
+  previous one with those four versions changed. No dependency changed, so cargo-audit is unchanged.

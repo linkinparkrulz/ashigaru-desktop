@@ -407,8 +407,9 @@ impl Engine {
             }
         }
 
+        // Reads the makers of past swaps from the database: only their wormholes (direct addresses) are dialled
         let (event_loop, event_loop_handle) =
-            EventLoop::new(swarm, db.clone(), Some(handle.clone()), None)?;
+            EventLoop::new(swarm, db.clone(), Some(handle.clone()), None).await?;
         tasks.push(tokio::spawn(event_loop.run()));
 
         let past_swaps = read_past_swaps(&config.past_data_dirs, &config.data_dir).await;
