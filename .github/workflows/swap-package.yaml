@@ -24,7 +24,7 @@ jobs:
     # Package every platform whose engine built: a runner losing its network on one engine job
     # should not hold back the other three. A platform without an engine fails at its download.
     if: ${{ !cancelled() }}
-    # The four platforms, shared with Package and Release
+    # The platforms (package-platforms.yaml), shared with Package and Release
     uses: ./.github/workflows/package-platforms.yaml
     with:
       swap_engine: true

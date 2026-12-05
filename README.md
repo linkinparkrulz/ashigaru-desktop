@@ -87,7 +87,8 @@ Pre-built binaries for every platform are published on the [Releases](../../rele
 | Windows | `Ashigaru-X.Y.Z.exe` installer | Windows 10 | — |
 | macOS (Apple Silicon) | `Ashigaru-X.Y.Z-aarch64.dmg` | macOS 11.0 | No, ad-hoc signed |
 | macOS (Intel) | `Ashigaru-X.Y.Z-x86_64.dmg` | macOS 11.0 | No, ad-hoc signed |
-| Linux | `Ashigaru-X.Y.Z-x86_64.AppImage` | — | — |
+| Linux (x86_64) | `Ashigaru-X.Y.Z-x86_64.AppImage` | — | — |
+| Linux (64-bit Arm, e.g. Raspberry Pi 4/5) | `Ashigaru-X.Y.Z-aarch64.AppImage` (releases after 1.5.1) | — | — |
 
 Each release also includes `SHA256SUMS`, `MESSAGE.txt`, and `RELEASE-BIP47-SIGNATURE.txt` for verification.
 

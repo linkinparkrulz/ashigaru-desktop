@@ -90,7 +90,7 @@ class ReleaseFormatTest {
         }
     }
 
-    /** The four-platform packaging job, shared by release.yaml, package.yaml and swap-package.yaml */
+    /** The packaging job for every platform, shared by release.yaml, package.yaml and swap-package.yaml */
     private static final String PACKAGING = ".github/workflows/package-platforms.yaml";
 
     /** The text of one step of a workflow, from its "- name:" to the next step */
@@ -113,8 +113,9 @@ class ReleaseFormatTest {
         assertTrue(build.contains("uses: ./" + PACKAGING) && build.contains("release: true") && build.contains("swap_engine: true")
                 && build.contains("artifact_prefix: release-"), build);
         assertTrue(packaging.contains("name: ${{ inputs.artifact_prefix }}${{ matrix.artifact-name }}${{ inputs.artifact_suffix }}"));
-        for(String target : new String[] {"x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"}) {
+        for(String target : new String[] {"x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"}) {
             assertTrue(packaging.contains("target: " + target), target);
+            assertTrue(text(".github/workflows/swap-engine.yaml").contains("target: " + target), "an engine is built for " + target);
         }
         assertTrue(packaging.contains("name: swap-engine-${{ matrix.target }}"), "engine artifacts are named by target");
         //It is bundled where the app looks, checked inside the app, and its files are release assets like the packages
@@ -127,6 +128,22 @@ class ReleaseFormatTest {
         assertTrue(step(packaging, "Rename macOS DMG (x64)").contains("Ashigaru-${VERSION}-x86_64.dmg"));
         //The release job takes only the release artifacts, so the raw engine artifacts do not collide as assets
         assertTrue(workflow.contains("pattern: release-*"));
+    }
+
+    @Test
+    void eachLinuxArchitectureIsBuiltOnItsOwnRunnerAndNamedForIt() throws IOException {
+        String packaging = text(PACKAGING);
+        //A native build on each: jpackage, the JavaFX jars and the engine are those of the machine that builds them
+        assertTrue(packaging.matches("(?s).*- os: ubuntu-22\\.04\n\\s+artifact-name: Linux\n\\s+target: x86_64-unknown-linux-gnu\n\\s+prefix: linux-x86-64\n.*"));
+        assertTrue(packaging.matches("(?s).*- os: ubuntu-22\\.04-arm\n\\s+artifact-name: Linux-arm64\n\\s+target: aarch64-unknown-linux-gnu\n\\s+prefix: linux-aarch64\n.*"));
+        String engine = text(".github/workflows/swap-engine.yaml");
+        assertTrue(engine.matches("(?s).*- target: aarch64-unknown-linux-gnu\n\\s+host: ubuntu-22\\.04-arm\n.*"));
+        //The AppImage carries the architecture in its name, which the updater (ReleaseArtifactSelector) and packagers choose it by
+        String gradle = text("build.gradle");
+        assertTrue(gradle.contains("Ashigaru-${ashigaruTerminalVersion}-${releaseArch}.AppImage"));
+        assertTrue(text("docs/ReleaseFormat.md").contains("`Ashigaru-<version>-aarch64.AppImage`"));
+        //The release checks run once, not on both Linux runners
+        assertTrue(step(packaging, "Check the release workflows").contains("runner.arch == 'X64'"));
     }
 
     @Test
@@ -276,7 +293,7 @@ class ReleaseFormatTest {
                 assertFalse(WorkflowRunners.runnerValues(workflow).isEmpty(), file.toString());
             }
         }
-        assertTrue(WorkflowRunners.runnerValues(text(PACKAGING)).containsAll(List.of("windows-2022", "ubuntu-22.04", "macos-15", "macos-15-intel")));
+        assertTrue(WorkflowRunners.runnerValues(text(PACKAGING)).containsAll(List.of("windows-2022", "ubuntu-22.04", "ubuntu-22.04-arm", "macos-15", "macos-15-intel")));
     }
 
     @Test

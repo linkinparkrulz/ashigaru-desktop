@@ -76,18 +76,19 @@ to the workspace, and puts the vendored crates in place.
 | Target | Runner | Library | Tests run |
 |---|---|---|---|
 | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `libashigaru_swap.so` | yes |
+| `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` | `libashigaru_swap.so` | yes |
 | `aarch64-apple-darwin` | `macos-15` | `libashigaru_swap.dylib` | yes |
 | `x86_64-apple-darwin` | `macos-15-intel` | `libashigaru_swap.dylib` | yes |
 | `x86_64-pc-windows-gnu` | `ubuntu-22.04` (MinGW cross-compile) | `ashigaru_swap.dll` | no |
 
 Each job, in order: fetches eigenwallet and applies the patches (`fetch.sh`); installs Rust 1.92.0 and checks that is the
 version in use; sets flags that remove build paths from the output and fixes `SOURCE_DATE_EPOCH` to the commit time;
-installs the system build packages; for Windows, restores or builds MinGW gcc 14.3; runs the `ashigaru-swap` and
-`simple-request` tests, the Electrum certificate-check tests, and (Linux only) `cargo clippy -- -D warnings`; then builds
+installs the system build packages (the Arm Linux runner leaves out the Windows cross-build tools); for Windows, restores or builds MinGW gcc 14.3; runs the `ashigaru-swap` and
+`simple-request` tests, the Electrum certificate-check tests, and (Linux x86_64 only) `cargo clippy -- -D warnings`; then builds
 with `cargo build -p ashigaru-swap --lib --release` using `CARGO_PROFILE_RELEASE_STRIP=symbols`, thin LTO and one codegen
 unit. On macOS it records the minimum macOS version the library needs. On Windows it also ships the MinGW runtime DLLs the
 library imports (`libwinpthread-1.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll`). The files are uploaded as the artifact
-`swap-engine-<target>`. The Linux job also runs `cargo audit` (informational: `continue-on-error`) and uploads the resolved
+`swap-engine-<target>`. The Linux x86_64 job also runs `cargo audit` (informational: `continue-on-error`) and uploads the resolved
 `Cargo.lock` as the artifact `swap-engine-cargo-lock`, to be reviewed and committed as `swap-engine/Cargo.lock.overlay`.
 
 **Locked builds.** With `swap-engine/Cargo.lock.overlay` committed, cargo runs with `--locked`. Without it the build still
@@ -104,6 +105,7 @@ looks on the class path:
 |---|---|---|
 | Windows x64 | `win32-x86-64` | `ashigaru_swap.dll` and the three MinGW DLLs |
 | Linux x64 | `linux-x86-64` | `libashigaru_swap.so` |
+| Linux Arm64 | `linux-aarch64` | `libashigaru_swap.so` |
 | macOS Apple Silicon | `darwin-aarch64` | `libashigaru_swap.dylib` |
 | macOS Intel | `darwin-x86-64` | `libashigaru_swap.dylib` |
 

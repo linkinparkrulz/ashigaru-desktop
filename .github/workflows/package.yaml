@@ -28,7 +28,7 @@ jobs:
     # runner losing its network should not hold back the others. A platform asked to include an
     # engine that is missing fails at its download.
     if: ${{ !cancelled() }}
-    # The four platforms, shared with Swap build and Release
+    # The platforms (package-platforms.yaml), shared with Swap build and Release
     uses: ./.github/workflows/package-platforms.yaml
     with:
       swap_engine: ${{ inputs.swap_engine }}

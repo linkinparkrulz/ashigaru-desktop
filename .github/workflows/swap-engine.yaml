@@ -21,6 +21,8 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   CARGO_HTTP_MULTIPLEXING: false
   DEPS_BUILD_LINUX: autoconf nsis mingw-w64 build-essential pkg-config libtool ccache make cmake gcc g++ git curl lbzip2 gperf g++-mingw-w64-x86-64
+  # The Arm Linux runner builds only its own target, so it leaves out the Windows cross-compiler and installer tools of the list above
+  DEPS_BUILD_LINUX_ARM: autoconf build-essential pkg-config libtool ccache make cmake gcc g++ git curl lbzip2 gperf
   DEPS_BUILD_MACOS: autoconf automake pkg-config libtool ccache make cmake gcc git curl gperf
 
 jobs:
@@ -35,6 +37,11 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             host: ubuntu-22.04
+            lib: libashigaru_swap.so
+            test: true
+          # Natively on GitHub's Arm runner: Monero's depends build for aarch64-linux-gnu, which monero-sys maps this target to
+          - target: aarch64-unknown-linux-gnu
+            host: ubuntu-22.04-arm
             lib: libashigaru_swap.so
             test: true
           - target: aarch64-apple-darwin
@@ -86,6 +93,7 @@ jobs:
       - name: Install Rust 1.92.0
         shell: bash
         run: |
+          command -v rustup > /dev/null || { echo "::error::The ${{ matrix.host }} runner image has no rustup"; exit 1; }
           rustup toolchain install 1.92.0 --profile minimal --component clippy --target ${{ matrix.target }} --no-self-update
           rustup default 1.92.0
 
@@ -105,14 +113,15 @@ jobs:
       - name: Install build dependencies (Ubuntu)
         if: startsWith(matrix.host, 'ubuntu')
         run: |
+          if [ "$RUNNER_ARCH" = ARM64 ]; then deps="$DEPS_BUILD_LINUX_ARM"; else deps="$DEPS_BUILD_LINUX"; fi
           sudo apt-get update
-          sudo apt-get install -y $DEPS_BUILD_LINUX
+          sudo apt-get install -y $deps
           # Ubuntu's archive drops superseded versions, so exact pins would break the build at the next security update;
           # the versions used are recorded with the run instead
           {
             echo "### Build packages (${{ matrix.target }})"
             echo '```'
-            dpkg-query -W -f='${Package} ${Version}\n' $DEPS_BUILD_LINUX 2>/dev/null || true
+            dpkg-query -W -f='${Package} ${Version}\n' $deps 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

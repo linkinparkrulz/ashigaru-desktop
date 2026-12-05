@@ -1,7 +1,8 @@
 name: Package platforms
 
-# The four-platform packaging job shared by Package (package.yaml), Swap build (swap-package.yaml) and Release (release.yaml): one job per
-# platform builds the Windows installer, a DMG per macOS architecture or the AppImage, optionally with the swap engine inside, and uploads it.
+# The packaging job shared by Package (package.yaml), Swap build (swap-package.yaml) and Release (release.yaml): one job per platform builds
+# the Windows installer, a DMG per macOS architecture or an AppImage per Linux architecture, optionally with the swap engine inside, and
+# uploads it.
 # The callers differ only in the inputs below. A release (release: true) stamps no build number, runs the workflow checks, also uploads the
 # engine files as release assets, names the DMGs by version and architecture, and builds without the Gradle cache.
 on:
@@ -49,6 +50,12 @@ jobs:
             artifact-name: Linux
             target: x86_64-unknown-linux-gnu
             prefix: linux-x86-64
+            lib: libashigaru_swap.so
+          # Natively on GitHub's Arm runner, as the x86_64 one: the AppImage is named by the architecture it was built on (build.gradle)
+          - os: ubuntu-22.04-arm
+            artifact-name: Linux-arm64
+            target: aarch64-unknown-linux-gnu
+            prefix: linux-aarch64
             lib: libashigaru_swap.so
           - os: macos-15
             artifact-name: macOS-arm64
@@ -137,7 +144,7 @@ jobs:
 
       # The checks on the workflows themselves (pinned actions, timeouts, asset names, the release format), run by the release that relies on them
       - name: Check the release workflows
-        if: ${{ inputs.release && runner.os == 'Linux' }}
+        if: ${{ inputs.release && runner.os == 'Linux' && runner.arch == 'X64' }}
         # :test, the app's own: a bare "test" also runs drongo's, which fails with "No tests found" for this filter
         run: ./gradlew :test --tests 'com.sparrowwallet.sparrow.net.update.ReleaseFormatTest'
 
@@ -185,7 +192,7 @@ jobs:
         if: ${{ inputs.release && matrix.artifact-name == 'macOS-x64' }}
         run: mv build/jpackage/*.dmg "build/jpackage/Ashigaru-${VERSION}-x86_64.dmg"
 
-      # One package per platform: the .exe installer, a .dmg per macOS architecture and the AppImage.
+      # One package per platform: the .exe installer, a .dmg per macOS architecture and an AppImage per Linux architecture.
       # The in-app updater (ReleaseArtifactSelector) expects exactly these in a release.
       # One more try after a pause before giving up, as for the engine (swap-engine.yaml): a single upload timeout should not lose a build.
       # The retry's own failure fails the job.

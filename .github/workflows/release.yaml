@@ -21,7 +21,7 @@ jobs:
 
   build:
     needs: engine
-    # The four platforms, shared with Package and Swap build (package-platforms.yaml). release: true makes it a release build: no build number
+    # The platforms, shared with Package and Swap build (package-platforms.yaml). release: true makes it a release build: no build number
     # stamp and no Gradle cache, the workflow checks, the engine files as release assets, the DMGs named by version and architecture, and
     # each platform uploaded as release-<platform>.
     uses: ./.github/workflows/package-platforms.yaml

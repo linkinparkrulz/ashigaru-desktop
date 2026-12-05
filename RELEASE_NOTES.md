@@ -307,6 +307,13 @@ misunderstand, and the interface typeface changes across the whole app.
   your screen (on a smaller screen the window fits the screen instead). Swaps sits beside two menus, and the offers table needs room to be read. On a
   smaller screen the table folds the maker and rate under the amount.
 
+## Downloads
+
+- **Linux on 64-bit Arm gets its own AppImage**, `Ashigaru-<version>-aarch64.AppImage`, for a
+  Raspberry Pi 4 or 5 or another Arm computer, with the swap engine inside like the x86_64 one. The
+  updater offers each Linux computer the AppImage for its architecture. Ashigaru 1.5.1 and earlier
+  may mark the Arm AppImage as the match on an x86_64 computer: pick the `-x86_64` one there.
+
 # Ashigaru Desktop 1.5.2
 
 *Unreleased*
