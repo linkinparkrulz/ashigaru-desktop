@@ -4,6 +4,7 @@ name: Swap engine check
 # (swap-engine.yaml) is only run by the packaging workflows; this is the part that catches a Rust regression in a pull request. It builds
 # exactly like swap-engine.yaml's Linux job (same Rust release, compiler settings script and --locked overlay), so it can reuse that job's
 # Monero cache. A push to main that touches the engine runs it too, which keeps a cache that pull requests can read.
+# The Eigenwallet update workflow starts it by hand (workflow_dispatch) on the branch it proposes.
 on:
   pull_request:
     paths:
@@ -18,6 +19,8 @@ on:
       - '.github/workflows/swap-engine-pr.yaml'
       - '.github/scripts/swap-engine-*.sh'
       - '.github/scripts/cargo-audit-gate.py'
+  # Started by the Eigenwallet update workflow on the branch it pushes: a push made with the workflow token starts nothing
+  workflow_dispatch:
 
 permissions:
   contents: read

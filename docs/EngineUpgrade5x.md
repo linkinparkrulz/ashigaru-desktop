@@ -251,3 +251,29 @@ What changed for Ashigaru, and what was done:
   and the maker's price sources (HTX, Hyperliquid, KuCoin removed).
 - **Lock:** 5.1.0's `Cargo.lock` differs from 5.0.5's only in eigenwallet's own crate versions, so the overlay is the
   previous one with those four versions changed. No dependency changed, so cargo-audit is unchanged.
+
+Later releases are picked up by the `Eigenwallet update` workflow (`.github/workflows/eigenwallet-update.yaml`): see
+"Automatic engine updates" below.
+
+
+## Automatic engine updates
+
+`.github/workflows/eigenwallet-update.yaml` runs daily (and by hand from the Actions tab, optionally with a version). When
+eigenwallet/core has a release newer than `EIGENWALLET_REV` it runs `.github/scripts/eigenwallet-update.sh`, which:
+
+1. moves `EIGENWALLET_REV` to the release tag's commit, applies upstream's own `Cargo.lock` changes between the two releases
+   to `Cargo.lock.overlay` (so `ashigaru-swap`, the vendored crates and the reviewed updates stay), and updates the
+   version in `README.md`;
+2. runs `fetch.sh`, so every patch must still apply, and `cargo metadata --locked`, so the overlay must still resolve;
+3. notes whether eigenwallet's Rust release changed (the workflows pin it, and a workflow token cannot edit workflows).
+
+The workflow then pushes `engine/eigenwallet-<version>`, opens a pull request against the default branch with upstream's
+changelog, the results and a review checklist (an issue instead, if Actions may not open pull requests), and, when the
+patches and the lock are fine, starts `Swap engine check` and `Swap build` on the branch. A release that already has a
+branch is not proposed again.
+
+It does not merge, tag or release. What it cannot do is listed in the pull request: rebase a patch, adapt the shim to an
+upstream API change (5.1.0's async `EventLoop::new` was one), the Java side when the protocol, timelocks or approval
+timeout change, the notes in this file and `RELEASE_NOTES.md`, and the real swap before a release.
+
+The script can be run locally from a clean checkout: `bash .github/scripts/eigenwallet-update.sh [version]`.
