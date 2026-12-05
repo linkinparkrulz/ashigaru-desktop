@@ -155,6 +155,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
     private Label discoverNodesStatus;
 
     @FXML
+    private Field discoverNodesStatusField;
+
+    @FXML
     private ComboBoxTextField electrumHost;
 
     @FXML
@@ -218,6 +221,9 @@ public class ServerPreferencesController extends PreferencesDetailController {
         warningBodyShort.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
         warningBodyLong.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
         discoverNodesStatus.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+        //The Dojo Bay status row only takes space once there is something to say, or it leaves an empty row under Browse Dojo Bay
+        discoverNodesStatusField.visibleProperty().bind(discoverNodesStatus.textProperty().isNotEmpty());
+        discoverNodesStatusField.managedProperty().bind(discoverNodesStatusField.visibleProperty());
         //The box itself too, or the field row keeps the height of a single line and the warning
         //paints over the URL field below it rather than pushing it down. Not null-guarded: it is an
         //@FXML node of server.fxml, the only FXML this controller backs, and the wrap width below is

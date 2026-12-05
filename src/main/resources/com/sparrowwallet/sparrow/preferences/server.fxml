@@ -87,7 +87,7 @@
                 <Button fx:id="browseDojoBayBtn" text="Browse Dojo Bay…" onAction="#browseDojoBay" styleClass="secondary-btn" minWidth="-Infinity" />
                 <HelpLabel helpText="Lists the community Dojos on Dojo Bay, fetched over Tor. The list is used only when it is signed by Dojo Bay's known operator, each listing must be signed by its operator's BIP47 key, and its Electrum address is confirmed directly with the operator's signed Dojo over Tor before connecting." />
             </Field>
-            <Field text="">
+            <Field fx:id="discoverNodesStatusField" text="">
                 <Label fx:id="discoverNodesStatus" wrapText="true" />
             </Field>
             <Field text="Use Proxy:">

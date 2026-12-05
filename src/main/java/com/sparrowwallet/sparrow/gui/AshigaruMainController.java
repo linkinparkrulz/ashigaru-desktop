@@ -1103,13 +1103,17 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         VBox content = new VBox(10, body);
         content.setPadding(new Insets(20));
 
-        //Private server sits on the left, as Refresh list does in the Dojo Bay list, so Later and Browse Dojo Bay pair up on the right.
+        //Neither server kind is the preferred choice, so no button is the default (red) one. The three sit together on the right in
+        //this order on every platform: the button order is set here rather than left to the platform's, which would split them up.
         //Every label is shown whole: no button is allowed to shrink to an ellipsis.
-        ButtonType dojoBay = new ButtonType("Browse Dojo Bay", ButtonBar.ButtonData.OK_DONE);
-        ButtonType privateServer = new ButtonType("Private server", ButtonBar.ButtonData.LEFT);
+        ButtonType privateServer = new ButtonType("Private Electrum", ButtonBar.ButtonData.OTHER);
+        ButtonType dojoBay = new ButtonType("Browse Dojo Bay", ButtonBar.ButtonData.OTHER);
         ButtonType later = new ButtonType("Later", ButtonBar.ButtonData.CANCEL_CLOSE);
         dlg.getDialogPane().setContent(content);
-        dlg.getDialogPane().getButtonTypes().addAll(dojoBay, privateServer, later);
+        dlg.getDialogPane().getButtonTypes().addAll(privateServer, dojoBay, later);
+        if (dlg.getDialogPane().lookup(".button-bar") instanceof ButtonBar buttonBar) {
+            buttonBar.setButtonOrder("+UC");
+        }
         WalletCreationFlow.styleWizardButtons(dlg.getDialogPane());
         for (ButtonType type : dlg.getDialogPane().getButtonTypes()) {
             if (dlg.getDialogPane().lookupButton(type) instanceof Button button) {
