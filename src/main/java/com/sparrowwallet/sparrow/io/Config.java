@@ -933,8 +933,14 @@ public class Config {
         return appY;
     }
 
-    /** The main window's place and size, set together so they are written as one */
+    /**
+     * The main window's place and size, set together so they are written as one. A window that was never shown reports
+     * NaN for all four, and JSON has no NaN: such bounds are ignored, keeping the last real ones.
+     */
     public void setAppBounds(double x, double y, double width, double height) {
+        if(!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(width) || !Double.isFinite(height)) {
+            return;
+        }
         this.appX = x;
         this.appY = y;
         this.appWidth = width;
@@ -1012,6 +1018,15 @@ public class Config {
             }
         } catch(IOException e) {
             log.error("Error writing " + configFile.getAbsolutePath(), e);
+        } catch(RuntimeException e) {
+            //A value Gson cannot write (such as NaN). The previous file is untouched; drop the partial temp file and
+            //keep going, so neither the flush thread nor the shutdown hook dies on it
+            log.error("Error writing " + configFile.getAbsolutePath(), e);
+            try {
+                Files.deleteIfExists(tempFile.toPath());
+            } catch(IOException ignored) {
+                //Cleared before the next write anyway
+            }
         }
     }
 

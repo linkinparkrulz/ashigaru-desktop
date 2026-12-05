@@ -112,7 +112,9 @@ public final class MainWindowPlacement {
     public static void save(Stage stage) {
         Config config = Config.get();
         Rectangle2D bounds = normalBounds;
-        if(bounds == null && !stage.isMaximized()) {
+        //A window that was never shown (quit from a startup dialog) has NaN bounds: nothing to save then
+        if(bounds == null && !stage.isMaximized() && usable(stage.getX()) && usable(stage.getY())
+                && usable(stage.getWidth()) && usable(stage.getHeight())) {
             bounds = new Rectangle2D(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight());
         }
         if(bounds != null) {

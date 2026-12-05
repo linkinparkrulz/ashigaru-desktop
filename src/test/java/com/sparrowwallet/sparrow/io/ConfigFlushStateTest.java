@@ -93,6 +93,22 @@ class ConfigFlushStateTest {
         assertFalse(json.contains("configDirty"), json);
     }
 
+    @Test
+    void boundsOfAWindowNeverShownAreIgnoredAndTheRestIsStillWritten() throws Exception {
+        Config config = Config.get();
+        config.setAppBounds(10, 20, 1300, 850);
+        config.setAppBounds(Double.NaN, Double.NaN, Double.NaN, Double.NaN);
+        config.setTourShown(true);
+        config.writeRemainingConfig();
+
+        assertEquals(10.0, config.getAppX());
+        assertEquals(1300.0, config.getAppWidth());
+        String json = Files.readString(configFile().toPath(), StandardCharsets.UTF_8);
+        assertFalse(json.contains("NaN"), json);
+        assertTrue(json.contains("\"tourShown\": true") || json.contains("\"tourShown\":true"), json);
+        assertTrue(json.contains("\"appWidth\": 1300.0") || json.contains("\"appWidth\":1300.0"), json);
+    }
+
     private File configFile() {
         return new File(home.toFile(), Config.CONFIG_FILENAME);
     }
