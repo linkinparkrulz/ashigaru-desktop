@@ -96,9 +96,9 @@ public class AshigaruGui extends Application {
         installDialogScrim(stage, scrim);
 
         //Size to the usable screen area (excluding panels/docks). Window managers pass the minimum size
-        //on as a hint, and one larger than the usable area greys out maximize, refuses tiling and lets
-        //the panel cover the bottom of the window, so neither the minimum nor the initial size may
-        //exceed it. The sidebar scrolls instead of setting the minimum height.
+        //on as a hint, and one as large as the usable area greys out maximize, refuses tiling and lets
+        //the panel cover the bottom of the window, so the minimum stays inside it and the initial size
+        //may not exceed it. The sidebar scrolls instead of setting the minimum height.
         Rectangle2D visualBounds = Screen.getPrimary().getVisualBounds();
         Scene scene = new Scene(root, WindowSizing.width(visualBounds.getWidth()), WindowSizing.height(visualBounds.getHeight()));
         AppServices.addAshigaruStylesheets(scene.getStylesheets());
@@ -112,6 +112,8 @@ public class AshigaruGui extends Application {
         stage.setMinWidth(WindowSizing.minWidth(visualBounds.getWidth()));
         stage.setMinHeight(WindowSizing.minHeight(visualBounds.getHeight()));
         stage.setScene(scene);
+        //Reopens where it was left, at the size it was left
+        MainWindowPlacement.restore(stage);
 
         // Set app icon (window + macOS Dock). Use the padded variant: the full-bleed circle logo
         // touches the canvas edges, so the OS renders it larger than neighbouring dock icons (which
@@ -291,8 +293,9 @@ public class AshigaruGui extends Application {
         //Swaps run whenever they are turned on, whichever wallets are open
         SwapService.get().startIfEnabled();
         //Must follow show(): JavaFX only centres the stage, and only knows its decorated size, once
-        //it is on screen. Before that getX/getY/getHeight have nothing useful to clamp.
-        AppServices.clampToScreen(mainStage);
+        //it is on screen. Before that getX/getY/getHeight have nothing useful to clamp. On X11 window
+        //managers the title bar arrives a moment later still, so it is fitted again as that settles.
+        MainWindowPlacement.keepOnScreenWhileSettling(mainStage);
 
         // Collect wallet files: recent list (preserves order) + full wallets-dir scan
         // so wallets appear in the dropdown even if never explicitly "opened" before.
@@ -353,8 +356,7 @@ public class AshigaruGui extends Application {
         // Discovered Dojo listings are ephemeral: drop them on shutdown so they don't persist on disk
         // while closed and are re-discovered fresh next launch.
         Config.get().clearDiscoveredServers();
-        Config.get().setAppWidth(mainStage.getWidth());
-        Config.get().setAppHeight(mainStage.getHeight());
+        MainWindowPlacement.save(mainStage);
         mainStage.close();
         AshigaruTerminal.Instance inst = AshigaruTerminal.getSparrowInstance();
         if (inst != null) inst.freeLock();

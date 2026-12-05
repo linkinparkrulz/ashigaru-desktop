@@ -114,8 +114,12 @@ public class Config {
     private boolean usePayNym;
     private boolean sameAppMixing;
     private boolean mempoolFullRbf;
+    //The main window's place and size when it was last closed (its size while not maximized), and whether it was maximized
+    private Double appX;
+    private Double appY;
     private Double appWidth;
     private Double appHeight;
+    private boolean appMaximized;
 
     private static Config INSTANCE;
 
@@ -918,6 +922,32 @@ public class Config {
 
     public void setAppHeight(Double appHeight) {
         this.appHeight = appHeight;
+        flush();
+    }
+
+    public Double getAppX() {
+        return appX;
+    }
+
+    public Double getAppY() {
+        return appY;
+    }
+
+    /** The main window's place and size, set together so they are written as one */
+    public void setAppBounds(double x, double y, double width, double height) {
+        this.appX = x;
+        this.appY = y;
+        this.appWidth = width;
+        this.appHeight = height;
+        flush();
+    }
+
+    public boolean isAppMaximized() {
+        return appMaximized;
+    }
+
+    public void setAppMaximized(boolean appMaximized) {
+        this.appMaximized = appMaximized;
         flush();
     }
 
