@@ -121,7 +121,7 @@ misunderstand, and the interface typeface changes across the whole app.
   or logged, and nothing is sent anywhere. Anyone who has both the QR and the words can see the accounts' addresses and
   balances. The window lists the four steps (pair Sentinel with a Dojo you control or trust, tap NEW, scan the QR code or
   paste the pairing text, type the 3 pairing words with their hyphens and tap DECRYPT) above the words, and links to
-  Sentinel on GitHub (https://github.com/tetragrammalol/sentinel-android-dojobay) for anyone who does not have it; the link
+  Sentinel on GitHub (https://github.com/Sentinel-Watch-OSP/sentinel-android/releases) for anyone who does not have it; the link
   opens through the Leaving Tor window. Also: **Copy pairing text** for Sentinel's paste box.
 
 - **Tools has a Sign tab, the counterpart of the Verifier.** Choose an open wallet, enter a message (a challenge
