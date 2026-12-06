@@ -109,6 +109,16 @@ class ConfigFlushStateTest {
         assertTrue(json.contains("\"appWidth\": 1300.0") || json.contains("\"appWidth\":1300.0"), json);
     }
 
+    @Test
+    void whetherTheWindowWasMaximizedIsWritten() throws Exception {
+        Config config = Config.get();
+        config.setAppMaximized(true);
+        config.writeRemainingConfig();
+
+        String json = Files.readString(configFile().toPath(), StandardCharsets.UTF_8);
+        assertTrue(json.contains("\"appMaximized\": true") || json.contains("\"appMaximized\":true"), json);
+    }
+
     private File configFile() {
         return new File(home.toFile(), Config.CONFIG_FILENAME);
     }

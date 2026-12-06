@@ -119,7 +119,8 @@ public class Config {
     private Double appY;
     private Double appWidth;
     private Double appHeight;
-    private boolean appMaximized;
+    //Set on the JavaFX thread, read when the config is written on the flush thread
+    private volatile boolean appMaximized;
 
     private static Config INSTANCE;
 
