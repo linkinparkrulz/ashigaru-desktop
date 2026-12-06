@@ -1,5 +1,7 @@
 # Swap UI refinement plan
 
+> **Historical document.** This is the plan for reworking the swap screens before the `xmr-swap` branch was merged into `main` (the merge is in the repository history). It is kept for the reasoning behind the decisions and is **not** kept up to date; the code is the source of truth. For what the swap screens do now, see [FEATURES.md](FEATURES.md).
+
 How the swap screens are being reworked ahead of merging `xmr-swap` into `main`. The aim is not more
 features. It is making the swap easier to read, harder to misunderstand, and honest about recovery.
 
@@ -93,9 +95,9 @@ These need the swap engine, Tor and live makers, which the automated tests canno
 - A swap running through the cancel timelock: Ashigaru cancels and refunds by itself, with no button.
 - The countdown against real blocks, and that the `TimelockChange` events arrive.
 
-## Engine: eigenwallet 5.0.5
+## Engine: eigenwallet 5.1.0
 
-The engine moved from 4.16.1 to 5.0.2, then 5.0.4 and 5.0.5 (`swap-engine/EIGENWALLET_REV`, eight patches). The scope, the reasons
+The engine moved from 4.16.1 to 5.0.2, then 5.0.4, 5.0.5 and 5.1.0 (`swap-engine/EIGENWALLET_REV`, nine patches). The scope, the reasons
 and the risks are in `docs/EngineUpgrade5x.md`. Makers on version 4 are now the incompatible ones
 (`SwapEngine.Quote.MIN_MAKER_VERSION` is 5.0.0), and a maker at 6.0.0 or later is left out until the engine
 is checked against it (`FIRST_UNSUPPORTED_MAKER_VERSION`). When the engine moves again, re-read the timelocks

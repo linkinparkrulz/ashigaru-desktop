@@ -1,0 +1,7 @@
+# Accepted findings of the Java dependency scan (security.yaml, Trivy), one CVE per line. Anything else HIGH or CRITICAL in the jars the app
+# ships fails the scan. Each entry says why, and expires so it is looked at again; an expired entry stops matching and fails the scan.
+
+# H2 2.1.214 (com.h2database:h2), HIGH, disputed by the H2 project. It needs the H2 Console or a TCP/PG server started with the password on
+# the command line; Ashigaru starts neither (its only org.h2.tools use is ChangeFileEncryption). H2 stays on 2.1.214 because 2.2+ cannot open
+# existing .mv.db wallets without a migration (T4-REPORT.md; the migration is Jordan's decision).
+CVE-2022-45868 exp:2027-06-30

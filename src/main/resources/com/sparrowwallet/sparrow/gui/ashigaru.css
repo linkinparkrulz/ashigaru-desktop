@@ -1148,10 +1148,12 @@
     -fx-background-color: transparent;
 }
 /* Literals, not -ag-* lookups: the bubble skin sits outside the card, so a lookup here would
-   resolve through the anchored node's subtree (see #tourPopover below). */
+   resolve through the anchored node's subtree (see #tourPopover below). The popover library's own
+   sheet on the bubble outranks this rule for the tour, so TourManager also sets fill and stroke
+   inline (BUBBLE_STYLE); keep the two in step. */
 .popover > .border {
-    -fx-fill: -ag-bg-light;
-    -fx-stroke: -ag-accent;
+    -fx-fill: #1E2026;
+    -fx-stroke: #cc1111;
     -fx-stroke-width: 1.25;
     -fx-effect: dropshadow(gaussian, rgba(204,17,17,0.35), 18, 0.2, 0, 4);
 }
@@ -2155,8 +2157,11 @@
 .dojobay-why { -fx-text-fill: -ag-warn-ink; }
 .dojobay-key { -fx-font-family: "Roboto", sans-serif; -fx-font-size: 12.5px; -fx-text-fill: -ag-text-faint; }
 .dojobay-value { -fx-font-family: "Roboto", sans-serif; -fx-font-size: 13px; -fx-text-fill: -ag-text; }
-.dojobay-note { -fx-text-fill: -ag-warn-ink; }
-.dojobay-note .ag-icon { -fx-text-fill: -ag-warn-ink; }
+.dojobay-note { -fx-text-fill: -ag-text-dim; }
+.dojobay-note .ag-icon { -fx-text-fill: -ag-text-dim; }
+.dojobay-note.signed { -fx-text-fill: -ag-green-ink; }
+.dojobay-note.signed .ag-icon { -fx-text-fill: -ag-green-ink; }
+.dojobay-why .ag-icon { -fx-text-fill: -ag-warn-ink; }
 
 /* ── Swap screens, restyled with the rest ────────────────────────────────────
    Their colours now come from the tokens above (amber for attention, green for done, red for the

@@ -20,6 +20,16 @@ class SwapIdentityTest {
     }
 
     @Test
+    void getSeedReturnsACopyTheEngineCanZeroWithoutAffectingTheIdentity() throws Exception {
+        SwapIdentity identity = SwapIdentity.current(swapsDir);
+        byte[] copy = identity.getSeed();
+        byte[] kept = identity.getSeed();
+        java.util.Arrays.fill(copy, (byte)0);
+        assertArrayEquals(kept, identity.getSeed());
+        assertFalse(java.util.Arrays.equals(copy, identity.getSeed()));
+    }
+
+    @Test
     void currentIdentityPersists() throws Exception {
         SwapIdentity first = SwapIdentity.current(swapsDir);
         SwapIdentity again = SwapIdentity.current(swapsDir);
@@ -347,5 +357,58 @@ class SwapIdentityTest {
         IOException refused = assertThrows(IOException.class, () -> SwapIdentity.current(swapsDir));
         assertTrue(refused.getMessage().contains("can't read its swap identity"), refused.getMessage());
         assertFalse(new File(swapsDir, "identity").exists(), "no new identity was taken");
+    }
+
+    @Test
+    void theSeedFilesAreOwnerOnlyAndTheWrittenBytesAreZeroed() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(swapsDir.toPath().getFileSystem().supportedFileAttributeViews().contains("posix"));
+        SwapIdentity identity = SwapIdentity.current(swapsDir);
+        for(File file : new File[] {new File(swapsDir, "identity"), new File(identity.getDataDir(), SwapIdentity.SEED_COPY)}) {
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())), file.getName());
+        }
+
+        byte[] content = SwapIdentity.hexAscii(identity.getSeed());
+        File target = new File(swapsDir, "written");
+        SwapIdentity.writeAtomically(target, content);
+        assertEquals(com.sparrowwallet.drongo.Utils.bytesToHex(identity.getSeed()), Files.readString(target.toPath()));
+        assertArrayEquals(new byte[content.length], content, "the caller's copy is zeroed");
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(target.toPath())));
+    }
+
+    @Test
+    void aLeftoverTempFileWithWiderPermissionsOrALinkIsReplacedNotWrittenThrough() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(swapsDir.toPath().getFileSystem().supportedFileAttributeViews().contains("posix"));
+        File target = new File(swapsDir, "written");
+        File temp = new File(swapsDir, "written.tmp");
+        File elsewhere = new File(swapsDir.getParentFile(), swapsDir.getName() + "-elsewhere");
+        Files.writeString(elsewhere.toPath(), "untouched");
+        try {
+            Files.createSymbolicLink(temp.toPath(), elsewhere.toPath());
+            SwapIdentity.writeAtomically(target, "abcd".getBytes(StandardCharsets.US_ASCII));
+            assertEquals("untouched", Files.readString(elsewhere.toPath()));
+            assertEquals("abcd", Files.readString(target.toPath()));
+            assertFalse(Files.isSymbolicLink(target.toPath()));
+            assertFalse(temp.exists());
+
+            Files.writeString(temp.toPath(), "old");
+            Files.setPosixFilePermissions(temp.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-rw-"));
+            SwapIdentity.writeAtomically(target, "ef01".getBytes(StandardCharsets.US_ASCII));
+            assertEquals("ef01", Files.readString(target.toPath()));
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(target.toPath())));
+        } finally {
+            Files.deleteIfExists(elsewhere.toPath());
+        }
+    }
+
+    @Test
+    void hexAsciiRoundTripsAndRejectsWhatIsNotHex() {
+        byte[] seed = new byte[32];
+        new java.security.SecureRandom().nextBytes(seed);
+        byte[] hex = SwapIdentity.hexAscii(seed);
+        assertEquals(com.sparrowwallet.drongo.Utils.bytesToHex(seed), new String(hex, StandardCharsets.US_ASCII));
+        byte[] padded = (" " + new String(hex, StandardCharsets.US_ASCII).toUpperCase(java.util.Locale.ROOT) + "\n").getBytes(StandardCharsets.US_ASCII);
+        assertArrayEquals(seed, SwapIdentity.fromHexAscii(padded));
+        assertNull(SwapIdentity.fromHexAscii("abc".getBytes(StandardCharsets.US_ASCII)));
+        assertNull(SwapIdentity.fromHexAscii("zz".getBytes(StandardCharsets.US_ASCII)));
     }
 }

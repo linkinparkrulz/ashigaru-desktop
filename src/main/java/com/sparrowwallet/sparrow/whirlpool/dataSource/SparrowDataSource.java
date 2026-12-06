@@ -33,16 +33,26 @@ import com.sparrowwallet.sparrow.event.WalletAddressesChangedEvent;
 import com.sparrowwallet.sparrow.event.WalletHistoryChangedEvent;
 import com.sparrowwallet.sparrow.net.ElectrumServer;
 import com.sparrowwallet.sparrow.whirlpool.Whirlpool;
-import javafx.application.Platform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SparrowDataSource extends WalletResponseDataSource {
     private static final Logger log = LoggerFactory.getLogger(SparrowDataSource.class);
 
+    //zpub -> open wallet, so a refresh does not re-serialize every open wallet's xpub for every zpub. Keyed by network too;
+    //an entry is only trusted while its wallet is still open, and is dropped when it is not or when this data source closes
+    private static final Map<String, Wallet> WALLETS_BY_ZPUB = new ConcurrentHashMap<>();
+
     private final String walletIdentifierPrefix;
+
+    //Refreshes asked for by events run here, never on the FX thread that posts them; a burst of events while one is queued runs it once
+    private final ThreadPoolExecutor refreshExecutor;
+    private final AtomicBoolean refreshQueued = new AtomicBoolean(false);
+    private final AtomicBoolean refreshAfterStarting = new AtomicBoolean(false);
 
     public SparrowDataSource(
             WhirlpoolWallet whirlpoolWallet,
@@ -53,6 +63,13 @@ public class SparrowDataSource extends WalletResponseDataSource {
 
         // prefix matching <prefix>:master, :Premix, :Postmix
         this.walletIdentifierPrefix = getWhirlpoolWallet().getWalletIdentifier().replace(":master", "");
+
+        this.refreshExecutor = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), runnable -> {
+            Thread thread = new Thread(runnable, "Whirlpool-Refresh");
+            thread.setDaemon(true);
+            return thread;
+        });
+        this.refreshExecutor.allowCoreThreadTimeOut(true);
     }
 
     @Override
@@ -64,6 +81,14 @@ public class SparrowDataSource extends WalletResponseDataSource {
     @Override
     public void close() throws Exception {
         EventManager.get().unregister(this);
+        refreshExecutor.shutdown();
+        try {
+            for(String zpub : getWalletSupplier().getPubs(true)) {
+                WALLETS_BY_ZPUB.remove(walletCacheKey(zpub));
+            }
+        } catch(Exception e) {
+            log.debug("Error clearing wallet cache", e);
+        }
         super.close();
     }
 
@@ -234,7 +259,29 @@ public class SparrowDataSource extends WalletResponseDataSource {
     }
 
     static Wallet getWallet(String zpub) {
-        return AppServices.get().getOpenWallets().keySet().stream()
+        Set<Wallet> openWallets = AppServices.get().getOpenWallets().keySet();
+        String key = walletCacheKey(zpub);
+        Wallet cached = WALLETS_BY_ZPUB.get(key);
+        if(cached != null) {
+            if(openWallets.contains(cached)) {
+                return cached;
+            }
+            WALLETS_BY_ZPUB.remove(key, cached);
+        }
+
+        Wallet wallet = findWallet(openWallets, zpub);
+        if(wallet != null) {
+            WALLETS_BY_ZPUB.put(key, wallet);
+        }
+        return wallet;
+    }
+
+    private static String walletCacheKey(String zpub) {
+        return Network.get().getName() + ":" + zpub;
+    }
+
+    static Wallet findWallet(Collection<Wallet> openWallets, String zpub) {
+        return openWallets.stream()
                 .filter(wallet -> {
                     try {
                         List<ExtendedKey.Header> headers = ExtendedKey.Header.getHeaders(Network.get());
@@ -251,37 +298,61 @@ public class SparrowDataSource extends WalletResponseDataSource {
 
     @Subscribe
     public void walletHistoryChanged(WalletHistoryChangedEvent event) {
-        refreshWallet(event.getWalletId(), event.getWallet(), 0);
+        refreshWallet(event.getWalletId(), event.getWallet());
     }
 
     @Subscribe
     public void walletAddressesChanged(WalletAddressesChangedEvent event) {
-        refreshWallet(event.getWalletId(), event.getWallet(), 0);
+        refreshWallet(event.getWalletId(), event.getWallet());
     }
 
     @Subscribe
     public void newBlock(NewBlockEvent event) {
-        try {
-            refresh();
-        } catch (Exception e) {
-            log.error("", e);
-        }
+        requestRefresh();
     }
 
-    private void refreshWallet(String walletId, Wallet wallet, int i) {
+    private void refreshWallet(String walletId, Wallet wallet) {
         try {
             // match <prefix>:master, :Premix, :Postmix
             if(walletId.startsWith(walletIdentifierPrefix) && (wallet.isWhirlpoolMasterWallet() || wallet.isWhirlpoolChildWallet())) {
-                //Workaround to avoid refreshing the wallet after it has been opened, but before it has been started
+                //Avoid refreshing the wallet after it has been opened, but before it has been started: wait for the start to finish
                 Whirlpool whirlpool = AppServices.getWhirlpoolServices().getWhirlpool(wallet);
-                if(whirlpool != null && whirlpool.isStarting() && i < 1000) {
-                    Platform.runLater(() -> refreshWallet(walletId, wallet, i+1));
-                } else {
-                    refresh();
+                if(whirlpool == null) {
+                    requestRefresh();
+                } else if(refreshAfterStarting.compareAndSet(false, true)) {
+                    whirlpool.runWhenNotStarting(() -> {
+                        refreshAfterStarting.set(false);
+                        requestRefresh();
+                    });
                 }
             }
         } catch (Exception e) {
             log.error("Error refreshing wallet", e);
+        }
+    }
+
+    /** Queues a refresh on the refresh thread, unless one is already queued that has not started yet */
+    void requestRefresh() {
+        if(!refreshQueued.compareAndSet(false, true)) {
+            return;
+        }
+
+        try {
+            refreshExecutor.execute(() -> {
+                refreshQueued.set(false);
+                if(refreshExecutor.isShutdown()) {
+                    //close() was called while this was queued: do not read wallets or push to a closed Whirlpool wallet
+                    return;
+                }
+                try {
+                    refresh();
+                } catch(Exception e) {
+                    log.error("Error refreshing wallet", e);
+                }
+            });
+        } catch(RejectedExecutionException e) {
+            //Closed
+            refreshQueued.set(false);
         }
     }
 

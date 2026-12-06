@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What the Tor daemon needs under the hardened runtime. kmp-tor's "tor" is only a launcher: it loads the real Tor from
+     @executable_path/libtor.dylib, a library signed by kmp-tor's own Developer ID team. Re-signed ad hoc here, the launcher
+     has no team, so library validation would refuse that dylib and the daemon would exit at once: disable-library-validation
+     is required. The two executable-memory entitlements let Tor compile its proof-of-work solver. Nothing else.
+     TorEntitlementsTest pins this list. -->
+<plist version="1.0">
+  <dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+  </dict>
+</plist>

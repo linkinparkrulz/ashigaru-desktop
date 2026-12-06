@@ -118,16 +118,6 @@ public class WalletForm {
         storage.saveWallet(wallet);
     }
 
-    public void saveAndRefresh() throws IOException, StorageException {
-        wallet.clearHistory();
-        save();
-        refreshHistory(AppServices.getCurrentBlockHeight());
-    }
-
-    public void saveBackup() throws IOException {
-        storage.backupWallet();
-    }
-
     protected void backgroundUpdate() {
         try {
             storage.updateWallet(wallet);
@@ -307,10 +297,6 @@ public class WalletForm {
         }
 
         return changedNodes;
-    }
-
-    public void addWalletTransactionNodes(Set<WalletNode> transactionNodes) {
-        walletTransactionNodes.add(transactionNodes);
     }
 
     private Set<WalletNode> getWalletTransactionNodes(Set<WalletNode> walletNodes) {
@@ -690,6 +676,10 @@ public class WalletForm {
                 EventManager.get().unregister(this);
                 for(WalletForm nestedWalletForm : nestedWalletForms) {
                     EventManager.get().unregister(nestedWalletForm);
+                    //Clear the nested accounts' retrieved script hashes too, so a closed wallet leaves none behind
+                    if(nestedWalletForm.getWallet().isValid()) {
+                        AppServices.clearTransactionHistoryCache(nestedWalletForm.getWallet());
+                    }
                 }
             }
         }

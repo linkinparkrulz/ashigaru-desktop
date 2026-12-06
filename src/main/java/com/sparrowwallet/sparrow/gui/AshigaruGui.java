@@ -42,6 +42,7 @@ public class AshigaruGui extends Application {
 
     private Stage mainStage;
     private AshigaruMainController mainController;
+    private volatile Runnable onTorReadyForSplash;
 
     // Mirrors SparrowTerminal.walletData — keyed by walletId, master wallets only
     private final Map<String, WalletForm> walletForms = new LinkedHashMap<>();
@@ -95,9 +96,9 @@ public class AshigaruGui extends Application {
         installDialogScrim(stage, scrim);
 
         //Size to the usable screen area (excluding panels/docks). Window managers pass the minimum size
-        //on as a hint, and one larger than the usable area greys out maximize, refuses tiling and lets
-        //the panel cover the bottom of the window, so neither the minimum nor the initial size may
-        //exceed it. The sidebar scrolls instead of setting the minimum height.
+        //on as a hint, and one as large as the usable area greys out maximize, refuses tiling and lets
+        //the panel cover the bottom of the window, so the minimum stays inside it and the initial size
+        //may not exceed it. The sidebar scrolls instead of setting the minimum height.
         Rectangle2D visualBounds = Screen.getPrimary().getVisualBounds();
         Scene scene = new Scene(root, WindowSizing.width(visualBounds.getWidth()), WindowSizing.height(visualBounds.getHeight()));
         AppServices.addAshigaruStylesheets(scene.getStylesheets());
@@ -111,6 +112,8 @@ public class AshigaruGui extends Application {
         stage.setMinWidth(WindowSizing.minWidth(visualBounds.getWidth()));
         stage.setMinHeight(WindowSizing.minHeight(visualBounds.getHeight()));
         stage.setScene(scene);
+        //Reopens where it was left, at the size it was left
+        MainWindowPlacement.restore(stage);
 
         // Set app icon (window + macOS Dock). Use the padded variant: the full-bleed circle logo
         // touches the canvas edges, so the OS renders it larger than neighbouring dock icons (which
@@ -166,22 +169,48 @@ public class AshigaruGui extends Application {
         AppServices.get().start();
 
         if (Config.get().getMode() != Mode.ONLINE) {
-            setSplashStatus(splashStage, "Offline mode enabled. Opening workspace…");
+            setSplashStatus(splashStage, "Offline mode enabled. Opening workspace\u2026");
             skipRemainingSplashSteps(splashStage);
             PauseTransition offlineDelay = new PauseTransition(Duration.seconds(3));
             offlineDelay.setOnFinished(e -> revealMain.run());
             offlineDelay.play();
+        } else if (!Config.get().hasServer()) {
+            //No Electrum server chosen yet (first run on mainnet, or migrated from a retired default):
+            //boot Tor and open the workspace as soon as Tor is ready so the user can pick a verified Dojo or private server.
+            setSplashStatus(splashStage, "Starting Tor\u2026");
+            PauseTransition timeout = new PauseTransition(Duration.seconds(30));
+            Runnable openWithoutServer = () -> {
+                onTorReadyForSplash = null;
+                timeout.stop();
+                skipRemainingSplashSteps(splashStage);
+                revealMain.run();
+            };
+            timeout.setOnFinished(e -> {
+                setSplashStatus(splashStage, "Opening workspace while Tor starts\u2026");
+                openWithoutServer.run();
+            });
+            if (!Config.get().requiresInternalTor() || AppServices.isTorRunning()) {
+                PauseTransition readyDelay = new PauseTransition(Duration.seconds(2));
+                readyDelay.setOnFinished(e -> openWithoutServer.run());
+                readyDelay.play();
+            } else {
+                onTorReadyForSplash = () -> Platform.runLater(() -> {
+                    setSplashStatus(splashStage, "Tor ready. Opening workspace\u2026");
+                    openWithoutServer.run();
+                });
+                timeout.play();
+            }
         } else {
-            setSplashStatus(splashStage, "Starting network services…");
+            setSplashStatus(splashStage, "Starting network services\u2026");
             PauseTransition timeout = new PauseTransition(Duration.seconds(30));
             timeout.setOnFinished(e -> {
-                setSplashStatus(splashStage, "Opening workspace while network connects…");
+                setSplashStatus(splashStage, "Opening workspace while network connects\u2026");
                 revealMain.run();
             });
 
             AppServices.onlineProperty().addListener((obs, wasOnline, isOnline) -> {
                 if (isOnline) {
-                    setSplashStatus(splashStage, "Connected. Opening workspace…");
+                    setSplashStatus(splashStage, "Connected. Opening workspace\u2026");
                     timeout.stop();
                     revealMain.run();
                 }
@@ -264,8 +293,9 @@ public class AshigaruGui extends Application {
         //Swaps run whenever they are turned on, whichever wallets are open
         SwapService.get().startIfEnabled();
         //Must follow show(): JavaFX only centres the stage, and only knows its decorated size, once
-        //it is on screen. Before that getX/getY/getHeight have nothing useful to clamp.
-        AppServices.clampToScreen(mainStage);
+        //it is on screen. Before that getX/getY/getHeight have nothing useful to clamp. On X11 window
+        //managers the title bar arrives a moment later still, so it is fitted again as that settles.
+        MainWindowPlacement.keepOnScreenWhileSettling(mainStage);
 
         // Collect wallet files: recent list (preserves order) + full wallets-dir scan
         // so wallets appear in the dropdown even if never explicitly "opened" before.
@@ -302,14 +332,31 @@ public class AshigaruGui extends Application {
         return name.endsWith(".mv.db") || name.endsWith(".json");
     }
 
+    @Subscribe
+    public void torReady(TorReadyStatusEvent event) {
+        Runnable ready = onTorReadyForSplash;
+        if (ready != null) {
+            onTorReadyForSplash = null;
+            ready.run();
+        }
+    }
+
+    @Subscribe
+    public void torFailed(TorFailedStatusEvent event) {
+        Runnable ready = onTorReadyForSplash;
+        if (ready != null) {
+            onTorReadyForSplash = null;
+            ready.run();
+        }
+    }
+
     @Override
     public void stop() throws Exception {
         AppServices.get().stop();
         // Discovered Dojo listings are ephemeral: drop them on shutdown so they don't persist on disk
         // while closed and are re-discovered fresh next launch.
         Config.get().clearDiscoveredServers();
-        Config.get().setAppWidth(mainStage.getWidth());
-        Config.get().setAppHeight(mainStage.getHeight());
+        MainWindowPlacement.save(mainStage);
         mainStage.close();
         AshigaruTerminal.Instance inst = AshigaruTerminal.getSparrowInstance();
         if (inst != null) inst.freeLock();
@@ -394,6 +441,12 @@ public class AshigaruGui extends Application {
             }
             if (form.getWallet().isValid()) {
                 AppServices.clearTransactionHistoryCache(form.getWallet());
+            }
+            // Premix/Postmix/Badbank are child (not nested) wallets, so the master's clear above does not reach their script hashes
+            for (WalletForm nested : form.getNestedWalletForms()) {
+                if (nested.getWallet().isValid()) {
+                    AppServices.clearTransactionHistoryCache(nested.getWallet());
+                }
             }
         }
 

@@ -15,19 +15,30 @@ repositories {
 }
 
 dependencies {
-    implementation ('org.bouncycastle:bcprov-jdk18on:1.77') {
+    implementation ('org.bouncycastle:bcprov-jdk18on:1.87') {
         exclude group: 'org.hamcrest', module: 'hamcrest-core'
     }
-    implementation ('com.google.guava:guava:33.0.0-jre')
-    implementation ('org.eclipse.jetty.websocket:websocket-client:9.4.19.v20190610')
-    implementation ('commons-codec:commons-codec:1.12')
-    implementation ('org.apache.commons:commons-lang3:3.7')
-    implementation ('com.fasterxml.jackson.core:jackson-databind:2.13.2')
-    implementation ('org.json:json:20180130')
+    implementation ('com.google.guava:guava:33.8.0-jre')
+    //javax.annotation.Nullable: Guava stopped bringing jsr305 in transitively (it uses JSpecify now)
+    implementation ('com.google.code.findbugs:jsr305:3.0.2')
+    //Jetty 12: Jetty 9.4 is end of life and its jetty-http has unfixed CVEs (CVE-2024-6763, CVE-2026-2332)
+    implementation ('org.eclipse.jetty:jetty-client:12.1.15')
+    implementation ('org.eclipse.jetty.websocket:jetty-websocket-jetty-client:12.1.15')
+    implementation ('commons-codec:commons-codec:1.23.0')
+    implementation ('org.apache.commons:commons-lang3:3.22.0')
+    implementation ('com.fasterxml.jackson.core:jackson-databind:2.21.9')
+    implementation ('org.json:json:20260814')
     implementation ('io.reactivex.rxjava2:rxjava:2.2.15')
-    implementation ('org.slf4j:slf4j-api:2.0.12')
-    implementation ('ch.qos.logback:logback-classic:1.4.14') {
+    implementation ('org.slf4j:slf4j-api:2.0.20')
+    implementation ('ch.qos.logback:logback-classic:1.5.38') {
         exclude group: 'org.hamcrest', module: 'hamcrest-core'
         exclude group: 'org.slf4j'
     }
+    testImplementation('org.junit.jupiter:junit-jupiter-api:5.10.0')
+    testRuntimeOnly('org.junit.jupiter:junit-jupiter-engine:5.10.0')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+}
+
+test {
+    useJUnitPlatform()
 }

@@ -57,6 +57,7 @@ public class Whirlpool {
 
     public static final String PARTNER_ID_ASHIGARU = "ashigaruterminal";
 
+    //TESTNET4 stays listed: it has no coordinator of its own and keeps using the testnet coordinator, as it always has (see whirlpoolServerFor)
     public static final List<Network> WHIRLPOOL_NETWORKS = List.of(Network.MAINNET, Network.TESTNET, Network.TESTNET4);
     public static final int DEFAULT_MIXTO_MIN_MIXES = 3;
     public static final int DEFAULT_MIXTO_RANDOM_FACTOR = 4;
@@ -81,13 +82,20 @@ public class Whirlpool {
     private StartupService startupService;
     private Duration startupServiceDelay;
 
+    //Written from Whirlpool and service threads: the volatile fields answer isStarting()/isStopping()/isMixing() on any thread at once,
+    //while the properties the UI listens to are only ever changed on the FX thread
     private final BooleanProperty startingProperty = new SimpleBooleanProperty(false);
     private final BooleanProperty stoppingProperty = new SimpleBooleanProperty(false);
     private final BooleanProperty mixingProperty = new SimpleBooleanProperty(false);
+    private volatile boolean starting;
+    private volatile boolean stopping;
+    private volatile boolean mixing;
+    private final Object startingLock = new Object();
+    private final List<Runnable> afterStarting = new ArrayList<>();
 
     public Whirlpool(Network network, HostAndPort torProxy) {
-        this.whirlpoolServer = WhirlpoolServer.valueOf(network.getName().toUpperCase(Locale.ROOT));
-        this.httpClientService = new JavaHttpClientService(torProxy, TIMEOUT_MS);
+        this.whirlpoolServer = whirlpoolServerFor(network);
+        this.httpClientService = new TorRequiredHttpClientService(torProxy, TIMEOUT_MS);
         this.stompClientService = new JavaStompClientService(httpClientService);
         this.torClientService = new SparrowTorClientService(this);
 
@@ -100,12 +108,24 @@ public class Whirlpool {
         WhirlpoolEventService.getInstance().register(this);
     }
 
+    /**
+     * The coordinator for a network, mapped explicitly. Deriving it from Network.getName() crashed on TESTNET, whose name is
+     * "testnet3" (no such WhirlpoolServer constant), and only reached TESTNET for TESTNET4 because its name happens to be "testnet".
+     */
+    static WhirlpoolServer whirlpoolServerFor(Network network) {
+        return switch(network) {
+            case MAINNET -> WhirlpoolServer.MAINNET;
+            case TESTNET, TESTNET4 -> WhirlpoolServer.TESTNET;
+            default -> throw new IllegalArgumentException("Whirlpool is not available on " + network.toDisplayString());
+        };
+    }
+
     private WhirlpoolWalletConfig computeWhirlpoolWalletConfig(HostAndPort torProxy) {
         DataPersisterFactory dataPersisterFactory = (whirlpoolWallet, bip44w) -> new SparrowDataPersister(whirlpoolWallet, config.getPersistDelaySeconds());
         DataSourceFactory dataSourceFactory = (whirlpoolWallet, bip44w, dataPersister) -> new SparrowDataSource(whirlpoolWallet, bip44w, dataPersister);
 
-        boolean onion = (torProxy != null);
-        String serverUrl = whirlpoolServer.getServerUrl(true);
+        //The coordinator is only reached at its onion address; without Tor every request is refused (see TorRequiredHttpClientService)
+        String serverUrl = whirlpoolServer.getServerUrlOnion();
         String serverUrlOutputReg = whirlpoolServer.getServerUrlOutputReg();
         ServerApi serverApi = new ServerApi(serverUrl, serverUrlOutputReg, httpClientService);
 
@@ -177,9 +197,26 @@ public class Whirlpool {
             HD_WalletFactoryGeneric hdWalletFactory = HD_WalletFactoryGeneric.getInstance();
             byte[] seed = hdWalletFactory.computeSeedFromWords(words);
             this.walletId = walletId;
+            HD_Wallet previous = hdWallet;
             hdWallet = new HD_Wallet(purpose, words, config.getNetworkParameters(), seed, passphrase);
+            //An open WhirlpoolWallet holds its own copy of the seed, so the one this replaces is not needed
+            if(previous != null && previous.getSeed() != null && previous.getSeed() != seed) {
+                Arrays.fill(previous.getSeed(), (byte)0);
+            }
         } catch(Exception e) {
             throw new IllegalStateException("Could not create Whirlpool HD wallet ", e);
+        }
+    }
+
+    /**
+     * Forgets the HD wallet once its wallet is closed: zeroes the seed bytes and drops the reference, so the keys derived from it
+     * become unreachable. Not part of {@link #shutdown()}, which also stops mixing that may be started again on the same wallet.
+     */
+    public void clearHDWallet() {
+        HD_Wallet cleared = hdWallet;
+        hdWallet = null;
+        if(cleared != null && cleared.getSeed() != null) {
+            Arrays.fill(cleared.getSeed(), (byte)0);
         }
     }
 
@@ -284,25 +321,38 @@ public class Whirlpool {
     private void resyncMixesDone(Whirlpool whirlpool, Wallet postmixWallet) {
         Set<BlockTransactionHashIndex> receiveUtxos = postmixWallet.getWalletUtxos().entrySet().stream()
                 .filter(entry -> entry.getValue().getKeyPurpose() == KeyPurpose.RECEIVE).map(Map.Entry::getKey).collect(Collectors.toSet());
+        //Built once for every UTXO rather than once per UTXO
+        Set<HashIndex> receiveOutpoints = getReceiveOutpoints(postmixWallet);
         for(BlockTransactionHashIndex utxo : receiveUtxos) {
-            int mixesDone = recountMixesDone(postmixWallet, utxo);
+            int mixesDone = recountMixesDone(postmixWallet, utxo, receiveOutpoints);
             whirlpool.setMixesDone(utxo, mixesDone);
         }
     }
 
     public int recountMixesDone(Wallet postmixWallet, BlockTransactionHashIndex postmixUtxo) {
+        return recountMixesDone(postmixWallet, postmixUtxo, getReceiveOutpoints(postmixWallet));
+    }
+
+    /** The outpoints of every receive TXO of the wallet, for constant time lookups while walking back through the mixes */
+    static Set<HashIndex> getReceiveOutpoints(Wallet postmixWallet) {
+        return postmixWallet.getWalletTxos().entrySet().stream()
+                .filter(entry -> entry.getValue().getKeyPurpose() == KeyPurpose.RECEIVE)
+                .map(entry -> new HashIndex(entry.getKey().getHash(), entry.getKey().getIndex()))
+                .collect(Collectors.toSet());
+    }
+
+    static int recountMixesDone(Wallet postmixWallet, BlockTransactionHashIndex postmixUtxo, Set<HashIndex> receiveOutpoints) {
         int mixesDone = 0;
-        Set<BlockTransactionHashIndex> walletTxos = postmixWallet.getWalletTxos().entrySet().stream()
-                .filter(entry -> entry.getValue().getKeyPurpose() == KeyPurpose.RECEIVE).map(Map.Entry::getKey).collect(Collectors.toSet());
-        BlockTransaction blkTx = postmixWallet.getTransactions().get(postmixUtxo.getHash());
+        Map<Sha256Hash, BlockTransaction> transactions = postmixWallet.getTransactions();
+        BlockTransaction blkTx = transactions.get(postmixUtxo.getHash());
 
         while(blkTx != null) {
             mixesDone++;
             List<TransactionInput> inputs = blkTx.getTransaction().getInputs();
             blkTx = null;
             for(TransactionInput txInput : inputs) {
-                BlockTransaction inputTx = postmixWallet.getTransactions().get(txInput.getOutpoint().getHash());
-                if(inputTx != null && walletTxos.stream().anyMatch(txo -> txo.getHash().equals(inputTx.getHash()) && txo.getIndex() == txInput.getOutpoint().getIndex()) && inputTx.getTransaction() != null) {
+                BlockTransaction inputTx = transactions.get(txInput.getOutpoint().getHash());
+                if(inputTx != null && receiveOutpoints.contains(new HashIndex(inputTx.getHash(), txInput.getOutpoint().getIndex())) && inputTx.getTransaction() != null) {
                     blkTx = inputTx;
                 }
             }
@@ -478,7 +528,8 @@ public class Whirlpool {
         httpClientService.shutdown();
 
         httpClientService.setTorProxy(torProxy);
-        String serverUrl = whirlpoolServer.getServerUrl(torProxy != null);
+        //Never the clearnet coordinator: with no Tor proxy the onion URL is kept and requests are refused rather than sent directly
+        String serverUrl = whirlpoolServer.getServerUrlOnion();
         String serverUrlOutputReg = whirlpoolServer.getServerUrlOutputReg();
         ServerApi serverApi = new ServerApi(serverUrl, serverUrlOutputReg, httpClientService);
         config.setServerApi(serverApi);
@@ -560,7 +611,7 @@ public class Whirlpool {
     }
 
     public boolean isMixing() {
-        return mixingProperty.get();
+        return mixing;
     }
 
     public BooleanProperty mixingProperty() {
@@ -568,7 +619,7 @@ public class Whirlpool {
     }
 
     public boolean isStarting() {
-        return startingProperty.get();
+        return starting;
     }
 
     public BooleanProperty startingProperty() {
@@ -576,11 +627,68 @@ public class Whirlpool {
     }
 
     public boolean isStopping() {
-        return stoppingProperty.get();
+        return stopping;
     }
 
     public BooleanProperty stoppingProperty() {
         return stoppingProperty;
+    }
+
+    private void setMixing(boolean mixing) {
+        this.mixing = mixing;
+        setOnFxThread(mixingProperty, mixing);
+    }
+
+    private void setStopping(boolean stopping) {
+        this.stopping = stopping;
+        setOnFxThread(stoppingProperty, stopping);
+    }
+
+    private void setStarting(boolean starting) {
+        List<Runnable> waiting;
+        synchronized(startingLock) {
+            this.starting = starting;
+            setOnFxThread(startingProperty, starting);
+            if(starting || afterStarting.isEmpty()) {
+                return;
+            }
+            waiting = new ArrayList<>(afterStarting);
+            afterStarting.clear();
+        }
+
+        for(Runnable runnable : waiting) {
+            try {
+                runnable.run();
+            } catch(Exception e) {
+                log.error("Error running action deferred until Whirlpool started", e);
+            }
+        }
+    }
+
+    /** Runs the action now, or once this Whirlpool has finished starting if it is starting. The action must be quick, and may run on any thread. */
+    public void runWhenNotStarting(Runnable runnable) {
+        synchronized(startingLock) {
+            if(starting) {
+                afterStarting.add(runnable);
+                return;
+            }
+        }
+
+        runnable.run();
+    }
+
+    /** FX listeners of these properties touch the UI, so the change is made on the FX thread, in the order it was asked for */
+    static void setOnFxThread(BooleanProperty property, boolean value) {
+        if(Platform.isFxApplicationThread()) {
+            property.set(value);
+        } else {
+            try {
+                Platform.runLater(() -> property.set(value));
+            } catch(IllegalStateException e) {
+                //No FX toolkit (a bare unit test): there is no FX thread to hand the change to, nor any UI listening
+                property.set(value);
+            }
+        }
     }
 
     public Duration getStartupServiceDelay() {
@@ -632,7 +740,7 @@ public class Whirlpool {
     public void onWalletStart(WalletStartEvent e) {
         if(e.getWhirlpoolWallet() == whirlpoolWalletService.whirlpoolWallet()) {
             log.info("Mixing to " + e.getWhirlpoolWallet().getConfig().getExternalDestination());
-            mixingProperty.set(true);
+            setMixing(true);
 
             if(resyncMixesDone) {
                 Wallet wallet = AppServices.get().getWallet(walletId);
@@ -648,7 +756,7 @@ public class Whirlpool {
     @Subscribe
     public void onWalletStop(WalletStopEvent e) {
         if(e.getWhirlpoolWallet() == whirlpoolWalletService.whirlpoolWallet()) {
-            mixingProperty.set(false);
+            setMixing(false);
 
             Wallet wallet = AppServices.get().getWallet(walletId);
             if(wallet != null) {
@@ -745,7 +853,7 @@ public class Whirlpool {
                     updateMessage("Starting Whirlpool\u2026");
 
                     try {
-                        whirlpool.startingProperty.set(true);
+                        whirlpool.setStarting(true);
                         WhirlpoolWallet whirlpoolWallet = whirlpool.getWhirlpoolWallet();
                         if(AppServices.onlineProperty().get()) {
                             whirlpoolWallet.start();
@@ -753,7 +861,7 @@ public class Whirlpool {
 
                         return whirlpoolWallet;
                     } finally {
-                        whirlpool.startingProperty.set(false);
+                        whirlpool.setStarting(false);
                     }
                 }
             };
@@ -775,11 +883,11 @@ public class Whirlpool {
                     updateMessage("Disconnecting from Whirlpool\u2026");
 
                     try {
-                        whirlpool.stoppingProperty.set(true);
+                        whirlpool.setStopping(true);
                         whirlpool.shutdown();
                         return true;
                     } finally {
-                        whirlpool.stoppingProperty.set(false);
+                        whirlpool.setStopping(false);
                     }
                 }
             };
@@ -817,6 +925,28 @@ public class Whirlpool {
         public WalletUtxo(Wallet wallet, BlockTransactionHashIndex utxo) {
             this.wallet = wallet;
             this.utxo = utxo;
+        }
+    }
+
+    /**
+     * The Whirlpool coordinator's HTTP and websocket clients. Whirlpool only talks to the coordinator's onion address, so without a Tor proxy
+     * (Tor starting, Tor gone, offline mode) the clients handed out refuse every request: a direct client would look the onion name up
+     * locally or, with the old clearnet fallback, connect to the coordinator directly. The refusing clients are not kept, so once Tor is up
+     * (setTorProxy) real clients through the proxy are made.
+     */
+    public static class TorRequiredHttpClientService extends JavaHttpClientService {
+        public static final String NO_TOR = "Whirlpool is only reached over Tor, and Tor is not running";
+
+        public TorRequiredHttpClientService(HostAndPort torProxy, long requestTimeout) {
+            super(torProxy, requestTimeout);
+        }
+
+        @Override
+        public com.sparrowwallet.nightjar.http.JavaHttpClient getHttpClient(com.samourai.http.client.HttpUsage httpUsage) {
+            if(getTorProxy() == null) {
+                return new com.sparrowwallet.nightjar.http.RefusingHttpClient(httpUsage, NO_TOR);
+            }
+            return super.getHttpClient(httpUsage);
         }
     }
 }

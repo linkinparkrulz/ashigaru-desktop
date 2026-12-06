@@ -18,6 +18,7 @@ import io.matthewnelson.kmp.tor.runtime.core.net.IPSocketAddress;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -56,7 +57,11 @@ public class Tor {
     private static volatile Boolean daemonMayCompile;
     //What the running daemon said when asked, for the diagnostics block and the log. Never read from a file:
     //kmp-tor hands Tor its configuration on stdin (--torrc-file -), so nothing on disk shows what it was given.
-    private static volatile String daemonFacts = "Tor:      not asked yet\nTor PoW:  not asked yet\n";
+    //Two fields so the version and proof-of-work replies can arrive in either order without tearing the other line.
+    private static volatile String daemonVersionFacts = "Tor:      not asked yet";
+    private static volatile String daemonPowFacts = "Tor PoW:  not asked yet";
+    private static final byte[] JIT_ENTITLEMENT = "com.apple.security.cs.allow-jit".getBytes(StandardCharsets.ISO_8859_1);
+    static final int SHIPPED_DAEMON_SCAN_BUFFER = 8192;
 
     private final TorRuntime instance;
 
@@ -129,7 +134,8 @@ public class Tor {
                 socksAddress = listeners.socks.isEmpty() ? null : listeners.socks.iterator().next();
                 log.info("Tor socks listener: " + (socksAddress == null ? "gone" : socksAddress));
                 if(socksAddress == null) {
-                    daemonFacts = "Tor:      no daemon running\nTor PoW:  not known while Tor is down\n";
+                    daemonVersionFacts = "Tor:      no daemon running";
+                    daemonPowFacts = "Tor PoW:  not known while Tor is down";
                 } else {
                     askDaemon();
                 }
@@ -224,9 +230,9 @@ public class Tor {
         }, info -> {
             String pid = info.get("process/pid");
             String executable = pid == null ? null : executableOf(pid);
-            String text = "Tor:      version " + info.get("version") + ", pid " + pid + (executable == null ? "" : ", " + executable) + "\n";
-            daemonFacts = text + daemonFacts.substring(daemonFacts.indexOf("Tor PoW:"));
-            log.info("Tor daemon: " + text.trim());
+            String text = "Tor:      version " + info.get("version") + ", pid " + pid + (executable == null ? "" : ", " + executable);
+            daemonVersionFacts = text;
+            log.info("Tor daemon: " + text);
         });
 
         asked.enqueue(new TorCmd.Config.Get(TorOption.CompiledProofOfWorkHash.INSTANCE), throwable -> {
@@ -234,7 +240,7 @@ public class Tor {
         }, entries -> {
             boolean mayCompile = !isMac() || daemonCanCompileProofOfWork();
             String setting = describeProofOfWork(entries.stream().map(entry -> entry.setting + (entry.isDefault ? " (default)" : " (set)")).toList(), mayCompile);
-            daemonFacts = daemonFacts.substring(0, daemonFacts.indexOf("Tor PoW:")) + "Tor PoW:  " + setting + "\n";
+            daemonPowFacts = "Tor PoW:  " + setting;
             log.info("Tor daemon: " + setting);
         });
     }
@@ -255,14 +261,14 @@ public class Tor {
     static boolean daemonCanCompileProofOfWork() {
         Boolean known = daemonMayCompile;
         if(known == null) {
-            known = carriesJitEntitlement(readShippedDaemon());
+            known = readShippedDaemon();
             daemonMayCompile = known;
         }
         return known;
     }
 
-    /** The daemon kmp-tor ships, before it is extracted, or null when it cannot be read */
-    private static byte[] readShippedDaemon() {
+    /** True when the daemon kmp-tor ships is signed with the entitlement, or false when it cannot be read */
+    private static boolean readShippedDaemon() {
         String arch = System.getProperty("os.arch", "").contains("aarch64") ? "aarch64" : "x86_64";
         String path = "io/matthewnelson/kmp/tor/resource/exec/tor/native/macos/" + arch + "/tor.gz";
         //A class loader search is not subject to the module system's resource encapsulation, so this finds the
@@ -270,14 +276,14 @@ public class Tor {
         try(InputStream in = Tor.class.getClassLoader().getResourceAsStream(path)) {
             if(in == null) {
                 log.warn("Could not read the Tor daemon at " + path + " to see whether it may compile its proof of work");
-                return null;
+                return false;
             }
             try(GZIPInputStream gzip = new GZIPInputStream(in)) {
-                return gzip.readAllBytes();
+                return containsNeedle(gzip, JIT_ENTITLEMENT);
             }
         } catch(IOException e) {
             log.warn("Could not read the Tor daemon at " + path + " to see whether it may compile its proof of work", e);
-            return null;
+            return false;
         }
     }
 
@@ -286,8 +292,45 @@ public class Tor {
         if(daemon == null) {
             return false;
         }
-        //The entitlements travel inside the signature the binary carries, so they are in its bytes
-        return new String(daemon, StandardCharsets.ISO_8859_1).contains("com.apple.security.cs.allow-jit");
+        try {
+            //The entitlements travel inside the signature the binary carries, so they are in its bytes
+            return containsNeedle(new ByteArrayInputStream(daemon), JIT_ENTITLEMENT);
+        } catch(IOException e) {
+            return false;
+        }
+    }
+
+    /** Stream-scans for needle with a rolling overlap so the whole daemon is never held in memory */
+    static boolean containsNeedle(InputStream in, byte[] needle) throws IOException {
+        if(needle.length == 0) {
+            return true;
+        }
+        byte[] buf = new byte[SHIPPED_DAEMON_SCAN_BUFFER + needle.length - 1];
+        int hold = 0;
+        int read;
+        while((read = in.read(buf, hold, buf.length - hold)) > 0) {
+            int total = hold + read;
+            if(indexOf(buf, total, needle) >= 0) {
+                return true;
+            }
+            int keep = Math.min(needle.length - 1, total);
+            System.arraycopy(buf, total - keep, buf, 0, keep);
+            hold = keep;
+        }
+        return false;
+    }
+
+    private static int indexOf(byte[] haystack, int length, byte[] needle) {
+        outer:
+        for(int i = 0; i <= length - needle.length; i++) {
+            for(int j = 0; j < needle.length; j++) {
+                if(haystack[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
     }
 
     private static String executableOf(String pid) {
@@ -300,7 +343,7 @@ public class Tor {
 
     /** What the running Tor said when last asked, for the diagnostics block */
     public static String diagnostics() {
-        return daemonFacts;
+        return daemonVersionFacts + "\n" + daemonPowFacts + "\n";
     }
 
     public static Tor getDefault() {

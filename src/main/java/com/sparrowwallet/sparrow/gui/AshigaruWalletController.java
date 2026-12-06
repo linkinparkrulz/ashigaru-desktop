@@ -6,7 +6,6 @@ import com.samourai.whirlpool.client.mix.listener.MixFailReason;
 import com.samourai.whirlpool.client.mix.listener.MixStep;
 import com.samourai.whirlpool.client.wallet.beans.MixProgress;
 import com.samourai.whirlpool.client.whirlpool.beans.Pool;
-import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.bip47.PaymentCode;
 import com.sparrowwallet.drongo.protocol.Sha256Hash;
 import com.sparrowwallet.drongo.wallet.*;
@@ -38,8 +37,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.URL;
-import java.text.DateFormat;
-import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -53,7 +50,6 @@ public class AshigaruWalletController implements Initializable {
     @FXML private HBox swapBanner;
     @FXML private Label swapBannerLabel;
     @FXML private Button receiveCta;
-    @FXML private TabPane accountTabs;
     @FXML private Label balanceLabel;
     @FXML private Label mempoolLabel;
     @FXML private Label utxoCountLabel;
@@ -100,6 +96,8 @@ public class AshigaruWalletController implements Initializable {
 
     private final ObservableList<UtxoRow> utxoRows = FXCollections.observableArrayList();
     private final ObservableList<TxnRow> txnRows   = FXCollections.observableArrayList();
+    //Select all / Clear selection: holds off each row's tick listener so the buttons are worked out once, not once per coin
+    private final BulkSelection bulkSelecting = new BulkSelection();
 
     // Whether the active account is a Whirlpool mix wallet (drives mix-status display in cells)
     private final SimpleBooleanProperty showMixInfo = new SimpleBooleanProperty(false);
@@ -186,8 +184,6 @@ public class AshigaruWalletController implements Initializable {
         AshigaruGui.get().getMainController().startGuidedTour();
     }
 
-    private ChangeListener<Tab> tabSelectionListener;
-
     // Tracks whichever Whirlpool engine's start/stop/mixing state the mix button currently
     // reflects, so its listener can be moved when the active wallet/account changes instead of
     // leaving the button's text wired to a stale or no-longer-active engine.
@@ -211,80 +207,6 @@ public class AshigaruWalletController implements Initializable {
         this.activeAccountForm = activeForm;
         // Wallet name label removed from UI - account is now shown in sidebar
 
-        refreshAccountView();
-    }
-
-    // -------------------------------------------------------------------------
-    // Tab building
-    // -------------------------------------------------------------------------
-
-    private void buildAccountTabs(WalletForm masterForm) {
-        if (accountTabs == null) return; // account switching is handled by the main sidebar
-        // Remember which tab was active
-        Tab previouslySelected = accountTabs.getSelectionModel().getSelectedItem();
-        String previousTabText = previouslySelected != null ? previouslySelected.getText() : null;
-
-        // Remove old tab selection listener before clearing
-        if (tabSelectionListener != null) {
-            accountTabs.getSelectionModel().selectedItemProperty().removeListener(tabSelectionListener);
-        }
-        accountTabs.getTabs().clear();
-
-        // Master wallet = Deposit account
-        Tab depositTab = buildAccountTab("Deposit", masterForm);
-        accountTabs.getTabs().add(depositTab);
-
-        // Child wallets (Premix, Postmix, Badbank only — skip payment codes and other accounts)
-        for (WalletForm nestedForm : masterForm.getNestedWalletForms()) {
-            Wallet wallet = nestedForm.getWallet();
-            StandardAccount accountType = wallet.getStandardAccountType();
-            if (accountType == null) continue;
-            String tabName = switch (accountType) {
-                case WHIRLPOOL_PREMIX  -> "Premix";
-                case WHIRLPOOL_POSTMIX -> "Postmix";
-                case WHIRLPOOL_BADBANK -> "Badbank";
-                default -> null;  // skip all other child accounts (payment codes, etc.)
-            };
-            if (tabName == null) continue;
-            accountTabs.getTabs().add(buildAccountTab(tabName, nestedForm));
-        }
-
-        // Restore previously selected tab, or default to first
-        Tab toSelect = accountTabs.getTabs().stream()
-                .filter(t -> t.getText().equals(previousTabText))
-                .findFirst()
-                .orElse(accountTabs.getTabs().isEmpty() ? null : accountTabs.getTabs().get(0));
-        if (toSelect != null) {
-            accountTabs.getSelectionModel().select(toSelect);
-            if (toSelect.getUserData() instanceof WalletForm form) {
-                activateAccountForm(form);
-            }
-        }
-
-        tabSelectionListener = (obs, old, tab) -> {
-            if (tab != null && tab.getUserData() instanceof WalletForm form) {
-                activateAccountForm(form);
-            }
-        };
-        accountTabs.getSelectionModel().selectedItemProperty().addListener(tabSelectionListener);
-    }
-
-    private Tab buildAccountTab(String name, WalletForm form) {
-        Tab tab = new Tab(name);
-        tab.setClosable(false);
-        tab.setUserData(form);
-        return tab;
-    }
-
-    private void activateAccountForm(WalletForm form) {
-        activeAccountForm = form;
-        // Reset coordinator-reachability tracking when switching accounts; the next mix
-        // event for the newly active account repopulates it if mixing is still stuck.
-        clearCoordinatorWarning();
-        // A freshly selected account has no in-flight sync of its own; hide the banner until
-        // a WalletHistoryStartedEvent for this account arrives.
-        activeAccountSyncing = false;
-        setSyncingBarVisible(false);
         refreshAccountView();
     }
 
@@ -360,7 +282,7 @@ public class AshigaruWalletController implements Initializable {
                 + "Never spend it together with other coins, least of all mixed ones: that ties them back to you. "
                 + (canSwap ? "Tick one coin and choose Swap to XMR, or mix it in a smaller pool, before you spend it."
                            : "Mix it in a smaller pool, or swap it to XMR, before you spend it."));
-        updateSwapButton();
+        updateSwapButton(selectedRows());
 
         // Buttons
         bindWhirlpoolState(wallet);
@@ -421,32 +343,15 @@ public class AshigaruWalletController implements Initializable {
         utxoRows.clear();
         if (utxosEntry.getChildren() == null) return;
 
-        List<Entry> sorted = new ArrayList<>(utxosEntry.getChildren());
-        sorted.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
-
-        DateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm");
         UnitFormat fmt = Config.get().getUnitFormat() == null ? UnitFormat.DOT : Config.get().getUnitFormat();
-
-        for (Entry entry : sorted) {
-            if (!(entry instanceof UtxoEntry utxoEntry)) continue;
-            BlockTransactionHashIndex hashIndex = utxoEntry.getHashIndex();
-
-            String date    = hashIndex.getDate() != null ? df.format(hashIndex.getDate()) : "Unconfirmed";
-            String output  = hashIndex.getHash().toString() + ":" + hashIndex.getIndex();
-            String address;
-            try {
-                Address addr = utxoEntry.getAddress();
-                address = addr != null ? addr.toString() : "";
-            } catch(Exception e) {
-                address = "";
-            }
-            String label   = utxoEntry.getLabel() != null ? utxoEntry.getLabel() : "";
-            String value   = fmt.formatBtcValue(hashIndex.getValue()) + " BTC";
-
-            UtxoRow row = new UtxoRow(date, output, address, label, value, utxoEntry);
-            row.selected.addListener((obs, o, n) -> updateActionButtons());
-            utxoRows.add(row);
+        List<UtxoRow> rows = WalletTableRows.utxoRows(utxosEntry.getChildren(), fmt);
+        for (UtxoRow row : rows) {
+            row.selected.addListener((obs, o, n) -> {
+                if (!bulkSelecting.active()) updateActionButtons();
+            });
         }
+        //One list change for the whole table, after the clear() above (see WalletTableRows)
+        utxoRows.addAll(rows);
     }
 
     private void refreshTransactionTable() {
@@ -458,56 +363,13 @@ public class AshigaruWalletController implements Initializable {
         txnEntry.updateTransactions();
         if (txnEntry.getChildren() == null) return;
 
-        DateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm");
         UnitFormat fmt = Config.get().getUnitFormat() == null ? UnitFormat.DOT : Config.get().getUnitFormat();
 
         // Map each BIP47 child wallet's label-base -> sender payment code, so we can
         // resolve the full payment code behind a "From <abbrev/PayNym>" transaction label.
-        Map<String, PaymentCode> senderCodes = buildSenderPaymentCodes(activeAccountForm.getWallet());
+        Map<String, PaymentCode> senderCodes = WalletTableRows.senderPaymentCodes(activeAccountForm.getWallet());
 
-        List<Entry> entries = new ArrayList<>(txnEntry.getChildren());
-        // Most recent first
-        Collections.reverse(entries);
-
-        for (Entry entry : entries) {
-            if (!(entry instanceof TransactionEntry txEntry)) continue;
-            BlockTransaction blockTx = txEntry.getBlockTransaction();
-
-            String date = blockTx.getDate() != null ? df.format(blockTx.getDate()) : "Unconfirmed";
-            String txid = blockTx.getHashAsString();
-            String label = blockTx.getLabel() != null ? blockTx.getLabel() : "";
-            long net = txEntry.getValue();
-            String amount = (net >= 0 ? "+" : "") + fmt.formatBtcValue(net) + " BTC";
-
-            PaymentCode paymentCode = null;
-            if (label.startsWith("From ")) {
-                paymentCode = senderCodes.get(label.substring("From ".length()).trim());
-            }
-
-            txnRows.add(new TxnRow(date, txid, label, amount, txEntry, paymentCode));
-        }
-    }
-
-    /**
-     * Builds a lookup from each BIP47 child wallet's label-base to its sender payment code.
-     * The label-base mirrors how the "From ..." transaction label is generated in
-     * {@code WalletNode}: the child wallet label minus its trailing " &lt;ScriptType&gt;" suffix.
-     */
-    private Map<String, PaymentCode> buildSenderPaymentCodes(Wallet wallet) {
-        Map<String, PaymentCode> codes = new HashMap<>();
-        Wallet master = wallet.isMasterWallet() ? wallet : wallet.getMasterWallet();
-        if (master == null) return codes;
-        for (Wallet child : master.getChildWallets()) {
-            if (!child.isBip47() || child.getLabel() == null || child.getKeystores().isEmpty()) continue;
-            PaymentCode externalCode = child.getKeystores().get(0).getExternalPaymentCode();
-            if (externalCode == null) continue;
-            String suffix = " " + child.getScriptType().getName();
-            String base = child.getLabel().endsWith(suffix)
-                    ? child.getLabel().substring(0, child.getLabel().length() - suffix.length())
-                    : child.getLabel();
-            codes.put(base, externalCode);
-        }
-        return codes;
+        txnRows.addAll(WalletTableRows.txnRows(txnEntry.getChildren(), fmt, senderCodes));
     }
 
     private void configureMixButtons(Wallet wallet) {
@@ -563,7 +425,11 @@ public class AshigaruWalletController implements Initializable {
                 : !utxoRows.isEmpty();
         startMixBtn.setDisable(startMixDisabled(AppServices.onlineProperty().get(), activeAccountSyncing, isMixing, hasCoins));
         String why = startMixDisabledReason(AppServices.onlineProperty().get(), activeAccountSyncing, isMixing, hasCoins, postmix);
-        startMixBtn.setTooltip(why == null ? null : new javafx.scene.control.Tooltip(why));
+        if (why == null) {
+            startMixBtn.setTooltip(null);
+        } else {
+            ButtonTooltips.set(startMixBtn, why);
+        }
     }
 
     static boolean startMixDisabled(boolean online, boolean syncing, boolean mixing, boolean hasCoins) {
@@ -613,8 +479,7 @@ public class AshigaruWalletController implements Initializable {
     //Style class that turns Preview Tx0's text green while a Deposit coin is ticked
     static final String READY_STYLE = "ready";
 
-    private void updateMixSelectedButton() {
-        List<UtxoRow> selected = utxoRows.stream().filter(r -> r.selected.get()).toList();
+    private void updateMixSelectedButton(List<UtxoRow> selected) {
         boolean none = selected.isEmpty();
         boolean postmix = activeAccountForm != null
                 && activeAccountForm.getWallet().getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX;
@@ -627,11 +492,11 @@ public class AshigaruWalletController implements Initializable {
         boolean allMixed = selected.stream().allMatch(r -> r.utxoEntry != null
                 && WalletPrivacy.isMixedCoin(activeAccountForm.getWallet(), r.utxoEntry.getNode()));
         mixSelectedBtn.setDisable(none || !allMixed);
-        mixSelectedBtn.setTooltip(new Tooltip(none ? "Tick mixed coins to queue them for another mix."
+        ButtonTooltips.set(mixSelectedBtn, none ? "Tick mixed coins to queue them for another mix."
                 : allMixed ? "Queue the ticked coins for another mix. Remixing is free."
-                : "The selection includes change, which cannot be remixed. Use New Tx0 for it."));
+                : "The selection includes change, which cannot be remixed. Use New Tx0 for it.");
         tx0SelectedBtn.setDisable(none);
-        tx0SelectedBtn.setTooltip(new Tooltip("Start a new mix from the ticked coins: a Tx0 splits them into fresh premix outputs."));
+        ButtonTooltips.set(tx0SelectedBtn, "Start a new mix from the ticked coins: a Tx0 splits them into fresh premix outputs.");
     }
 
     /** The Deposit account: the wallet itself, before any Whirlpool account */
@@ -642,40 +507,41 @@ public class AshigaruWalletController implements Initializable {
                 || wallet.getStandardAccountType() == StandardAccount.ACCOUNT_0;
     }
 
-    private void updateSelectAllButton() {
+    private void updateSelectAllButton(boolean anySelected) {
         if (activeAccountForm == null || selectAllUtxosBtn == null) return;
 
         boolean isDeposit = isDepositAccount();
         boolean show = isDeposit && utxoTable.isVisible();
         selectAllUtxosBtn.setVisible(show);
         selectAllUtxosBtn.setManaged(show);
-        boolean anySelected = utxoRows.stream().anyMatch(r -> r.selected.get());
         selectAllUtxosBtn.setDisable(utxoRows.isEmpty());
         selectAllUtxosBtn.setText(anySelected ? "Clear selection" : "Select all");
     }
 
     private void updateActionButtons() {
         boolean utxosVisible = utxoTable.isVisible();
+        //The ticked coins, found once for everything below (nothing here changes a tick)
+        List<UtxoRow> selected = selectedRows();
 
         if (!utxosVisible) {
             mixSelectedBtn.setVisible(false);
         } else if (mixSelectedBtn.isManaged()) {
             mixSelectedBtn.setVisible(true);
-            updateMixSelectedButton();
+            updateMixSelectedButton(selected);
         }
-        updateSelectAllButton();
+        updateSelectAllButton(!selected.isEmpty());
 
         //Preview Tx0 reads green once a Deposit coin is ticked, so the eye is led to the next step. Not on Postmix,
         //where the same button is "Remix selected".
         boolean ready = utxosVisible && mixSelectedBtn.isManaged() && isDepositAccount()
-                && utxoRows.stream().anyMatch(r -> r.selected.get());
+                && !selected.isEmpty();
         mixSelectedBtn.getStyleClass().remove(READY_STYLE);
         if (ready) {
             mixSelectedBtn.getStyleClass().add(READY_STYLE);
         }
 
         //Selection summary: how many coins and how much, beside Preview Tx0
-        long count = utxoRows.stream().filter(r -> r.selected.get()).count();
+        long count = selected.size();
         boolean show = utxosVisible && count > 0 && mixSelectedBtn.isManaged();
         //One filled red button at a time: with coins ticked the next step is the mix, not Receive
         receiveBtn.getStyleClass().removeAll("primary-btn", "action-btn");
@@ -683,16 +549,19 @@ public class AshigaruWalletController implements Initializable {
         selectionLabel.setVisible(show);
         selectionLabel.setManaged(show);
         if (show) {
-            long sats = utxoRows.stream().filter(r -> r.selected.get() && r.utxoEntry != null)
+            long sats = selected.stream().filter(r -> r.utxoEntry != null)
                     .mapToLong(r -> r.utxoEntry.getValue()).sum();
             selectionLabel.setText(count + " selected  \u00b7  " + UnitFormat.DOT.formatBtcValue(sats) + " BTC");
         }
-        updateSwapButton();
+        updateSwapButton(selected);
+    }
+
+    private List<UtxoRow> selectedRows() {
+        return utxoRows.stream().filter(r -> r.selected.get()).toList();
     }
 
     //Swap to XMR takes exactly one coin: the whole coin is swapped, with no change. From Postmix only change qualifies.
-    private void updateSwapButton() {
-        List<UtxoRow> selected = utxoRows.stream().filter(r -> r.selected.get()).toList();
+    private void updateSwapButton(List<UtxoRow> selected) {
         String refusal = selected.size() == 1 ? swapRefusal(selected.get(0)) : null;
         swapBtn.setDisable(selected.size() != 1 || refusal != null);
         String tooltip;
@@ -704,7 +573,7 @@ public class AshigaruWalletController implements Initializable {
         } else {
             tooltip = isPostmixView() ? com.sparrowwallet.sparrow.swap.SwapCopy.POSTMIX_CHANGE_COIN : "Swap this whole coin for XMR";
         }
-        swapBtn.setTooltip(new Tooltip(tooltip));
+        ButtonTooltips.set(swapBtn, tooltip);
     }
 
     private boolean isPostmixView() {
@@ -828,9 +697,10 @@ public class AshigaruWalletController implements Initializable {
     @FXML
     private void onSelectAllUtxos() {
         boolean selectAll = utxoRows.stream().noneMatch(r -> r.selected.get());
-        utxoRows.forEach(r -> r.selected.set(selectAll));
-        utxoTable.refresh();
-        updateActionButtons();
+        bulkSelecting.set(utxoRows, selectAll, () -> {
+            utxoTable.refresh();
+            updateActionButtons();
+        });
     }
 
     @FXML
@@ -1084,34 +954,36 @@ public class AshigaruWalletController implements Initializable {
         walletHistoryFinished(new WalletHistoryFinishedEvent(event.getWallet()));
     }
 
+    /**
+     * One handler for a mix event (it used to be two, whirlpoolMix and mixingChanged, whose order the event bus did not fix): the coin's row
+     * takes the event and the coordinator warning follows it, then the mix buttons are worked out again from the result. The buttons run
+     * even if the row update throws, as they did when they were a separate handler.
+     */
     @Subscribe
     public void whirlpoolMix(WhirlpoolMixEvent event) {
         if (activeAccountForm != null && event.getWallet().equals(activeAccountForm.getWallet())) {
             Platform.runLater(() -> {
-                utxoRows.stream()
-                        .filter(row -> row.utxoEntry.getHashIndex().equals(event.getUtxo()))
-                        .findFirst()
-                        .ifPresent(row -> {
-                            if(event.getNextUtxo() != null) {
-                                row.utxoEntry.setNextMixUtxo(event.getNextUtxo());
-                            } else if(event.getMixFailReason() != null
-                                    && event.getMixFailReason() != MixFailReason.CANCEL
-                                    && event.getMixFailReason() != MixFailReason.STOP) {
-                                row.utxoEntry.setMixFailReason(event.getMixFailReason(), event.getMixError());
-                            } else {
-                                row.utxoEntry.setMixProgress(event.getMixProgress());
-                            }
-                            utxoTable.refresh();
-                        });
-                trackCoordinatorReachability(event);
+                try {
+                    utxoRows.stream()
+                            .filter(row -> row.utxoEntry.getHashIndex().equals(event.getUtxo()))
+                            .findFirst()
+                            .ifPresent(row -> {
+                                if(event.getNextUtxo() != null) {
+                                    row.utxoEntry.setNextMixUtxo(event.getNextUtxo());
+                                } else if(event.getMixFailReason() != null
+                                        && event.getMixFailReason() != MixFailReason.CANCEL
+                                        && event.getMixFailReason() != MixFailReason.STOP) {
+                                    row.utxoEntry.setMixFailReason(event.getMixFailReason(), event.getMixError());
+                                } else {
+                                    row.utxoEntry.setMixProgress(event.getMixProgress());
+                                }
+                                utxoTable.refresh();
+                            });
+                    trackCoordinatorReachability(event);
+                } finally {
+                    configureMixButtons(activeAccountForm.getWallet());
+                }
             });
-        }
-    }
-
-    @Subscribe
-    public void mixingChanged(WhirlpoolMixEvent event) {
-        if (activeAccountForm != null && event.getWallet().equals(activeAccountForm.getWallet())) {
-            Platform.runLater(() -> configureMixButtons(activeAccountForm.getWallet()));
         }
     }
 
@@ -1150,26 +1022,9 @@ public class AshigaruWalletController implements Initializable {
         coordinatorWarningBar.setManaged(unreachable);
     }
 
-    private void clearCoordinatorWarning() {
-        connectingSince.clear();
-        coordinatorWarningBar.setVisible(false);
-        coordinatorWarningBar.setManaged(false);
-    }
-
     @Subscribe
     public void openWallets(OpenWalletsEvent event) {
         Platform.runLater(this::updateMixToButton);
-    }
-
-    @Subscribe
-    public void walletOpened(WalletOpenedEvent event) {
-        Wallet opened = event.getWallet();
-        // Rebuild tabs when a nested wallet (BIP47 or Whirlpool child) is opened for the
-        // currently displayed master wallet
-        if (!opened.isNested() && !opened.isWhirlpoolChildWallet()) return;
-        if (currentWalletForm == null) return;
-        if (!opened.getMasterWallet().equals(currentWalletForm.getWallet())) return;
-        Platform.runLater(() -> buildAccountTabs(currentWalletForm));
     }
 
     // -------------------------------------------------------------------------

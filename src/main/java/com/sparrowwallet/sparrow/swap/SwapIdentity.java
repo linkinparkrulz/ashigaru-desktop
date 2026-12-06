@@ -112,6 +112,9 @@ public final class SwapIdentity {
                 writeCurrent(swapsDir, seed);
                 return identity;
             }
+            if(seed != null) {
+                java.util.Arrays.fill(seed, (byte)0);
+            }
             if(copyRead.unreadable()) {
                 log.warn("Swap identity seed copy cannot be read: " + copyRead.error());
                 throw new IOException(unreadableMessage(swapsDir, copy, copyRead.error()));
@@ -185,6 +188,9 @@ public final class SwapIdentity {
         }
         byte[] seed = readSeed(new File(dir, SEED_COPY));
         if(seed == null || !directoryName(seed).equals(folder)) {
+            if(seed != null) {
+                java.util.Arrays.fill(seed, (byte)0);
+            }
             return null;
         }
         writeCurrent(swapsDir, seed);
@@ -240,9 +246,9 @@ public final class SwapIdentity {
     record SeedRead(byte[] seed, boolean unreadable, String error) {}
 
     static SeedRead readSeedFile(File file) {
-        String text;
+        byte[] text;
         try {
-            text = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+            text = Files.readAllBytes(file.toPath());
         } catch(java.nio.file.NoSuchFileException e) {
             return new SeedRead(null, false, "missing");
         } catch(IOException | SecurityException e) {
@@ -250,10 +256,16 @@ public final class SwapIdentity {
             return new SeedRead(null, true, e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
         }
         try {
-            byte[] seed = Utils.hexToBytes(text.trim());
-            return seed.length == 32 ? new SeedRead(seed, false, null) : new SeedRead(null, false, "not a seed");
-        } catch(RuntimeException e) {
+            byte[] seed = fromHexAscii(text);
+            if(seed != null && seed.length == 32) {
+                return new SeedRead(seed, false, null);
+            }
+            if(seed != null) {
+                java.util.Arrays.fill(seed, (byte)0);
+            }
             return new SeedRead(null, false, "not a seed");
+        } finally {
+            java.util.Arrays.fill(text, (byte)0);
         }
     }
 
@@ -272,31 +284,97 @@ public final class SwapIdentity {
     }
 
     private static void writeCurrent(File swapsDir, byte[] seed) throws IOException {
-        writeAtomically(new File(swapsDir, CURRENT), Utils.bytesToHex(seed));
+        writeAtomically(new File(swapsDir, CURRENT), hexAscii(seed));
     }
 
     private static void writeFolder(File swapsDir, String name) throws IOException {
         if(!name.equals(readFolder(swapsDir))) {
-            writeAtomically(new File(swapsDir, FOLDER), name);
+            writeAtomically(new File(swapsDir, FOLDER), name.getBytes(StandardCharsets.UTF_8));
         }
     }
 
     /** Writes the seed into this identity's own directory, if it is not already there */
     private void keepSeedWithData() throws IOException {
         File copy = new File(dataDir, SEED_COPY);
-        if(copy.isFile() && java.util.Arrays.equals(readSeed(copy), seed)) {
-            return;
+        if(copy.isFile()) {
+            byte[] existing = readSeed(copy);
+            try {
+                if(java.util.Arrays.equals(existing, seed)) {
+                    return;
+                }
+            } finally {
+                if(existing != null) {
+                    java.util.Arrays.fill(existing, (byte)0);
+                }
+            }
         }
         createOwnerOnlyDirectory(dataDir);
-        writeAtomically(copy, Utils.bytesToHex(seed));
+        writeAtomically(copy, hexAscii(seed));
     }
 
-    private static void writeAtomically(File target, String text) throws IOException {
-        createOwnerOnlyDirectory(target.getParentFile());
-        File temp = new File(target.getParentFile(), target.getName() + ".tmp");
-        Files.writeString(temp.toPath(), text, StandardCharsets.UTF_8);
-        restrictToOwner(temp.toPath(), false);
-        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    /**
+     * Writes {@code content} to a temporary file that is owner-only from the moment it exists, then moves it over {@code target}.
+     * The seed is never on disk with the default permissions, even for an instant. {@code content} is zeroed afterwards.
+     */
+    static void writeAtomically(File target, byte[] content) throws IOException {
+        try {
+            createOwnerOnlyDirectory(target.getParentFile());
+            java.nio.file.Path temp = new File(target.getParentFile(), target.getName() + ".tmp").toPath();
+            //A leftover from an interrupted write may have wider permissions, or be a link to somewhere else: start afresh
+            Files.deleteIfExists(temp);
+            if(temp.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Files.createFile(temp, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                        java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+            } else {
+                Files.createFile(temp);
+                restrictToOwner(temp, false);
+            }
+            try(java.io.OutputStream out = Files.newOutputStream(temp, java.nio.file.StandardOpenOption.WRITE,
+                    java.nio.file.StandardOpenOption.TRUNCATE_EXISTING, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                out.write(content);
+            }
+            Files.move(temp, target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            java.util.Arrays.fill(content, (byte)0);
+        }
+    }
+
+    private static final byte[] HEX_DIGITS = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+
+    /** Lower-case hex as ASCII bytes, so the encoded seed is in an array that can be zeroed rather than an immutable String */
+    static byte[] hexAscii(byte[] bytes) {
+        byte[] hex = new byte[bytes.length * 2];
+        for(int i = 0; i < bytes.length; i++) {
+            hex[i * 2] = HEX_DIGITS[(bytes[i] >> 4) & 0x0f];
+            hex[i * 2 + 1] = HEX_DIGITS[bytes[i] & 0x0f];
+        }
+        return hex;
+    }
+
+    /** Decodes hex text, ignoring whitespace around it, or null if it is not hex */
+    static byte[] fromHexAscii(byte[] text) {
+        int start = 0;
+        int end = text.length;
+        while(start < end && (text[start] & 0xff) <= ' ') {
+            start++;
+        }
+        while(end > start && (text[end - 1] & 0xff) <= ' ') {
+            end--;
+        }
+        if((end - start) % 2 != 0) {
+            return null;
+        }
+        byte[] bytes = new byte[(end - start) / 2];
+        for(int i = 0; i < bytes.length; i++) {
+            int high = Character.digit(text[start + i * 2], 16);
+            int low = Character.digit(text[start + i * 2 + 1], 16);
+            if(high < 0 || low < 0) {
+                java.util.Arrays.fill(bytes, (byte)0);
+                return null;
+            }
+            bytes[i] = (byte)((high << 4) | low);
+        }
+        return bytes;
     }
 
     /**

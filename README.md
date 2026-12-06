@@ -18,7 +18,7 @@ The full list, with a picture of each screen, is in [docs/FEATURES.md](docs/FEAT
 - **Status lights.** The top bar shows Tor, your server, the Whirlpool coordinator, the swap engine, the block height and the network at a glance.
 
 **Swaps (BTC to XMR)**
-- **Badbank coin to Monero.** Swap one Badbank coin for XMR through the eigenwallet 5.0.5 swap engine, over Tor only. Off by default (Settings → Swaps), mainnet only, and it needs a build that includes the swap engine.
+- **Badbank coin to Monero.** Swap one Badbank coin for XMR through the eigenwallet 5.1.0 swap engine, over Tor only. Off by default (Settings → Swaps), mainnet only, and it needs a build that includes the swap engine.
 - **Offers compared on what you receive.** Estimated XMR, refund percentage if the swap is cancelled, and how far each maker is from the market.
 - **Protection from a worse price.** If the maker's final terms give you more than 2% less XMR than the offer you chose, a "Price changed" window asks you; more than 5% less, or a changed refund policy, and the swap is refused. Nothing is locked until you approve the final review.
 - **A dashboard for every swap.** Where your funds are, whether you need to do anything, and what happens if the swap stalls. A running swap is cancelled and refunded by Ashigaru itself when the timelock allows.
@@ -28,7 +28,7 @@ The full list, with a picture of each screen, is in [docs/FEATURES.md](docs/FEAT
 - **Dice-rolled passphrases.** Creating a wallet walks you through rolling a diceware BIP39 passphrase with physical dice. Restoring a wallet accepts the passphrase it already has, or none.
 - **Pair with Sentinel.** Wallet menu → a QR code plus three one-time words that [Sentinel](https://github.com/Sentinel-Watch-OSP/sentinel-android/releases) (Android) scans to watch the wallet (XPUB/YPUB/ZPUB public keys only).
 - **Import / export labels.** Move your labels to and from any BIP-329 wallet.
-- **PayNym robot.** The open wallet's PayNym robot sits beside its name, and BIP47 transactions show the counterparty's PepeHash avatar. Both are fetched from paynym.rs through Tor.
+- **PayNym PepeHash.** The open wallet's PayNym PepeHash sits beside its name, and BIP47 transactions show the counterparty's PepeHash avatar. Both are fetched from paynym.rs through Tor.
 - **UTXO analysis.** Check your own UTXOs with AmIExposed or BitHypha.
 
 **Privacy and network**
@@ -87,7 +87,8 @@ Pre-built binaries for every platform are published on the [Releases](../../rele
 | Windows | `Ashigaru-X.Y.Z.exe` installer | Windows 10 | — |
 | macOS (Apple Silicon) | `Ashigaru-X.Y.Z-aarch64.dmg` | macOS 11.0 | No, ad-hoc signed |
 | macOS (Intel) | `Ashigaru-X.Y.Z-x86_64.dmg` | macOS 11.0 | No, ad-hoc signed |
-| Linux | `Ashigaru-X.Y.Z-x86_64.AppImage` | — | — |
+| Linux (x86_64) | `Ashigaru-X.Y.Z-x86_64.AppImage` | — | — |
+| Linux (64-bit Arm, e.g. Raspberry Pi 4/5) | `Ashigaru-X.Y.Z-aarch64.AppImage` (releases after 1.5.1) | — | — |
 
 Each release also includes `SHA256SUMS`, `MESSAGE.txt`, and `RELEASE-BIP47-SIGNATURE.txt` for verification.
 

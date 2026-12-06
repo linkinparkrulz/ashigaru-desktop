@@ -14,7 +14,7 @@ misunderstand, and the interface typeface changes across the whole app.
   in plain words (nothing was locked; choose another maker), and leaves that maker out of the offers
   for coins it would refuse again until Ashigaru is closed. A maker with a fault of its own is left
   out for 15 minutes. If every maker refuses a very small coin, it is too small to swap.
-- **The swap engine is eigenwallet 5.0.5.** Makers are moving to version 5, which changed the swap
+- **The swap engine is eigenwallet 5.1.0.** Makers are moving to version 5, which changed the swap
   protocol: both sides must run it, so a version 4 engine could not swap with them. Ashigaru now
   can, and offers from makers still on version 4 are left out and counted in the "not shown" line.
   Version 5 makes a taker prove, while the swap is set up, that it controls the coin. Ashigaru
@@ -51,6 +51,14 @@ misunderstand, and the interface typeface changes across the whole app.
   servers, so one server stuck on an old block no longer freezes confirmations and timelocks. The
   Monero node pool no longer fails after a node closes an idle connection. Nothing changes in the
   swap protocol, and 5.0.5's GUI change to turn Apollo on by default does not apply to Ashigaru.
+- **Engine 5.0.6 and 5.1.0: stricter signatures, fewer connections, more makers.** The engine only
+  connects directly to a maker's own addresses (its "wormhole") once you have started a swap with that
+  maker, instead of to every maker it has heard of. It accepts a maker's fee rate down to a quarter of
+  its own estimate (it was half), so fewer swaps fail on fee disagreement when fees are moving. During
+  setup it now requires low-S Bitcoin signatures from the maker, and both sides' signatures are put in
+  the standard low-S form before a transaction is published. Swaps set up before the update still load
+  and refund as before. Nothing changes in the timelocks or the approval time, and makers on any 5.x
+  version can still be used. 5.1.0's other changes are to eigenwallet's own window and do not apply.
 - **A Bitcoin server on your own network works with swaps.** The swap engine used to reach every
   Electrum server through Tor, and Tor refuses private addresses, so a Dojo or Electrum server at
   192.168.x.x, on this computer or at a `.local` name could never publish the swap's lock: the swap
@@ -113,7 +121,7 @@ misunderstand, and the interface typeface changes across the whole app.
   or logged, and nothing is sent anywhere. Anyone who has both the QR and the words can see the accounts' addresses and
   balances. The window lists the four steps (pair Sentinel with a Dojo you control or trust, tap NEW, scan the QR code or
   paste the pairing text, type the 3 pairing words with their hyphens and tap DECRYPT) above the words, and links to
-  Sentinel on GitHub (https://github.com/tetragrammalol/sentinel-android-dojobay) for anyone who does not have it; the link
+  Sentinel on GitHub (https://github.com/Sentinel-Watch-OSP/sentinel-android/releases) for anyone who does not have it; the link
   opens through the Leaving Tor window. Also: **Copy pairing text** for Sentinel's paste box.
 
 - **Tools has a Sign tab, the counterpart of the Verifier.** Choose an open wallet, enter a message (a challenge
@@ -298,6 +306,13 @@ misunderstand, and the interface typeface changes across the whole app.
 - **The window opens at 1280 x 800 and cannot be made smaller than that**, both capped at
   your screen (on a smaller screen the window fits the screen instead). Swaps sits beside two menus, and the offers table needs room to be read. On a
   smaller screen the table folds the maker and rate under the amount.
+
+## Downloads
+
+- **Linux on 64-bit Arm gets its own AppImage**, `Ashigaru-<version>-aarch64.AppImage`, for a
+  Raspberry Pi 4 or 5 or another Arm computer, with the swap engine inside like the x86_64 one. The
+  updater offers each Linux computer the AppImage for its architecture. Ashigaru 1.5.1 and earlier
+  may mark the Arm AppImage as the match on an x86_64 computer: pick the `-x86_64` one there.
 
 # Ashigaru Desktop 1.5.2
 

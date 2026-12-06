@@ -4,11 +4,11 @@ import com.samourai.http.client.HttpUsage;
 import com.samourai.http.client.JacksonHttpClient;
 import com.samourai.wallet.api.backend.beans.HttpException;
 import com.samourai.whirlpool.client.utils.ClientUtils;
+import org.eclipse.jetty.client.ContentResponse;
+import org.eclipse.jetty.client.FormRequestContent;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.util.FormContentProvider;
-import org.eclipse.jetty.client.util.StringContentProvider;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.util.Fields;
@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class JavaHttpClient extends JacksonHttpClient {
     private Logger log = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
@@ -28,6 +29,10 @@ public class JavaHttpClient extends JacksonHttpClient {
     private final HttpUsage httpUsage;
     private final HttpClient httpClient;
     private final long requestTimeout;
+
+    //Restarts, stops and starts are made one at a time: several requests failing together used to each stop and start the same Jetty client concurrently
+    private final ReentrantLock lifecycleLock = new ReentrantLock();
+    private volatile boolean stopped;
 
     public JavaHttpClient(HttpUsage httpUsage, HttpClient httpClient, long requestTimeout) {
         super();
@@ -39,12 +44,35 @@ public class JavaHttpClient extends JacksonHttpClient {
 
     @Override
     public void connect() throws Exception {
-        if(!httpClient.isRunning()) {
-            httpClient.start();
+        if(httpClient.isRunning()) {
+            return;
+        }
+
+        lifecycleLock.lock();
+        try {
+            if(!httpClient.isRunning()) {
+                httpClient.start();
+            }
+        } finally {
+            lifecycleLock.unlock();
         }
     }
 
     public void restart() {
+        lifecycleLock.lock();
+        try {
+            doRestart();
+        } finally {
+            lifecycleLock.unlock();
+        }
+    }
+
+    private void doRestart() {
+        if(stopped) {
+            //Stopped for good (the service shut down): restarting would only leak a running client
+            return;
+        }
+
         try {
             if(log.isDebugEnabled()) {
                 log.debug("restart");
@@ -59,7 +87,9 @@ public class JavaHttpClient extends JacksonHttpClient {
     }
 
     public void stop() {
+        lifecycleLock.lock();
         try {
+            stopped = true;
             if(httpClient.isRunning()) {
                 httpClient.stop();
                 Executor executor = httpClient.getExecutor();
@@ -69,6 +99,8 @@ public class JavaHttpClient extends JacksonHttpClient {
             }
         } catch(Exception e) {
             log.error("Error stopping client", e);
+        } finally {
+            lifecycleLock.unlock();
         }
     }
 
@@ -83,7 +115,7 @@ public class JavaHttpClient extends JacksonHttpClient {
     protected String requestJsonPost(String urlStr, Map<String, String> headers, String jsonBody) throws Exception {
         log.debug("POST " + urlStr);
         Request req = computeHttpRequest(urlStr, HttpMethod.POST, headers);
-        req.content(new StringContentProvider("application/json", jsonBody, StandardCharsets.UTF_8));
+        req.body(new StringRequestContent("application/json", jsonBody, StandardCharsets.UTF_8));
         return makeRequest(req);
     }
 
@@ -91,7 +123,7 @@ public class JavaHttpClient extends JacksonHttpClient {
     protected String requestJsonPostUrlEncoded(String urlStr, Map<String, String> headers, Map<String, String> body) throws Exception {
         log.debug("POST " + urlStr);
         Request req = computeHttpRequest(urlStr, HttpMethod.POST, headers);
-        req.content(new FormContentProvider(computeBodyFields(body)));
+        req.body(new FormRequestContent(computeBodyFields(body)));
         return makeRequest(req);
     }
 
@@ -114,7 +146,8 @@ public class JavaHttpClient extends JacksonHttpClient {
     protected String requestPostString(String urlStr, Map<String, String> headers, String contentType, String content) throws Exception {
         log.debug("POST " + urlStr);
         Request req = computeHttpRequest(urlStr, HttpMethod.POST, headers);
-        req.content(new StringContentProvider(content), contentType);
+        //As on Jetty 9: the given content type, or text/plain;charset=UTF-8 when there is none
+        req.body(contentType != null ? new StringRequestContent(contentType, content, StandardCharsets.UTF_8) : new StringRequestContent(content));
         return makeRequest(req);
     }
 
@@ -163,9 +196,11 @@ public class JavaHttpClient extends JacksonHttpClient {
         Request req = getJettyHttpClient().newRequest(url);
         req.method(method);
         if(headers != null) {
-            for(Map.Entry<String, String> entry : headers.entrySet()) {
-                req.header(entry.getKey(), entry.getValue());
-            }
+            req.headers(fields -> {
+                for(Map.Entry<String, String> entry : headers.entrySet()) {
+                    fields.add(entry.getKey(), entry.getValue());
+                }
+            });
         }
         req.timeout(requestTimeout, TimeUnit.MILLISECONDS);
         return req;
@@ -174,7 +209,16 @@ public class JavaHttpClient extends JacksonHttpClient {
     @Override
     protected void onRequestError(Exception e) {
         super.onRequestError(e);
-        restart();
+        //A restart already under way for another failed request serves this one too: requests failing together cause one restart, not one each
+        if(lifecycleLock.tryLock()) {
+            try {
+                doRestart();
+            } finally {
+                lifecycleLock.unlock();
+            }
+        } else if(log.isDebugEnabled()) {
+            log.debug("restart already in progress");
+        }
     }
 
     public HttpUsage getHttpUsage() {

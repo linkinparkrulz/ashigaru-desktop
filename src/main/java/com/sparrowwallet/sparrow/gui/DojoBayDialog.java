@@ -25,18 +25,30 @@ import java.util.function.Supplier;
 
 /**
  * Choosing a public Dojo from Dojo Bay, in the steps Sentinel's Dojo Bay edition takes: a privacy note, then the list (each Dojo's
- * name, country, jurisdiction, whether it is online, and who signed it), then a confirmation of the one chosen. Nothing is sent to a
- * Dojo until Connect: the list itself only comes from Dojo Bay, over Tor.
+ * name, country, jurisdiction, whether it is online, and who signed it), then a confirmation that verifies the Electrum endpoint
+ * directly against the operator's BIP47-signed Dojo over Tor before connecting. Nothing is sent to any Dojo until Connect.
  */
 public final class DojoBayDialog {
     static final String EYEBROW = "DOJO BAY";
-    static final String ADDRESS_NOT_SIGNED = "This Electrum address is listed by Dojo Bay, not signed by the operator.";
+    static final String ENDPOINT_SIGNED_DIRECTLY = "Electrum address is signed directly by this operator's BIP47 key.";
+    static final String ENDPOINT_CHECKED_ON_CONNECT = "When you press Connect, Ashigaru checks this Electrum address directly with the operator's BIP47-signed Dojo over Tor before connecting.";
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
+
+    /** Verifies a listing's Electrum endpoint against the operator's BIP47-signed Dojo before connecting. */
+    @FunctionalInterface
+    public interface EndpointVerifier {
+        String verify(Listing listing) throws Exception;
+    }
 
     private DojoBayDialog() {}
 
-    /** Runs the steps; the Dojo the user chose to connect to, or empty */
+    /** Runs the steps; the Dojo the user chose and whose Electrum endpoint verified, or empty */
     public static Optional<Listing> show(Window owner, Supplier<Task<DojoBayDirectory.Result>> fetch) {
+        return show(owner, fetch, DojoBayDirectory::verifyIndexerEndpoint);
+    }
+
+    /** Runs the steps with a custom endpoint verifier; the verified Dojo, or empty */
+    public static Optional<Listing> show(Window owner, Supplier<Task<DojoBayDirectory.Result>> fetch, EndpointVerifier verifier) {
         if(!privacyNote(owner)) {
             return Optional.empty();
         }
@@ -48,7 +60,7 @@ public final class DojoBayDialog {
             }
             selected = chosen.get();
             //Don't connect goes back to the list, as it was
-            if(confirm(owner, selected)) {
+            if(confirm(owner, selected, verifier)) {
                 return chosen;
             }
         }
@@ -188,23 +200,100 @@ public final class DojoBayDialog {
         rows.add(labelled("Signed by", signer));
         VBox content = new VBox(10);
         content.getChildren().addAll(rows);
-        if(!listing.addressSigned()) {
-            Label note = read(ADDRESS_NOT_SIGNED);
-            note.setGraphic(Icons.of(FontAwesome5.Glyph.INFO_CIRCLE, 12));
-            note.setGraphicTextGap(9);
-            note.getStyleClass().add("dojobay-note");
-            content.getChildren().add(note);
+        Label note = read(listing.addressSigned() ? ENDPOINT_SIGNED_DIRECTLY : ENDPOINT_CHECKED_ON_CONNECT);
+        note.setGraphic(Icons.of(listing.addressSigned() ? FontAwesome5.Glyph.CHECK_CIRCLE : FontAwesome5.Glyph.INFO_CIRCLE, 12));
+        note.setGraphicTextGap(9);
+        note.getStyleClass().add("dojobay-note");
+        if(listing.addressSigned()) {
+            note.getStyleClass().add("signed");
         }
+        content.getChildren().add(note);
         content.setPadding(new Insets(20));
         return content;
     }
 
-    private static boolean confirm(Window owner, Listing listing) {
+    private static boolean confirm(Window owner, Listing listing, EndpointVerifier verifier) {
         Dialog<ButtonType> dlg = dialog(owner, "Connect to " + listing.displayName() + "?", "Check these are the details you expect.");
         ButtonType connect = new ButtonType("Connect", ButtonBar.ButtonData.OK_DONE);
         ButtonType dont = new ButtonType("Don't connect", ButtonBar.ButtonData.CANCEL_CLOSE);
-        finish(dlg, confirmContent(listing), 560, connect, dont);
-        return dlg.showAndWait().filter(answer -> answer == connect).isPresent();
+        VBox content = confirmContent(listing);
+        Label verifyStatus = new Label();
+        verifyStatus.getStyleClass().add("ag-read");
+        verifyStatus.setWrapText(true);
+        verifyStatus.setMinHeight(Region.USE_PREF_SIZE);
+        verifyStatus.setGraphicTextGap(9);
+        verifyStatus.setVisible(false);
+        verifyStatus.setManaged(false);
+        content.getChildren().add(verifyStatus);
+        finish(dlg, content, 560, connect, dont);
+
+        boolean[] verified = {listing.addressSigned()};
+        Task<?>[] running = {null};
+        Button connectBtn = (Button)dlg.getDialogPane().lookupButton(connect);
+        Button dontBtn = (Button)dlg.getDialogPane().lookupButton(dont);
+        connectBtn.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            if(verified[0]) {
+                return;
+            }
+            event.consume();
+            //Disabling the focused Connect button would hand focus to the Signed by field and select its whole payment code
+            dontBtn.requestFocus();
+            connectBtn.setDisable(true);
+            showStatus(dlg, verifyStatus, "Verifying the Electrum address with the operator's signed Dojo over Tor\u2026", false);
+            Task<String> task = new Task<>() {
+                @Override
+                protected String call() throws Exception {
+                    return verifier.verify(listing);
+                }
+            };
+            running[0] = task;
+            task.setOnSucceeded(e -> {
+                running[0] = null;
+                verified[0] = true;
+                dlg.setResult(connect);
+                dlg.close();
+            });
+            task.setOnFailed(e -> {
+                running[0] = null;
+                connectBtn.setDisable(false);
+                showStatus(dlg, verifyStatus, verifyFailure(task.getException()), true);
+            });
+            Thread thread = new Thread(task, "dojo-bay-verify");
+            thread.setDaemon(true);
+            thread.start();
+        });
+        dlg.setOnHidden(e -> {
+            if(running[0] != null) {
+                running[0].cancel(true);
+                running[0] = null;
+            }
+        });
+        return dlg.showAndWait().filter(answer -> answer == connect).isPresent() && verified[0];
+    }
+
+    /** Shows the line under the details, and grows the window to fit it so the buttons stay in view */
+    private static void showStatus(Dialog<ButtonType> dlg, Label status, String text, boolean failed) {
+        status.getStyleClass().removeAll("faint", "dojobay-why");
+        status.getStyleClass().add(failed ? "dojobay-why" : "faint");
+        status.setGraphic(failed ? Icons.of(FontAwesome5.Glyph.EXCLAMATION_CIRCLE, 12) : null);
+        status.setText(text);
+        status.setVisible(true);
+        status.setManaged(true);
+        if(dlg.getDialogPane().getScene() != null && dlg.getDialogPane().getScene().getWindow() != null) {
+            javafx.application.Platform.runLater(() -> dlg.getDialogPane().getScene().getWindow().sizeToScene());
+        }
+    }
+
+    /** Why the Electrum address could not be verified, said once: the verifier's own message often already opens with "Could not verify" */
+    static String verifyFailure(Throwable ex) {
+        String reason = ex == null || ex.getMessage() == null || ex.getMessage().isBlank() ? null : ex.getMessage().strip();
+        if(reason == null) {
+            return "Could not verify this Electrum address. The operator's Dojo did not confirm it.";
+        }
+        if(reason.startsWith("Could not verify")) {
+            return reason;
+        }
+        return "Could not verify this Electrum address. " + reason;
     }
 
     static String place(Listing listing) {

@@ -741,10 +741,6 @@ public class SwapsToolController implements Initializable {
                 Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5)), Integer.parseInt(m.group(6))).toInstant(java.time.ZoneOffset.UTC);
     }
 
-    private static double xmrPerBtc(Quote quote) {
-        return 100_000_000d / quote.priceSats();
-    }
-
     static boolean isMainnetMoneroAddress(String address) {
         //Standard (4) and subaddress (8) mainnet addresses; the engine checks the network again
         return address.length() == 95 && (address.charAt(0) == '4' || address.charAt(0) == '8')

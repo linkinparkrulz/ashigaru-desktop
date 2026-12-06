@@ -58,6 +58,10 @@ const CONNECTION_ERROR_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// failure) at the end, after every address it tried, so the tail says why and the head does not
 const CONNECTION_ERROR_TAIL_CHARS: usize = 200;
 
+/// Most peers the digest remembers. Makers come and go (and rendezvous points hand out new ones), so without a cap the map grew for as
+/// long as the engine ran. Past it, peers whose window has passed go first (they would be let through anyway), then the longest quiet.
+const MAX_DIGEST_PEERS: usize = 512;
+
 #[derive(Default)]
 struct ConnectionErrorDigest {
     /// Per peer: when its last line was let through, and how many failures were held back since
@@ -79,9 +83,24 @@ impl ConnectionErrorDigest {
                 Some(earlier)
             }
             None => {
+                if self.peers.len() >= MAX_DIGEST_PEERS {
+                    self.make_room(now);
+                }
                 self.peers.insert(peer.to_string(), (now, 0));
                 Some(0)
             }
+        }
+    }
+}
+
+impl ConnectionErrorDigest {
+    fn make_room(&mut self, now: Instant) {
+        self.peers.retain(|_, (last, _)| now.duration_since(*last) < CONNECTION_ERROR_WINDOW);
+        while self.peers.len() >= MAX_DIGEST_PEERS {
+            let Some(oldest) = self.peers.iter().min_by_key(|(_, (last, _))| *last).map(|(peer, _)| peer.clone()) else {
+                break;
+            };
+            self.peers.remove(&oldest);
         }
     }
 }
@@ -288,6 +307,23 @@ mod tests {
         // After the window, one line says how many it stands for
         let line = digest_connection_error(&mut digest, &text, fields, t0 + CONNECTION_ERROR_WINDOW).unwrap();
         assert!(line.ends_with("(2 more failures to this peer since the last such line)"), "{line}");
+    }
+
+    #[test]
+    fn the_digest_remembers_a_bounded_number_of_peers() {
+        let mut digest = ConnectionErrorDigest::default();
+        let t0 = Instant::now();
+        for n in 0..MAX_DIGEST_PEERS * 3 {
+            digest.admit(&format!("peer{n}"), t0 + Duration::from_millis(n as u64));
+        }
+        assert!(digest.peers.len() <= MAX_DIGEST_PEERS);
+        // The most recent peer is still held back within its window
+        let last = format!("peer{}", MAX_DIGEST_PEERS * 3 - 1);
+        assert_eq!(digest.admit(&last, t0 + Duration::from_secs(1)), None);
+        // Once every window has passed, the stale peers make room before anyone recent is dropped
+        let later = t0 + CONNECTION_ERROR_WINDOW + Duration::from_secs(60);
+        digest.admit("fresh", later);
+        assert_eq!(digest.peers.len(), 1);
     }
 
     #[test]

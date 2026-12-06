@@ -7,9 +7,10 @@ import java.util.Locale;
 /**
  * Picks the release asset for this platform.
  *
- * <p>Each release ships one package per platform: the Windows .exe installer, a macOS .dmg per
- * architecture, and the Linux AppImage. The UI still presents every installable candidate with the
- * match preselected, so a release carrying anything extra stays a visible choice, not a wrong download.
+ * <p>Each release ships one package per platform: the Windows .exe installer, and a macOS .dmg and a
+ * Linux AppImage per architecture (-aarch64 or -x86_64 before the extension). The UI still presents
+ * every installable candidate with the match preselected, so a release carrying anything extra stays a
+ * visible choice, not a wrong download.
  */
 public class ReleaseArtifactSelector {
     /** A downloadable asset from the release, and whether it is the inferred match. */
@@ -70,16 +71,38 @@ public class ReleaseArtifactSelector {
     private static String suggestName(List<ReleaseAsset> assets, Family family, String osArch) {
         return switch(family) {
             case WINDOWS -> firstEndingWith(assets, ".exe");
-            case MACOS -> firstEndingWith(assets, macArchSuffix(osArch) + ".dmg");
-            case LINUX -> firstEndingWith(assets, ".AppImage");
+            case MACOS -> firstEndingWith(assets, archSuffix(osArch) + ".dmg");
+            case LINUX -> linuxAppImage(assets, osArch);
             case UNKNOWN -> null;
         };
     }
 
-    /** Apple Silicon builds are published as -aarch64, Intel as -x86_64. */
-    private static String macArchSuffix(String osArch) {
+    /** Arm builds (Apple Silicon, 64-bit Arm Linux) are published as -aarch64, Intel and AMD as -x86_64. */
+    private static String archSuffix(String osArch) {
+        return isArm(osArch) ? "-aarch64" : "-x86_64";
+    }
+
+    private static boolean isArm(String osArch) {
         String arch = osArch == null ? "" : osArch.toLowerCase(Locale.ROOT);
-        return arch.contains("aarch64") || arch.contains("arm") ? "-aarch64" : "-x86_64";
+        return arch.contains("aarch64") || arch.contains("arm");
+    }
+
+    /**
+     * The AppImage for this architecture. An x86_64 machine also takes an AppImage named for no architecture (none has been published
+     * that way, but nothing else could be meant); an Arm machine is never offered an x86_64 one as its match.
+     */
+    private static String linuxAppImage(List<ReleaseAsset> assets, String osArch) {
+        String match = firstEndingWith(assets, archSuffix(osArch) + ".AppImage");
+        if(match != null || isArm(osArch)) {
+            return match;
+        }
+        for(ReleaseAsset asset : assets) {
+            String lower = asset.name().toLowerCase(Locale.ROOT);
+            if(lower.endsWith(".appimage") && !lower.endsWith("-aarch64.appimage")) {
+                return asset.name();
+            }
+        }
+        return null;
     }
 
     private static String firstEndingWith(List<ReleaseAsset> assets, String suffix) {

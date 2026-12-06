@@ -1,11 +1,9 @@
 package com.sparrowwallet.sparrow.gui;
 
 import com.google.common.eventbus.Subscribe;
-import com.sparrowwallet.drongo.ExtendedKey;
 import com.sparrowwallet.drongo.Network;
 import com.sparrowwallet.drongo.SecureString;
 import com.sparrowwallet.drongo.crypto.InvalidPasswordException;
-import com.sparrowwallet.drongo.wallet.DeterministicSeed;
 import com.sparrowwallet.drongo.wallet.Keystore;
 import com.sparrowwallet.drongo.wallet.StandardAccount;
 import com.sparrowwallet.drongo.wallet.Wallet;
@@ -22,7 +20,6 @@ import com.sparrowwallet.sparrow.whirlpool.WhirlpoolServices;
 import com.sparrowwallet.sparrow.EventManager;
 import com.sparrowwallet.sparrow.Mode;
 import com.sparrowwallet.sparrow.control.SeedDisplayDialog;
-import com.sparrowwallet.sparrow.control.ViewPasswordField;
 import com.sparrowwallet.sparrow.control.WalletPasswordDialog;
 import com.sparrowwallet.sparrow.event.*;
 import com.sparrowwallet.sparrow.preferences.PreferencesController;
@@ -32,7 +29,6 @@ import com.sparrowwallet.sparrow.io.Server;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.io.StorageException;
 import com.sparrowwallet.sparrow.io.WalletAndKey;
-import com.sparrowwallet.sparrow.io.WalletLabels;
 import com.sparrowwallet.sparrow.net.TorUtils;
 import com.sparrowwallet.sparrow.wallet.WalletForm;
 import javafx.application.Platform;
@@ -116,18 +112,8 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
             CoordinatorStatus status = CoordinatorStatus.get();
             status.whirlpool(whirlpoolServices.anyStarted(), whirlpoolServices.anyStarting());
             CoordinatorStatus.State state = status.state();
-            String text = switch (state) {
-                case OK -> "Coordinator";
-                case CONNECTING -> "Coordinator \u00b7 connecting\u2026";
-                case UNREACHABLE -> "Coordinator \u00b7 unreachable";
-                case UNKNOWN -> "Coordinator \u00b7 idle";
-            };
-            setLight(coordinatorLabel, text, status.detail(), switch (state) {
-                case OK -> "connected";
-                case CONNECTING -> "connecting";
-                case UNREACHABLE -> "unreachable";
-                case UNKNOWN -> null;
-            });
+            StatusLights.Light light = StatusLights.coordinator(state, status.detail());
+            setLight(coordinatorLabel, light.text(), light.tooltip(), light.styleClass());
         } else {
             setLight(coordinatorLabel, null, null, null);
         }
@@ -135,32 +121,10 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         SwapService swapService = SwapService.get();
         SwapLight.State swapState = SwapLight.state(swapService.isEnabled(), swapService.runningProperty().get(), swapService.statusProperty().get(),
                 swapService.unfinishedCount(), swapService.olderIdentityUnfinishedCount());
-        switch (swapState) {
-            case OK -> setLight(swapLightLabel, "Swaps", swapService.statusProperty().get(), "connected");
-            case STARTING -> setLight(swapLightLabel, "Swaps \u00b7 starting\u2026", swapService.statusProperty().get(), "connecting");
-            case FAILED -> setLight(swapLightLabel, "Swaps \u00b7 not running", swapService.statusProperty().get(), "unreachable");
-            case UNFINISHED_DOWN -> {
-                int count = swapService.unfinishedCount();
-                if(count < 0) {
-                    //Swap data is there and the list of unfinished swaps is not: say so, rather than "0"
-                    setLight(swapLightLabel, "Swaps \u00b7 unfinished unknown, not running", "Ashigaru has swap data but does not know whether any swap is "
-                            + "unfinished, and the swap engine is not running to say. An unfinished swap holds BTC that only a running engine can complete or "
-                            + "refund. Turn swaps on in Settings \u2192 Swaps, keep Tor running and keep Ashigaru open, so the engine can check. "
-                            + swapService.statusProperty().get(), "unreachable");
-                    return;
-                }
-                setLight(swapLightLabel, "Swaps \u00b7 " + count + " unfinished, not running", count + (count == 1 ? " swap still holds" : " swaps still hold")
-                        + " BTC, and nothing is working to complete or refund " + (count == 1 ? "it" : "them") + " while the swap engine is not running. "
-                        + "Turn swaps on in Settings \u2192 Swaps, keep Tor running and keep Ashigaru open. " + swapService.statusProperty().get(), "unreachable");
-            }
-            case OLDER_IDENTITY_UNFINISHED -> {
-                int count = swapService.olderIdentityUnfinishedCount();
-                setLight(swapLightLabel, "Swaps \u00b7 " + count + " unfinished under an older identity", count + (count == 1 ? " swap" : " swaps")
-                        + " recorded under an earlier swap identity " + (count == 1 ? "is" : "are") + " unfinished. The running engine only works on its own "
-                        + "identity's swaps, so nothing is completing or refunding " + (count == 1 ? "it" : "them") + ". Keep the swaps folder as it is and "
-                        + "ask for help before starting a new swap.", "unreachable");
-            }
-            case HIDDEN -> setLight(swapLightLabel, null, null, null);
+        StatusLights.Light swapLight = StatusLights.swap(swapState, swapService::unfinishedCount, swapService::olderIdentityUnfinishedCount,
+                () -> swapService.statusProperty().get());
+        if(swapLight != null) {
+            setLight(swapLightLabel, swapLight.text(), swapLight.tooltip(), swapLight.styleClass());
         }
     }
 
@@ -294,7 +258,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         updateNetworkLabel();
         if(AppServices.isConnected()) {
             setConnState(ConnState.CONNECTED);
-        } else if(AppServices.isConnecting() || Config.get().getMode() == Mode.ONLINE) {
+        } else if(AppServices.isConnecting() || (Config.get().getMode() == Mode.ONLINE && (Config.get().hasServer() || (Config.get().requiresInternalTor() && !AppServices.isTorRunning())))) {
             setConnState(ConnState.CONNECTING);
         } else {
             setConnState(ConnState.DISCONNECTED);
@@ -593,12 +557,25 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         connState = state;
         connectionLabel.getStyleClass().removeAll("connected", "disconnected", "connecting");
         boolean online = state == ConnState.CONNECTED && Config.get().hasServer();
+        boolean needsServer = !Config.get().hasServer() && Config.get().getMode() == Mode.ONLINE;
         //The pill keeps to a short name (a personal onion server without a nickname would fill the bar); the tooltip has the full address
         Server server = online ? Config.get().getServer() : null;
-        serverLabel.setText(server == null ? "" : server.getShortDisplayName());
-        serverLabel.setTooltip(server == null ? null : new Tooltip(server.getAlias() == null ? server.getUrl() : server.getAlias() + "\n" + server.getUrl()));
-        serverLabel.setVisible(online);
-        serverLabel.setManaged(online);
+        if (server != null) {
+            serverLabel.setText(server.getShortDisplayName());
+            serverLabel.setTooltip(new Tooltip(server.getAlias() == null ? server.getUrl() : server.getAlias() + "\n" + server.getUrl()));
+            serverLabel.setVisible(true);
+            serverLabel.setManaged(true);
+        } else if (needsServer) {
+            serverLabel.setText("Choose server\u2026");
+            serverLabel.setTooltip(new Tooltip("Choose a BIP47-verified Dojo from Dojo Bay or enter your own Electrum server"));
+            serverLabel.setVisible(true);
+            serverLabel.setManaged(true);
+        } else {
+            serverLabel.setText("");
+            serverLabel.setTooltip(null);
+            serverLabel.setVisible(false);
+            serverLabel.setManaged(false);
+        }
         //The server and the block height it reports are green while connected, like Tor, the network, the coordinator and swaps beside
         //them: grey there read as "not connected". Offline, the last height stays, in grey.
         for(Label pill : new Label[] {serverLabel, blockHeightLabel}) {
@@ -717,11 +694,45 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
                 setConnState(connState);
             });
             menu.getItems().addAll(rename, manage, new SeparatorMenuItem());
+        } else if(Config.get().getServerType() == com.sparrowwallet.sparrow.net.ServerType.PUBLIC_ELECTRUM_SERVER || server == null) {
+            MenuItem browseDojo = new MenuItem("Browse Dojo Bay\u2026");
+            browseDojo.setOnAction(event -> browseDojoBayFromMain());
+            menu.getItems().addAll(browseDojo, new SeparatorMenuItem());
         }
         MenuItem settings = new MenuItem("Server settings\u2026");
         settings.setOnAction(event -> openPreferences(PreferenceGroup.SERVER));
         menu.getItems().add(settings);
         menu.show(serverLabel, javafx.geometry.Side.BOTTOM, 0, 4);
+    }
+
+    private void browseDojoBayFromMain() {
+        String refusal = com.sparrowwallet.sparrow.net.TorOnly.refusal();
+        if(refusal != null) {
+            statusLine.message("Dojo Bay is only read through Tor: " + refusal + ".", 12);
+            openPreferences(PreferenceGroup.SERVER);
+            return;
+        }
+        java.util.Optional<com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.Listing> chosen = DojoBayDialog.show(
+                AshigaruGui.get().getMainStage(),
+                () -> new Task<>() {
+                    @Override
+                    protected com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.Result call() throws Exception {
+                        return com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.fetch(AppServices.getHttpClientService());
+                    }
+                });
+        if(chosen.isEmpty()) {
+            return;
+        }
+        com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.Listing listing = chosen.get();
+        boolean wasConnected = AppServices.isConnected() || AppServices.isConnecting();
+        com.sparrowwallet.sparrow.preferences.ServerPreferencesController.applyDojoBayListing(listing);
+        Config.get().setMode(Mode.ONLINE);
+        if(wasConnected) {
+            EventManager.get().post(new RequestDisconnectEvent());
+        }
+        setConnState(ConnState.CONNECTING);
+        statusLine.message("Connecting to " + listing.displayName() + "\u2026", StatusEvent.DEFAULT_SHOW_DURATION_SECS);
+        Platform.runLater(() -> EventManager.get().post(new RequestConnectEvent()));
     }
 
     /** Names the server in use, in the saved servers and on the connection itself, without reconnecting */
@@ -810,7 +821,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
     void deleteWallet(WalletListItem item) {
         WalletForm form = AshigaruGui.get().getWalletForms().get(item.walletId());
         if (form == null) return;
-        if (!confirmDeleteByName(item.displayName())) return;
+        if (!WalletDeleteDialogs.confirmDeleteByName(item.displayName())) return;
 
         boolean encrypted = false;
         try { encrypted = form.getStorage().isEncrypted(); } catch (IOException ignored) {}
@@ -837,100 +848,15 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
             verifySvc.start();
         } else {
             // Unencrypted wallet — verify BIP39 passphrase before deleting.
-            Dialog<String> ppDialog = buildPassphraseDialog(item.displayName());
+            Dialog<String> ppDialog = WalletDeleteDialogs.buildPassphraseDialog(item.displayName());
             Optional<String> ppResult = ppDialog.showAndWait();
             if (ppResult.isEmpty() || ppResult.get() == null) return;
-            if (!verifyWalletPassphrase(form.getWallet(), ppResult.get())) {
+            if (!WalletDeleteDialogs.verifyWalletPassphrase(form.getWallet(), ppResult.get())) {
                 showError("Incorrect Passphrase", "The passphrase did not match. Wallet not deleted.");
                 return;
             }
             doDelete(item, form);
         }
-    }
-
-    /**
-     * First gate on deletion: the user types the wallet's name. A wallet with no password and no
-     * passphrase used to be one empty field and a click away from being deleted.
-     */
-    private boolean confirmDeleteByName(String walletName) {
-        Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("Delete Wallet");
-        dialog.initOwner(AshigaruGui.get().getMainStage());
-        WalletCreationFlow.styleWizardDialog(dialog, "DELETE WALLET", "Delete this wallet?",
-                "This permanently deletes \"" + walletName + "\" from this computer. Your coins are not affected, but you need your seed words and passphrase to restore it.");
-        ButtonType next = new ButtonType("Continue", ButtonBar.ButtonData.OK_DONE);
-        dialog.getDialogPane().getButtonTypes().addAll(next, ButtonType.CANCEL);
-        WalletCreationFlow.styleWizardButtons(dialog.getDialogPane());
-        Node nextNode = dialog.getDialogPane().lookupButton(next);
-        nextNode.getStyleClass().remove("primary-btn");
-        nextNode.getStyleClass().add("action-btn");
-
-        Label hint = new Label("Type the wallet name to confirm");
-        hint.getStyleClass().add("field-label");
-        TextField name = new TextField();
-        name.setPromptText(walletName);
-        VBox box = new VBox(8, hint, name);
-        box.setPadding(new Insets(20));
-        dialog.getDialogPane().setContent(box);
-        dialog.getDialogPane().setPrefWidth(480);
-        nextNode.disableProperty().bind(name.textProperty().map(t -> !t.trim().equals(walletName.trim())).orElse(true));
-        AppServices.moveToActiveWindowScreen(dialog);
-        Platform.runLater(name::requestFocus);
-        return dialog.showAndWait().filter(bt -> bt == next).isPresent();
-    }
-
-    private Dialog<String> buildPassphraseDialog(String walletName) {
-        Dialog<String> dialog = new Dialog<>();
-        dialog.setTitle("Delete Wallet");
-        dialog.initOwner(AshigaruGui.get().getMainStage());
-        WalletCreationFlow.styleWizardDialog(dialog, "DELETE WALLET", "Confirm deletion",
-                "Enter your BIP39 passphrase to permanently delete \"" + walletName + "\".");
-
-        ButtonType deleteBtn = new ButtonType("Delete wallet", ButtonBar.ButtonData.OK_DONE);
-        dialog.getDialogPane().getButtonTypes().addAll(deleteBtn, ButtonType.CANCEL);
-        WalletCreationFlow.styleWizardButtons(dialog.getDialogPane());
-        //Destructive actions stay quiet: outlined, never the filled red that means "the next step"
-        Node deleteNode = dialog.getDialogPane().lookupButton(deleteBtn);
-        deleteNode.getStyleClass().remove("primary-btn");
-        deleteNode.getStyleClass().add("action-btn");
-
-        Label hint = new Label("Enter your BIP39 passphrase (leave empty if none):");
-        ViewPasswordField pf = new ViewPasswordField();
-        pf.setPromptText("Passphrase");
-        VBox vbox = new VBox(6, hint, pf);
-        dialog.getDialogPane().setContent(vbox);
-        Platform.runLater(pf::requestFocus);
-        dialog.setResultConverter(btn -> btn == deleteBtn ? pf.getText() : null);
-        return dialog;
-    }
-
-    /**
-     * Re-derives the account extended key from the stored mnemonic + entered passphrase,
-     * then compares the resulting public key against the keystore's stored xpub.
-     * Returns true if they match (or if the wallet has no verifiable seed, e.g. hardware wallet).
-     */
-    private boolean verifyWalletPassphrase(Wallet wallet, String enteredPassphrase) {
-        for (Keystore keystore : wallet.getKeystores()) {
-            DeterministicSeed seed = keystore.getSeed();
-            if (seed == null || seed.isEncrypted() || seed.getMnemonicCode() == null) {
-                continue; // hardware wallet / watch-only — skip
-            }
-            SecureString savedPassphrase = seed.getPassphrase();
-            try {
-                seed.setPassphrase(enteredPassphrase);
-                ExtendedKey derivedXprv = keystore.getExtendedPrivateKey();
-                byte[] derivedPub = derivedXprv.getKey().dropPrivateBytes().getPubKey();
-                byte[] storedPub  = keystore.getExtendedPublicKey().getKey().getPubKey();
-                if (!Arrays.equals(derivedPub, storedPub)) {
-                    return false;
-                }
-            } catch (Exception e) {
-                return false;
-            } finally {
-                seed.setPassphrase(savedPassphrase);
-            }
-        }
-        return true;
     }
 
     private void doDelete(WalletListItem item, WalletForm form) {
@@ -960,15 +886,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         if(file == null) return;
 
         WalletForm form = currentWalletForm;
-        Task<Void> task = new Task<>() {
-            @Override
-            protected Void call() throws Exception {
-                try(FileOutputStream fos = new FileOutputStream(file)) {
-                    new WalletLabels().exportWallet(form.getWallet(), fos, null);
-                }
-                return null;
-            }
-        };
+        Task<Void> task = WalletLabelFiles.exportTask(form, file);
         task.setOnSucceeded(e -> showInfo("Labels Exported", "Labels saved to " + file.getName()));
         task.setOnFailed(e -> showError("Export Failed", task.getException().getMessage()));
         new Thread(task, "labels-export").start();
@@ -988,16 +906,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         List<WalletForm> forms = new ArrayList<>();
         forms.add(currentWalletForm);
         forms.addAll(currentWalletForm.getNestedWalletForms());
-        WalletLabels importer = new WalletLabels(forms);
-        Task<Void> task = new Task<>() {
-            @Override
-            protected Void call() throws Exception {
-                try(FileInputStream fis = new FileInputStream(file)) {
-                    importer.importWallet(fis, null);
-                }
-                return null;
-            }
-        };
+        Task<Void> task = WalletLabelFiles.importTask(forms, file);
         task.setOnSucceeded(e -> showInfo("Labels Imported", "Labels imported from " + file.getName()));
         task.setOnFailed(e -> showError("Import Failed", task.getException().getMessage()));
         new Thread(task, "labels-import").start();
@@ -1168,6 +1077,66 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
 
         //After the tour, so a first-time user is not met with two dialogs at once
         maybeAskUpdateConsent();
+
+        //If no Electrum server is configured (first run on mainnet, or migrated off a retired unsigned default),
+        //let the user choose a BIP47-verified Dojo from Dojo Bay or configure their own Private Electrum server.
+        maybePromptForServer();
+    }
+
+    private void maybePromptForServer() {
+        String retired = com.sparrowwallet.sparrow.AshigaruTerminal.consumeRetiredLegacyServer();
+        if (Config.get().hasServer() || Config.get().getMode() == Mode.OFFLINE) {
+            return;
+        }
+        Dialog<ButtonType> dlg = new Dialog<>();
+        dlg.setTitle("Choose a server");
+        dlg.initOwner(AshigaruGui.get().getMainStage());
+        String subtitle = retired != null
+                ? "Unsigned default servers (" + retired + ") have been removed."
+                : "Ashigaru does not connect to an unsigned default server.";
+        WalletCreationFlow.styleWizardDialog(dlg, "SERVER", "Choose a verified server", subtitle);
+
+        Label body = new Label("Pick a community Dojo from Dojo Bay whose Electrum endpoint is verified against the operator's BIP47-signed Dojo over Tor, or enter your own Private Electrum server.");
+        body.getStyleClass().add("ag-read");
+        body.setWrapText(true);
+        body.setMinHeight(Region.USE_PREF_SIZE);
+        VBox content = new VBox(10, body);
+        content.setPadding(new Insets(20));
+
+        //Neither server kind is the preferred choice, so no button is the default (red) one. The three sit together, centred, in
+        //this order on every platform: the button order is set here rather than left to the platform's, which would split them up.
+        //Every label is shown whole: no button is allowed to shrink to an ellipsis.
+        ButtonType privateServer = new ButtonType("Private Electrum", ButtonBar.ButtonData.OTHER);
+        ButtonType dojoBay = new ButtonType("Browse Dojo Bay", ButtonBar.ButtonData.OTHER);
+        ButtonType later = new ButtonType("Later", ButtonBar.ButtonData.CANCEL_CLOSE);
+        dlg.getDialogPane().setContent(content);
+        dlg.getDialogPane().getButtonTypes().addAll(privateServer, dojoBay, later);
+        if (dlg.getDialogPane().lookup(".button-bar") instanceof ButtonBar buttonBar) {
+            //Centred: no "+" gap, so nothing pushes the group to either side, and the bar's own row of buttons centres it
+            buttonBar.setButtonOrder("UC");
+            Runnable centre = () -> buttonBar.getChildrenUnmodifiable().stream()
+                    .filter(HBox.class::isInstance).forEach(row -> ((HBox)row).setAlignment(Pos.CENTER));
+            if (buttonBar.getSkin() != null) {
+                centre.run();
+            } else {
+                buttonBar.skinProperty().addListener((obs, oldSkin, newSkin) -> centre.run());
+            }
+        }
+        WalletCreationFlow.styleWizardButtons(dlg.getDialogPane());
+        for (ButtonType type : dlg.getDialogPane().getButtonTypes()) {
+            if (dlg.getDialogPane().lookupButton(type) instanceof Button button) {
+                button.setMinWidth(Region.USE_PREF_SIZE);
+            }
+        }
+        dlg.getDialogPane().setPrefWidth(560);
+        AppServices.moveToActiveWindowScreen(dlg);
+
+        Optional<ButtonType> choice = dlg.showAndWait();
+        if (choice.isPresent() && choice.get() == dojoBay) {
+            browseDojoBayFromMain();
+        } else if (choice.isPresent() && choice.get() == privateServer) {
+            openPreferences(PreferenceGroup.SERVER);
+        }
     }
 
     /**
@@ -1746,7 +1715,14 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
 
     @Subscribe
     public void torReadyStatusEvent(TorReadyStatusEvent event) {
-        Platform.runLater(() -> statusLine.message("Tor is running", StatusEvent.DEFAULT_SHOW_DURATION_SECS));
+        Platform.runLater(() -> {
+            if(!Config.get().hasServer() && !AppServices.isConnected()) {
+                setConnState(ConnState.DISCONNECTED);
+                statusLine.message("Tor is running — choose a server to connect", 15);
+            } else {
+                statusLine.message("Tor is running", StatusEvent.DEFAULT_SHOW_DURATION_SECS);
+            }
+        });
     }
 
     @Subscribe

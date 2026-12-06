@@ -40,7 +40,6 @@ public class AshigaruUtxoCell extends ListCell<AshigaruWalletController.UtxoRow>
     private final Label valueLabel = new Label();
     private final Label badgeText = new Label();
     private final ImageView badgeIcon = new ImageView(WHIRLPOOL_ICON);
-    private final javafx.animation.RotateTransition badgeSpin = new javafx.animation.RotateTransition(Duration.seconds(2.5), badgeIcon);
     private final HBox badgeBox = new HBox(6, badgeIcon, badgeText);
     //The coin's mix count as dots: the number the wallet already tracks, drawn so a list of Postmix
     //coins reads at a glance. The dots turn green once the coin reaches the wallet's own minimum.
@@ -63,12 +62,10 @@ public class AshigaruUtxoCell extends ListCell<AshigaruWalletController.UtxoRow>
     public AshigaruUtxoCell(ObservableValue<Boolean> showMixInfo) {
         this.showMixInfo = showMixInfo;
 
-        badgeSpin.setByAngle(360);
-        badgeSpin.setInterpolator(javafx.animation.Interpolator.LINEAR);
-        badgeSpin.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        //The icon of a mixing coin turns with every other one, in steps (MixSpinner); a row that leaves the list stops turning
         sceneProperty().addListener((obs, oldScene, newScene) -> {
             if(newScene == null) {
-                badgeSpin.stop();
+                MixSpinner.stop(badgeIcon);
             }
         });
 
@@ -139,7 +136,7 @@ public class AshigaruUtxoCell extends ListCell<AshigaruWalletController.UtxoRow>
         }
 
         if (empty || row == null) {
-            badgeSpin.stop();
+            MixSpinner.stop(badgeIcon);
             setText(null);
             setGraphic(null);
             return;
@@ -183,7 +180,7 @@ public class AshigaruUtxoCell extends ListCell<AshigaruWalletController.UtxoRow>
         pipBox.setVisible(false);
         pipBox.setManaged(false);
         if (row == null || !show || row.utxoEntry == null) {
-            badgeSpin.stop();
+            MixSpinner.stop(badgeIcon);
             badgeBox.setVisible(false);
             badgeBox.setManaged(false);
             return;
@@ -196,7 +193,7 @@ public class AshigaruUtxoCell extends ListCell<AshigaruWalletController.UtxoRow>
         Wallet account = row.utxoEntry.getWallet();
         if (account.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX
                 && !WalletPrivacy.isMixedCoin(account, row.utxoEntry.getNode())) {
-            badgeSpin.stop();
+            MixSpinner.stop(badgeIcon);
             badgeBox.getStyleClass().removeAll("active", "done");
             badgeBox.getStyleClass().add("change");
             badgeIcon.setVisible(false);
@@ -225,14 +222,12 @@ public class AshigaruUtxoCell extends ListCell<AshigaruWalletController.UtxoRow>
         if (mixing) {
             badgeIcon.setVisible(true);
             badgeIcon.setManaged(true);
-            if(badgeSpin.getStatus() != javafx.animation.Animation.Status.RUNNING) {
-                badgeSpin.play();
-            }
+            MixSpinner.start(badgeIcon);
             String stage = AshigaruWalletController.getMixStage(mixStatus);
             badgeText.setText(stage.isEmpty() ? "Mixing" : stage);
             badgeBox.getStyleClass().add("active");
         } else {
-            badgeSpin.stop();
+            MixSpinner.stop(badgeIcon);
             badgeIcon.setVisible(false);
             badgeIcon.setManaged(false);
             if (mixStatus != null) {

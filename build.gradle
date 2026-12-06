@@ -33,13 +33,9 @@ group "com.sparrowwallet"
 version "${ashigaruTerminalVersion}"
 
 repositories {
+    //Maven Central only. centerdevice-nsmenufx 2.1.7 is on Central, byte-identical to the copy the old personal
+    //mymavenrepo.com repository served (SHA-1 fa513f58...), and gradle/verification-metadata.xml pins its SHA-256.
     mavenCentral()
-    maven { url 'https://oss.sonatype.org/content/groups/public' }
-    //Third-party hosts may only serve the artifacts they are needed for, so they cannot shadow or add anything else
-    maven {
-        url 'https://mymavenrepo.com/repo/29EACwkkGcoOKnbx3bxN/'
-        content { includeGroup 'de.codecentric.centerdevice' }
-    }
 }
 
 tasks.withType(AbstractArchiveTask) {
@@ -69,10 +65,13 @@ dependencies {
     //Any changes to the dependencies must be reflected in the module definitions below!
     implementation(project(':drongo'))
     implementation(project(':darkjar'))
-    implementation('com.google.guava:guava:33.0.0-jre')
-    implementation('com.google.code.gson:gson:2.9.1')
+    implementation('com.google.guava:guava:33.8.0-jre')
+    implementation('com.google.code.gson:gson:2.15.0')
+    //Pinned to the 2.1 line: H2 2.2+ writes MVStore format 3 and refuses the format 2 files every existing wallet
+    //(.mv.db) uses, so a bump needs an export/import migration of encrypted wallets first. 2.1.214 is the last 2.1.
+    //CVE-2022-45868 (H2 Console password on the command line) does not apply: the app never starts the console or a server.
     implementation('com.h2database:h2:2.1.214')
-    implementation('com.zaxxer:HikariCP:4.0.3') {
+    implementation('com.zaxxer:HikariCP:6.3.3') {
         exclude group: 'org.slf4j'
     }
     implementation('org.jdbi:jdbi3-core:3.20.0') {
@@ -83,11 +82,14 @@ dependencies {
     }
     implementation('org.flywaydb:flyway-core:8.5.13')
     implementation('no.tornado:tornadofx-controls:1.0.4')
-    implementation('com.google.zxing:javase:3.4.0') {
+    implementation('com.google.zxing:javase:3.5.4') {
         exclude group: 'com.beust', module: 'jcommander'
+        exclude group: 'org.jcommander', module: 'jcommander'
         exclude group: 'com.github.jai-imageio', module: 'jai-imageio-core'
     }
     implementation('com.beust:jcommander:1.81')
+    //simple-json-rpc 1.3 asks for an old Jackson; this keeps every configuration on the darkjar's version
+    implementation('com.fasterxml.jackson.core:jackson-databind:2.21.9')
     implementation('com.github.arteam:simple-json-rpc-core:1.3')
     implementation('com.github.arteam:simple-json-rpc-client:1.3') {
         exclude group: 'com.github.arteam', module: 'simple-json-rpc-core'
@@ -110,16 +112,15 @@ dependencies {
         exclude group: 'org.openjfx', module: 'javafx-web'
         exclude group: 'org.openjfx', module: 'javafx-media'
     }
-    implementation ('org.slf4j:slf4j-api:2.0.12')
-    implementation('org.slf4j:jul-to-slf4j:2.0.12') {
+    implementation ('org.slf4j:slf4j-api:2.0.20')
+    implementation('org.slf4j:jul-to-slf4j:2.0.20') {
         exclude group: 'org.slf4j'
     }
     implementation('io.reactivex.rxjava2:rxjava:2.2.15')
     implementation('io.reactivex.rxjava2:rxjavafx:2.2.2')
-    implementation('org.apache.commons:commons-lang3:3.7')
+    implementation('org.apache.commons:commons-lang3:3.22.0')
     implementation('com.sparrowwallet:toucan:0.9.0')
-    implementation('net.java.dev.jna:jna:5.8.0')
-    implementation('javax.servlet:javax.servlet-api:4.0.1')
+    implementation('net.java.dev.jna:jna:5.19.1')
     testImplementation('org.junit.jupiter:junit-jupiter-api:5.10.0')
     testRuntimeOnly('org.junit.jupiter:junit-jupiter-engine:5.10.0')
     testRuntimeOnly('org.junit.platform:junit-platform-launcher')
@@ -131,14 +132,6 @@ compileJava {
         compilerArgs.addAll(["--add-exports", "org.controlsfx.controls/impl.org.controlsfx.skin=com.sparrowwallet.sparrow",
                              "--add-exports", "javafx.graphics/com.sun.glass.ui=com.sparrowwallet.sparrow",
                              "--add-exports", "javafx.graphics/com.sun.javafx.application=com.sparrowwallet.sparrow"])
-    }
-}
-
-processResources {
-    doLast {
-        delete fileTree("$buildDir/resources/main/native").matching {
-            exclude "${osName}/${osArch}/**"
-        }
     }
 }
 
@@ -199,7 +192,7 @@ jlink {
     addExtraDependencies('jackson-core', 'jackson-annotations', 'jackson-databind',
                          'jcommander',
                          'javafx-base', 'javafx-graphics', 'javafx-controls',
-                         'javafx-fxml', 'javax.servlet-api',
+                         'javafx-fxml',
                          'slf4j-api', 'gson', 'kotlin-stdlib', 'annotations',
                          'kotlinx-coroutines-core')
     //jdk.crypto.ec provides the SunEC security provider. It is a service provider, so jlink does
@@ -337,7 +330,7 @@ exec "$HERE/usr/bin/Ashigaru" "$@"
 }
 
 extraJavaModuleInfo {
-    module('jackson-core-2.13.2.jar', 'com.fasterxml.jackson.core', '2.13.2') {
+    module('jackson-core-2.21.9.jar', 'com.fasterxml.jackson.core', '2.21.9') {
         exports('com.fasterxml.jackson.core')
         exports('com.fasterxml.jackson.core.async')
         exports('com.fasterxml.jackson.core.base')
@@ -352,11 +345,11 @@ extraJavaModuleInfo {
         exports('com.fasterxml.jackson.core.util')
         uses('com.fasterxml.jackson.core.ObjectCodec')
     }
-    module('jackson-annotations-2.13.2.jar', 'com.fasterxml.jackson.annotation', '2.13.2') {
+    module('jackson-annotations-2.21.jar', 'com.fasterxml.jackson.annotation', '2.21') {
         requires('com.fasterxml.jackson.core')
         exports('com.fasterxml.jackson.annotation')
     }
-    module('jackson-databind-2.13.2.jar', 'com.fasterxml.jackson.databind', '2.13.2') {
+    module('jackson-databind-2.21.9.jar', 'com.fasterxml.jackson.databind', '2.21.9') {
         requires('java.desktop')
         requires('java.logging')
         requires('com.fasterxml.jackson.annotation')
@@ -419,9 +412,6 @@ extraJavaModuleInfo {
         requires('javafx.controls')
         requires('javafx.graphics')
     }
-    module('jeromq-0.5.0.jar', 'jeromq', '0.5.0') {
-        exports('org.zeromq')
-    }
     module('json-simple-1.1.1.jar', 'json.simple', '1.1.1') {
         exports('org.json.simple')
         exports('org.json.simple.parser')
@@ -458,6 +448,15 @@ extraJavaModuleInfo {
         requires('ch.qos.logback.classic')
         requires('org.json')
         requires('io.reactivex.rxjava2')
+        requires('org.apache.commons.lang3')
+        requires('org.apache.commons.codec')
+        //Jetty 12 jars are named modules (Jetty 9.4 was merged into the merged module)
+        requires('org.eclipse.jetty.client')
+        requires('org.eclipse.jetty.http')
+        requires('org.eclipse.jetty.io')
+        requires('org.eclipse.jetty.util')
+        requires('org.eclipse.jetty.websocket.api')
+        requires('org.eclipse.jetty.websocket.client')
         exports('com.samourai.http.client')
         exports('com.samourai.tor.client')
         exports('com.samourai.wallet.api.backend')
@@ -492,23 +491,26 @@ extraJavaModuleInfo {
         exports('com.samourai.whirlpool.client.wallet.data.walletState')
         exports('com.sparrowwallet.nightjar.http')
         exports('com.sparrowwallet.nightjar.stomp')
-        exports('com.sparrowwallet.nightjar.tor')
     }
-    module('throwing-supplier-1.0.3.jar', 'zeroleak.throwingsupplier', '1.0.3') {
-        exports('com.zeroleak.throwingsupplier')
-    }
-    module('json-20180130.jar', 'org.json', '20180130') {
-        exports('org.json')
-    }
-    module('jnacl-1.0.0.jar', 'eu.neilalexander.jnacl', '1.0.0')
     module('jcommander-1.81.jar', 'com.beust.jcommander', '1.81') {
         exports('com.beust.jcommander')
     }
-    module('javax.servlet-api-4.0.1.jar', 'java.servlet', '4.0.1') {
-        exports('javax.servlet')
-        exports('javax.servlet.annotation')
-        exports('javax.servlet.descriptor')
-        exports('javax.servlet.http')
+}
+
+//gradle/verification-metadata.xml must also hold the JavaFX jars of the platforms this machine is not: the javafx plugin only
+//resolves the current platform's classifier. To refresh the checksums after changing a dependency, run on any one machine:
+//  ./gradlew --write-verification-metadata sha256 resolveAllPlatformArtifacts build jlink
+//and review the diff of gradle/verification-metadata.xml before committing it.
+tasks.register('resolveAllPlatformArtifacts') {
+    description = 'Resolves the JavaFX jars of every release platform, so their checksums can be written to the verification metadata'
+    doLast {
+        def classifiers = ['linux', 'linux-aarch64', 'win', 'mac', 'mac-aarch64']
+        def jars = ['javafx-base', 'javafx-graphics', 'javafx-controls', 'javafx-fxml'].collectMany { name ->
+            classifiers.collect { classifier -> project.dependencies.create("org.openjfx:${name}:${javafx.version}:${classifier}") }
+        }
+        def detached = configurations.detachedConfiguration(jars as Dependency[])
+        detached.transitive = false
+        detached.resolve()
     }
 }
 
@@ -525,9 +527,18 @@ kmpTorResourceFilterJar {
 //has to be rewritten once and a later build sees it already signed.
 if (os.macOsX) {
     def torEntry = "io/matthewnelson/kmp/tor/resource/exec/tor/native/macos/${releaseArch}/tor.gz"
-    def torEntitlements = file('src/main/deploy/package/osx/Ashigaru.entitlements')
+    //The daemon's own, minimal entitlements. kmp-tor's "tor" is a launcher that loads libtor.dylib (signed by kmp-tor's
+    //Developer ID team) from its own directory, so the ad-hoc re-signed launcher needs disable-library-validation too.
+    def torEntitlements = file('src/main/deploy/package/osx/Tor.entitlements')
     def torResourceJar = file("${buildDir}/jlinkbase/jlinkjars/resource-exec-tor-gpl-jvm-${vTor}-filtered.jar")
-    def jitEntitlement = 'com.apple.security.cs.allow-jit'
+    //Every one of these has to be in the signature: a daemon signed with fewer (by an older build, say) is signed again
+    def requiredEntitlements = ['com.apple.security.cs.allow-jit',
+                                'com.apple.security.cs.allow-unsigned-executable-memory',
+                                'com.apple.security.cs.disable-library-validation']
+    def hasRequiredEntitlements = { byte[] binary ->
+        String text = new String(binary, 'ISO-8859-1')
+        requiredEntitlements.every { text.contains(it) }
+    }
 
     tasks.register('signTorDaemon') {
         description = 'Signs the Tor daemon in the resource jar so macOS lets it compile its proof of work'
@@ -553,7 +564,7 @@ if (os.macOsX) {
             }
 
             //An already signed daemon needs nothing: re-signing it would rewrite the jar on every build
-            if(new String(daemon, 'ISO-8859-1').contains(jitEntitlement)) {
+            if(hasRequiredEntitlements(daemon)) {
                 return
             }
 
@@ -570,8 +581,8 @@ if (os.macOsX) {
             }
 
             byte[] signed = binary.bytes
-            if(!new String(signed, 'ISO-8859-1').contains(jitEntitlement)) {
-                throw new GradleException('codesign did not put the JIT entitlement on the Tor daemon')
+            if(!hasRequiredEntitlements(signed)) {
+                throw new GradleException("codesign did not put all of ${requiredEntitlements} on the Tor daemon")
             }
 
             def compressed = new java.io.ByteArrayOutputStream()

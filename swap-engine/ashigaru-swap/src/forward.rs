@@ -14,11 +14,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
 /// Starts relaying a fresh localhost port to `target_host:target_port` through the SOCKS proxy.
 /// Returns the local address to give the engine as its Monero node, and the relay's task: it runs
-/// until aborted or the runtime stops.
+/// until aborted or the runtime stops. The relay's connections belong to that task (a `JoinSet` it
+/// owns), so aborting it closes them too instead of leaving them running through Tor.
 pub async fn start_tcp_relay(
     socks_proxy: String,
     target_host: String,
@@ -30,8 +31,14 @@ pub async fn start_tcp_relay(
     let local = listener.local_addr()?;
 
     let task = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
         loop {
-            let (inbound, _) = match listener.accept().await {
+            let accepted = tokio::select! {
+                accepted = listener.accept() => accepted,
+                // Reap finished connections as they end, so the set holds only live ones
+                Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+            };
+            let (inbound, _) = match accepted {
                 Ok(connection) => connection,
                 Err(e) => {
                     tracing::warn!(error = %e, "Monero relay stopped accepting connections");
@@ -40,7 +47,7 @@ pub async fn start_tcp_relay(
             };
             let socks_proxy = socks_proxy.clone();
             let target_host = target_host.clone();
-            tokio::spawn(async move {
+            connections.spawn(async move {
                 if let Err(e) = relay(inbound, &socks_proxy, &target_host, target_port, CONNECT_TIMEOUT).await {
                     tracing::debug!(error = %e, "Monero relay connection ended with an error");
                 }
@@ -172,6 +179,34 @@ mod tests {
         let error = result.unwrap_err().to_string();
         assert!(error.contains("Timed out"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// Aborting the relay ends its open connections as well, not only the accepting
+    #[tokio::test]
+    async fn aborting_the_relay_closes_its_connections() {
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = echo.accept().await.unwrap();
+            let mut buf = [0u8; 4];
+            s.read_exact(&mut buf).await.unwrap();
+            s.write_all(&buf).await.unwrap();
+            // Held open: only the relay can end this connection
+            std::future::pending::<()>().await;
+        });
+        let (proxy, _requested) = fake_socks(echo_addr).await;
+        let (local, relay) = start_tcp_relay(proxy.to_string(), "examplenode.onion".into(), 18089)
+            .await
+            .unwrap();
+        let mut client = TcpStream::connect(local).await.unwrap();
+        client.write_all(b"ping").await.unwrap();
+        let mut reply = [0u8; 4];
+        client.read_exact(&mut reply).await.unwrap();
+
+        relay.abort();
+        let mut buf = [0u8; 1];
+        let read = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf)).await;
+        assert!(matches!(read, Ok(Ok(0)) | Ok(Err(_))), "the connection should close with the relay: {read:?}");
     }
 
     /// wallet2's SSL autodetect must be refused at once, without reaching Tor

@@ -21,6 +21,8 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   CARGO_HTTP_MULTIPLEXING: false
   DEPS_BUILD_LINUX: autoconf nsis mingw-w64 build-essential pkg-config libtool ccache make cmake gcc g++ git curl lbzip2 gperf g++-mingw-w64-x86-64
+  # The Arm Linux runner builds only its own target, so it leaves out the Windows cross-compiler and installer tools of the list above
+  DEPS_BUILD_LINUX_ARM: autoconf build-essential pkg-config libtool ccache make cmake gcc g++ git curl lbzip2 gperf
   DEPS_BUILD_MACOS: autoconf automake pkg-config libtool ccache make cmake gcc git curl gperf
 
 jobs:
@@ -35,6 +37,11 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             host: ubuntu-22.04
+            lib: libashigaru_swap.so
+            test: true
+          # Natively on GitHub's Arm runner: Monero's depends build for aarch64-linux-gnu, which monero-sys maps this target to
+          - target: aarch64-unknown-linux-gnu
+            host: ubuntu-22.04-arm
             lib: libashigaru_swap.so
             test: true
           - target: aarch64-apple-darwin
@@ -86,6 +93,7 @@ jobs:
       - name: Install Rust 1.92.0
         shell: bash
         run: |
+          command -v rustup > /dev/null || { echo "::error::The ${{ matrix.host }} runner image has no rustup"; exit 1; }
           rustup toolchain install 1.92.0 --profile minimal --component clippy --target ${{ matrix.target }} --no-self-update
           rustup default 1.92.0
 
@@ -97,34 +105,23 @@ jobs:
           cargo clippy --version
           rustc --version | grep -q '^rustc 1\.92\.0 ' || { echo "::error::The engine would not build with Rust 1.92.0 (eigenwallet's rust-toolchain.toml changed?)"; exit 1; }
 
-      # Toward a reproducible engine: no build machine paths in the library (the home folder, which holds the cargo registry, and the checkout),
-      # and the commit's time for tools that read SOURCE_DATE_EPOCH. Set per target (CARGO_TARGET_<TRIPLE>_RUSTFLAGS), which cargo joins with
-      # eigenwallet's own target flags; RUSTFLAGS would replace them and lose the Windows link settings.
-      # The C and C++ the same way: CFLAGS_<target> and CXXFLAGS_<target> are added by the cc and cmake crates to their own flags, so Monero
-      # (built through cmake) and the Rust-C++ bridge (cxx) get -ffile-prefix-map. The two maps do not overlap, so their order does not matter.
-      # Monero's depends libraries (built by its own make, which reads plain CFLAGS) are left as they are.
+      # No build machine paths in the library and a fixed build time; the settings, and why, are in the script (shared with the PR check)
       - name: Remove build paths and fix the build time
         shell: bash
-        run: |
-          triple=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
-          echo "CARGO_TARGET_${triple}_RUSTFLAGS=--remap-path-prefix=$HOME=/home/build --remap-path-prefix=$GITHUB_WORKSPACE=/build" >> "$GITHUB_ENV"
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-          target=$(echo "${{ matrix.target }}" | tr '-' '_')
-          cmaps="-ffile-prefix-map=$GITHUB_WORKSPACE=/build -ffile-prefix-map=$HOME/.cargo=/cargo"
-          echo "CFLAGS_${target}=$cmaps" >> "$GITHUB_ENV"
-          echo "CXXFLAGS_${target}=$cmaps" >> "$GITHUB_ENV"
+        run: bash .github/scripts/swap-engine-build-env.sh "${{ matrix.target }}"
 
       - name: Install build dependencies (Ubuntu)
         if: startsWith(matrix.host, 'ubuntu')
         run: |
+          if [ "$RUNNER_ARCH" = ARM64 ]; then deps="$DEPS_BUILD_LINUX_ARM"; else deps="$DEPS_BUILD_LINUX"; fi
           sudo apt-get update
-          sudo apt-get install -y $DEPS_BUILD_LINUX
+          sudo apt-get install -y $deps
           # Ubuntu's archive drops superseded versions, so exact pins would break the build at the next security update;
           # the versions used are recorded with the run instead
           {
             echo "### Build packages (${{ matrix.target }})"
             echo '```'
-            dpkg-query -W -f='${Package} ${Version}\n' $DEPS_BUILD_LINUX 2>/dev/null || true
+            dpkg-query -W -f='${Package} ${Version}\n' $deps 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -211,10 +208,13 @@ jobs:
             swap-engine/build/eigenwallet/target/release/.fingerprint/monero-sys-*
             swap-engine/build/eigenwallet/target/${{ matrix.target }}/release/build/monero-sys-*
             swap-engine/build/eigenwallet/target/${{ matrix.target }}/release/.fingerprint/monero-sys-*
-          # The lock overlay and this workflow (its flags change every compiled file) are in the key: when either changes, the key changes, so the
-          # new build is saved instead of the old cache being restored from restore-keys and never saved again (Monero rebuilt every run)
-          key: swap-engine-${{ matrix.target }}-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/vendor/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/workflows/swap-engine.yaml') }}
-          restore-keys: swap-engine-${{ matrix.target }}-
+          # The inputs of the compiled files are in the key: the sources and lock, the Rust release and the compiler flags (in their own script).
+          # When one changes, the key changes, so the new build is saved instead of the old cache being restored from restore-keys and never saved
+          # again (Monero rebuilt every run). Not this whole workflow file any more: an edit to a comment or another step no longer throws Monero
+          # away. A workflow-only change that does alter the compiled output (the apt/brew package lists, the CARGO_PROFILE_* settings of the
+          # build step) needs the "m1" below raised. swap-engine-pr.yaml uses the same key, to reuse this cache.
+          key: swap-engine-${{ matrix.target }}-rust-1.92.0-m1-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/vendor/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/scripts/swap-engine-build-env.sh') }}
+          restore-keys: swap-engine-${{ matrix.target }}-rust-1.92.0-
 
       # With the vendored simple-request (swap-engine/vendor), whose fix keeps the Monero node connection usable
       - name: Test ashigaru-swap
@@ -326,63 +326,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-      # Known vulnerabilities in the dependencies this library is built from. Informational for now: it lists what is open, in the run summary, so the
-      # versions can be raised (in the overlay) until it is clean, and then it can be made to fail the build.
-      - name: Audit the dependencies
-        if: ${{ matrix.target == 'x86_64-unknown-linux-gnu' }}
-        continue-on-error: true
-        working-directory: swap-engine/build/eigenwallet
-        run: |
-          # Everything goes to the summary, the install too: a step that ends in seconds should say whether cargo-audit ran at all.
-          # It exits non-zero while advisories are open, which continue-on-error lets through until they are cleared.
-          {
-            echo "### cargo audit"
-            if ! cargo install cargo-audit --version 0.23.0 --locked > "$RUNNER_TEMP/cargo-audit-install.log" 2>&1; then
-              echo "cargo-audit could not be installed:"
-              echo '```'
-              tail -n 30 "$RUNNER_TEMP/cargo-audit-install.log"
-              echo '```'
-              exit 1
-            fi
-            echo "Version: \`$(cargo audit --version)\`"
-            status=0
-            cargo audit --json > "$RUNNER_TEMP/cargo-audit.json" 2> "$RUNNER_TEMP/cargo-audit.log" || status=$?
-            # What is compiled into the library, on any platform, so each advisory says whether it reaches Ashigaru at all
-            cargo tree -p ashigaru-swap --locked --target all -e normal,build --prefix none --format '{p}' 2>/dev/null \
-              | sed 's/ (.*//' | sort -u > "$RUNNER_TEMP/engine-deps.txt" || true
-            # Every vulnerability as a row (the plain output's tail used to show only the warnings), then the warnings by kind
-            if ! python3 - "$RUNNER_TEMP/cargo-audit.json" "$RUNNER_TEMP/engine-deps.txt" <<'PY'
-          import json, sys
-          report = json.load(open(sys.argv[1]))
-          engine = {line.strip() for line in open(sys.argv[2]) if line.strip()}
-          def in_engine(pkg):
-              return "yes" if f"{pkg['name']} v{pkg['version']}" in engine else "no"
-          vulns = report["vulnerabilities"]["list"]
-          built = sum(1 for v in vulns if in_engine(v["package"]) == "yes")
-          print(f"**{len(vulns)} vulnerabilities**, {built} in crates built into the swap engine.\n")
-          if vulns:
-              print("| Advisory | Crate | In the engine | Title | Fixed in |")
-              print("|---|---|---|---|---|")
-              for v in sorted(vulns, key=lambda v: (in_engine(v["package"]) == "no", v["package"]["name"], v["advisory"]["id"])):
-                  adv, pkg = v["advisory"], v["package"]
-                  fixed = ", ".join(v["versions"]["patched"]) or "no fix yet"
-                  title = adv["title"].replace("|", "\\|")
-                  print(f"| [{adv['id']}](https://rustsec.org/advisories/{adv['id']}) | {pkg['name']} {pkg['version']} | {in_engine(pkg)} | {title} | {fixed} |")
-          for kind, warnings in sorted(report.get("warnings", {}).items()):
-              names = sorted({f"{w['package']['name']} {w['package']['version']}" for w in warnings})
-              print(f"\n**{len(warnings)} {kind}**: {', '.join(names)}")
-          PY
-            then
-              echo "The report could not be read:"
-              echo '```'
-              tail -n 30 "$RUNNER_TEMP/cargo-audit.log"
-              echo '```'
-            fi
-            echo ""
-            echo "cargo audit exit status: $status"
-            exit "$status"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       # What the build resolved, to be reviewed and committed as swap-engine/Cargo.lock.overlay
       - name: Upload the resolved dependency lock
         if: ${{ matrix.target == 'x86_64-unknown-linux-gnu' }}
@@ -391,3 +334,16 @@ jobs:
           name: swap-engine-cargo-lock
           path: swap-engine/build/eigenwallet/Cargo.lock
           if-no-files-found: error
+
+      # Known vulnerabilities in the dependencies this library is built from. Fails on any in a crate compiled into the engine that is not
+      # accepted, with a reason, in swap-engine/audit-ignore.txt (the gate script says which); the rest is listed in the run summary. Last, so the
+      # library and the resolved lock are uploaded whatever it finds. The advisory database is fetched at run time, so a new advisory can fail a
+      # run of an unchanged commit: triage it (raise the version in the overlay, or accept it with a reason) and run again.
+      - name: Install cargo-audit
+        if: ${{ matrix.target == 'x86_64-unknown-linux-gnu' }}
+        run: cargo install cargo-audit --version 0.23.0 --locked
+
+      - name: Audit the dependencies
+        if: ${{ matrix.target == 'x86_64-unknown-linux-gnu' }}
+        working-directory: swap-engine/build/eigenwallet
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/swap-engine-audit.sh" | tee -a "$GITHUB_STEP_SUMMARY"

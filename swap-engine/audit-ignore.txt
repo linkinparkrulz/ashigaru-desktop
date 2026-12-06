@@ -1,0 +1,65 @@
+# Open RustSec advisories in crates compiled into ashigaru-swap that the swap-engine cargo audit gate accepts for now (.github/scripts/cargo-audit-gate.py).
+# Any other advisory in a crate the engine compiles fails the Swap engine workflow and the swap-engine PR check.
+#
+# One line per advisory and crate version: <advisory id> <crate> <version> <why it is accepted>. A line stops matching when the crate's version
+# changes, so a bump is triaged again. The gate lists lines that no longer match anything, so they can be removed.
+# None of these has a fix that is semver-compatible with what eigenwallet (or a crate it uses) requires: each needs an upstream bump.
+# Triaged 2026-12-03 against advisory-db 9afcb877, swap-engine/Cargo.lock.overlay as of T13.
+
+# monero-oxide (monero-ed25519) pins crypto-bigint 0.5; the fix is 0.7.6
+RUSTSEC-2026-0387 crypto-bigint 0.5.5 Timing variability on some compilers/CPUs. Fix is 0.7.6 (breaking), needs a monero-oxide bump upstream.
+
+# The AVX-512 backend is only built on nightly with curve25519_dalek_backend="simd"; the engine is built with stable Rust 1.92.0 and the default
+# backend, so the affected code is not compiled
+RUSTSEC-2026-0620 curve25519-dalek 4.1.3 Affected AVX-512 backend not compiled (stable toolchain, no simd backend). Fix is 5.1 (breaking, libp2p/ed25519-dalek).
+
+# hickory 0.24 comes from libp2p 0.54's libp2p-dns; fixes are in 0.26 (breaking). The DNSSEC items need hickory's dnssec-* features, which nothing
+# in the engine enables (only tokio/tokio-runtime are on)
+RUSTSEC-2026-0551 hickory-proto 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0530 hickory-proto 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0550 hickory-proto 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0505 hickory-proto 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0512 hickory-proto 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0511 hickory-proto 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0531 hickory-proto 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0514 hickory-resolver 0.24.4 DNSSEC validation only; dnssec features not enabled in the engine.
+RUSTSEC-2026-0490 hickory-proto 0.24.4 Zone-file (text) parser panic; the engine does not parse zone files.
+RUSTSEC-2026-0489 hickory-proto 0.24.4 SVCB/HTTPS text-form parser panic; the engine does not parse zone files.
+RUSTSEC-2026-0119 hickory-proto 0.24.4 CPU exhaustion encoding a hostile message; resolver answers only. Fix 0.26.1 (breaking, libp2p-dns).
+RUSTSEC-2026-0491 hickory-proto 0.24.4 Memory amplification decoding a hostile DNS answer. Fix 0.26.2 (breaking, libp2p-dns).
+RUSTSEC-2026-0487 hickory-proto 0.24.4 Panic on malformed alpn in a hostile DNS answer. Fix 0.26.2 (breaking, libp2p-dns).
+
+# Server-side rendezvous behaviour; the engine only acts as a rendezvous client. Fix is 0.17.1 (libp2p 0.56, breaking)
+RUSTSEC-2026-0527 libp2p-rendezvous 0.15.0 Rendezvous server only; the engine is a client.
+RUSTSEC-2026-0526 libp2p-rendezvous 0.15.0 Rendezvous server only; the engine is a client.
+
+# libsqlite3-sys links sqlite3 once per graph: rusqlite 0.31 (bdk_chain 0.23, arti fork) requires ^0.28, so neither it nor sqlx can move
+RUSTSEC-2026-0459 libsqlite3-sys 0.28.0 Bundled SQLite CVE; engine opens only databases it creates. Fix 0.39 blocked by rusqlite 0.31 (bdk_chain, arti).
+RUSTSEC-2024-0363 sqlx 0.8.0 Postgres/MySQL binary protocol only; the engine uses SQLite. 0.8.1+ needs libsqlite3-sys 0.30 (links conflict above).
+
+# ring 0.16 via rcgen 0.11 (libp2p-tls) and rustls 0.19
+RUSTSEC-2025-0009 ring 0.16.20 Panics only with overflow-checks on; the engine's release profile has them off. Fix 0.17 (breaking).
+
+# Marvin is a timing attack on RSA private-key decryption; arti uses RSA for Tor's legacy RSA identity signatures. No fixed release (0.10 is pre-release)
+RUSTSEC-2023-0071 rsa 0.9.10 Marvin (RSA decryption timing); arti uses RSA for legacy identity signatures, not decryption. No stable fix.
+
+# Old rustls/webpki lines held by older dependents: rustls 0.19 + webpki 0.21 + webpki-roots 0.21 via tokio-tungstenite 0.15 (swap-feed price feed),
+# rustls 0.20 + webpki-roots 0.22 via electrum-client 0.12 (bdk 0.28), rustls 0.21 via monero-rpc-pool and sqlx-core, rustls-webpki 0.101 via
+# libp2p-tls. All fixes are on rustls 0.23 / webpki-roots 1.x (breaking).
+RUSTSEC-2026-0349 rustls 0.19.1 Downgrade to classic key exchange; fix only in 0.23.46 (breaking, tokio-tungstenite 0.15 in swap-feed).
+RUSTSEC-2024-0336 rustls 0.19.1 complete_io loop on hostile peer; fix only from 0.21.11 (breaking, tokio-tungstenite 0.15 in swap-feed).
+RUSTSEC-2026-0349 rustls 0.20.9 Downgrade to classic key exchange; fix only in 0.23.46 (breaking, electrum-client 0.12 via bdk 0.28).
+RUSTSEC-2024-0336 rustls 0.20.9 complete_io loop on hostile peer; fix only from 0.21.11 (breaking, electrum-client 0.12 via bdk 0.28).
+RUSTSEC-2026-0349 rustls 0.21.12 Downgrade to classic key exchange; fix only in 0.23.46 (breaking, monero-rpc-pool / sqlx-core).
+RUSTSEC-2026-0346 rustls 0.21.12 Debug impl exposes session secrets; only if logged. Fix only in 0.23.46 (breaking, monero-rpc-pool / sqlx-core).
+RUSTSEC-2026-0099 rustls-webpki 0.101.7 Name-constraint check; libp2p-tls verifies self-signed peer certs, no CA chains. Fix 0.103 (breaking).
+RUSTSEC-2026-0098 rustls-webpki 0.101.7 Name-constraint check; libp2p-tls verifies self-signed peer certs, no CA chains. Fix 0.103 (breaking).
+RUSTSEC-2026-0104 rustls-webpki 0.101.7 CRL parsing panic; libp2p-tls uses no CRLs. Fix 0.103 (breaking).
+RUSTSEC-2026-0382 rustls-webpki 0.101.7 Distrusted intermediates; libp2p-tls verifies self-signed peer certs, no CA chains. Fix 0.103 (breaking).
+RUSTSEC-2023-0065 tungstenite 0.14.0 Header-processing DoS by a hostile server; only the swap-feed price websocket. Fix 0.20.1 (breaking, swap-feed).
+RUSTSEC-2023-0052 webpki 0.21.4 Path-building CPU DoS by a hostile chain; only via rustls 0.19 (swap-feed). Fix 0.22.2 (breaking).
+RUSTSEC-2026-0381 webpki-roots 0.21.1 Distrusted emSign intermediates trusted; tokio-tungstenite 0.15 (swap-feed). Fix webpki-roots 1.0.10 (breaking).
+RUSTSEC-2026-0381 webpki-roots 0.22.6 Distrusted emSign intermediates trusted; electrum-client 0.12 (bdk 0.28). Fix webpki-roots 1.0.10 (breaking).
+# FOLLOW-UP: 0.25.4 is used by Ashigaru's own vendored electrum-client 0.24.1 (swap-engine/vendor) for servers checked against the public
+# authorities. Moving the vendored crate to webpki-roots 1.x is a code change outside T13.
+RUSTSEC-2026-0381 webpki-roots 0.25.4 Distrusted emSign intermediates trusted; vendored electrum-client 0.24.1, public-CA mode only. Follow-up: webpki-roots 1.x.

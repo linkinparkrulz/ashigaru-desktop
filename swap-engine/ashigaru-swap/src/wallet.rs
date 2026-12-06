@@ -364,16 +364,26 @@ impl BitcoinWallet for HybridWallet {
 
     /// Ashigaru signs the challenge with the key behind each input, in the same wallet unlock that
     /// started the swap. The engine calls this synchronously in the middle of the swap setup, with the
-    /// maker waiting, so it blocks this worker thread (the runtime is multi-threaded) until the answer
-    /// is back. Proofs are checked here as well, so a mistake on Ashigaru's side is an error the user
+    /// maker waiting, so this thread waits for the answer. On a runtime worker that wait is inside
+    /// `block_in_place`, which hands the worker's other tasks to a new thread first, and the wait itself
+    /// (`bridge::ask_blocking`) needs nothing from the runtime: it used to `block_on` an async ask that
+    /// took a second blocking-pool thread for the callback, so with the pool busy one of the runtime's
+    /// two workers stood still until the request timed out. Proofs are checked here as well, so a mistake on Ashigaru's side is an error the user
     /// can read and not a maker rejecting the setup.
     fn prove_utxo_ownership(&self, psbt: &Psbt, challenge: Challenge) -> Result<Vec<OwnershipProof>> {
         let request = json!({
             "psbtHex": hex::encode(psbt.serialize()),
             "challengeHex": hex::encode(challenge.as_bytes()),
         });
-        let handle = tokio::runtime::Handle::try_current().context("Ownership proofs need the engine's runtime")?;
-        let answer = tokio::task::block_in_place(|| handle.block_on(bridge::ask("prove", request, QUICK)))?;
+        let answer = match tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor()) {
+            Ok(tokio::runtime::RuntimeFlavor::MultiThread) => {
+                tokio::task::block_in_place(|| bridge::ask_blocking("prove", request, QUICK))?
+            }
+            // block_in_place panics on a single-threaded runtime, which would block its only thread anyway
+            Ok(_) => bail!("Ownership proofs need the engine's multi-threaded runtime"),
+            // Not on a runtime thread: waiting here holds up nothing else
+            Err(_) => bridge::ask_blocking("prove", request, QUICK)?,
+        };
         let proofs = parse_proofs(&answer)?;
         utxo_ownership_proof::verify_psbt(psbt, &proofs, challenge)
             .context("Ashigaru's ownership proofs for the lock inputs do not verify")?;

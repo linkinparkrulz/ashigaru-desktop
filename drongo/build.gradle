@@ -30,15 +30,15 @@ dependencies {
     implementation ('com.googlecode.json-simple:json-simple:1.1.1') {
         exclude group: 'junit', module: 'junit'
     }
-    implementation ('org.bouncycastle:bcprov-jdk18on:1.77')
+    implementation ('org.bouncycastle:bcprov-jdk18on:1.87')
     implementation ('de.mkammerer:argon2-jvm:2.11') {
         exclude group: 'net.java.dev.jna', module: 'jna'
     }
-    implementation ('net.java.dev.jna:jna:5.8.0')
-    implementation ('ch.qos.logback:logback-classic:1.4.14') {
+    implementation ('net.java.dev.jna:jna:5.19.1')
+    implementation ('ch.qos.logback:logback-classic:1.5.38') {
         exclude group: 'org.slf4j'
     }
-    implementation ('org.slf4j:slf4j-api:2.0.12')
+    implementation ('org.slf4j:slf4j-api:2.0.20')
     testImplementation('org.junit.jupiter:junit-jupiter-api:5.10.0')
     testRuntimeOnly('org.junit.jupiter:junit-jupiter-engine:5.10.0')
     testRuntimeOnly('org.junit.platform:junit-platform-launcher')
@@ -61,6 +61,5 @@ extraJavaModuleInfo {
         exports('org.json.simple')
         exports('org.json.simple.parser')
     }
-    module('jnacl-1.0.0.jar', 'eu.neilalexander.jnacl', '1.0.0')
     module('jsr305-3.0.2.jar', 'com.google.code.findbugs.jsr305', '3.0.2')
 }

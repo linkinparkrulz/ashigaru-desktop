@@ -82,10 +82,21 @@ public class ReleaseVerifier {
     public static Result verify(String messageText, String signatureText, byte[] sumsBytes,
                                 File artifact, String artifactName,
                                 String offeredTag, String currentVersion) {
+        return verify(messageText, signatureText, sumsBytes, artifact, artifactName, offeredTag, currentVersion,
+                ReleaseTrust.RELEASE_SIGNING_PAYMENT_CODE);
+    }
+
+    /**
+     * The same chain with the signing identity as a parameter, so a test can sign with a throwaway key. Package-private on purpose:
+     * code in other packages can only reach the public overload above, which always passes the pinned code.
+     */
+    static Result verify(String messageText, String signatureText, byte[] sumsBytes,
+                         File artifact, String artifactName,
+                         String offeredTag, String currentVersion, String signingPaymentCode) {
         //1. Signature. Establish the signed text first; everything after this is read out of it.
         String signedMessage;
         try {
-            signedMessage = verifySignature(messageText, signatureText);
+            signedMessage = verifySignature(messageText, signatureText, signingPaymentCode);
         } catch(VerificationException e) {
             return Result.failed(Step.SIGNATURE, e.getMessage());
         }
@@ -151,7 +162,7 @@ public class ReleaseVerifier {
      * release key. An armoured block carries its own message and is preferred over the separately
      * downloaded MESSAGE.txt, so the verified text and the acted-on text cannot differ.
      */
-    private static String verifySignature(String messageText, String signatureText) throws VerificationException {
+    private static String verifySignature(String messageText, String signatureText, String signingPaymentCode) throws VerificationException {
         if(signatureText == null || signatureText.isBlank()) {
             return failSignature("No release signature was published with this release");
         }
@@ -180,7 +191,7 @@ public class ReleaseVerifier {
 
         Address expected;
         try {
-            expected = new PaymentCode(ReleaseTrust.RELEASE_SIGNING_PAYMENT_CODE).getNotificationAddress();
+            expected = new PaymentCode(signingPaymentCode).getNotificationAddress();
         } catch(Exception e) {
             return failSignature("The pinned release signing payment code is unusable: " + e.getMessage());
         }

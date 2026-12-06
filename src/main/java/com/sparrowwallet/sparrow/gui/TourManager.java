@@ -370,6 +370,10 @@ public class TourManager {
 
         highlight(node);
         popOver = buildPopOver(step, i);
+        if (!pointsWithArrow(SplashWindow.canBeSeeThrough())) {
+            popOver.setArrowSize(0);
+            popOver.setArrowIndent(0);
+        }
         popOver.setArrowLocation(arrowLocationFor(node));
         popOver.show(node);
         beacon(node);
@@ -609,16 +613,43 @@ public class TourManager {
         // paint is themed: doing it only in setOnShown re-applies CSS after the bubble is
         // already on screen, which is what made otherwise-identical steps look different.
         applyAppTheme(po);
+        //The bubble's pane only exists once the skin does, which is created as CSS first reaches the popup, after it is shown
+        po.skinProperty().addListener((obs, was, is) -> applyAppTheme(po));
         po.setOnShown(e -> applyAppTheme(po));
         return po;
     }
 
-    /** Theme the popover's own scene, if it exists yet. Safe to call more than once. */
-    private static void applyAppTheme(PopOver po) {
+    /** The bubble and arrow: the card's colour (-ag-bg-light) with the accent edge (-ag-accent) */
+    static final String BUBBLE_STYLE = "-fx-fill: #1E2026; -fx-stroke: #cc1111; -fx-stroke-width: 1.25;";
+
+    /**
+     * Theme the popover's own scene and its bubble, as far as they exist yet. Safe to call more than once. The bubble's pane carries the
+     * popover library's own stylesheet, which outranks the app's however they are attached: the arrow, the only part of the bubble not
+     * under the card, came out the library's white. So the bubble's colours are set on it inline, which no stylesheet outranks.
+     */
+    static void applyAppTheme(PopOver po) {
         Scene poScene = po.getScene();
         if (poScene != null) {
             AppServices.addAshigaruStylesheets(poScene.getStylesheets());
         }
+        if (po.getSkin() != null && po.getSkin().getNode() instanceof javafx.scene.Parent bubble) {
+            for (Node border : bubble.lookupAll(".border")) {
+                String style = border.getStyle() == null ? "" : border.getStyle();
+                if (!border.styleProperty().isBound() && !style.contains(BUBBLE_STYLE)) {
+                    border.setStyle(BUBBLE_STYLE + style);
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether a box points at its control with an arrow. The arrow sits in a strip of the popup window beside the card, clear but for
+     * the arrow itself. Where popups cannot be see-through (X11 without a compositor; Linux drawing with the graphics card), that strip
+     * is painted solid, a dark band across the box with the arrow in it: there the box sits beside the control with no arrow, and the
+     * highlight and beacon on the control show what it is about.
+     */
+    static boolean pointsWithArrow(boolean popupsCanBeSeeThrough) {
+        return popupsCanBeSeeThrough;
     }
 
     /**

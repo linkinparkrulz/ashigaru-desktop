@@ -62,6 +62,10 @@ public class DbPersistence implements Persistence {
     private Wallet masterWallet;
     private final Map<Wallet, DirtyPersistables> dirtyPersistablesMap = new HashMap<>();
     private ExecutorService updateExecutor;
+    /** Schemas known to exist in the open database, so each update need not run "show schemas"; a miss always asks the database again */
+    private final Set<String> knownSchemas = Collections.synchronizedSet(new HashSet<>());
+    /** What a wallet schema name may look like before it is dropped: the prefix, then no quote, backtick or control character */
+    private static final java.util.regex.Pattern DROPPABLE_SCHEMA = java.util.regex.Pattern.compile("^" + WALLET_SCHEMA_PREFIX + "[^`\"\\\\\\p{Cntrl}]+$");
 
     public DbPersistence() {
         EventManager.get().register(this);
@@ -204,19 +208,24 @@ public class DbPersistence implements Persistence {
         }
 
         Jdbi jdbi = getJdbi(storage, password);
-        List<String> schemas = jdbi.withHandle(handle -> {
-            return handle.createQuery("show schemas").mapTo(String.class).list();
-        });
-        if(!schemas.contains(getSchema(wallet))) {
+        if(!schemaExists(jdbi, getSchema(wallet))) {
             log.debug("Not persisting update for missing schema " + getSchema(wallet));
             return;
         }
 
-        jdbi.useHandle(handle -> {
+        //One transaction per update: a failure part way rolls back, and the dirty set is kept for the next update to retry
+        jdbi.useTransaction(handle -> {
             WalletDao walletDao = handle.attach(WalletDao.class);
             try {
                 if(dirtyPersistables.deleteAccount && !wallet.isMasterWallet()) {
-                    handle.execute("drop schema `" + getSchema(wallet) + "` cascade");
+                    String schema = getSchema(wallet);
+                    if(!isDroppableSchema(schema, listSchemas(handle))) {
+                        log.error("Not dropping schema with an unexpected name");
+                        dirtyPersistablesMap.remove(wallet);
+                        return;
+                    }
+                    handle.execute("drop schema `" + schema + "` cascade");
+                    knownSchemas.remove(schema);
                     return;
                 }
 
@@ -356,15 +365,43 @@ public class DbPersistence implements Persistence {
                     }
                 }
 
-                dirtyPersistablesMap.remove(wallet);
             } finally {
                 walletDao.setSchema(DEFAULT_SCHEMA);
             }
         });
+
+        //Only once the transaction has committed; a dropped account keeps its entry, as before, and is skipped as a missing schema next time
+        if(!(dirtyPersistables.deleteAccount && !wallet.isMasterWallet())) {
+            dirtyPersistablesMap.remove(wallet);
+        }
+    }
+
+    private boolean schemaExists(Jdbi jdbi, String schema) {
+        if(knownSchemas.contains(schema)) {
+            return true;
+        }
+
+        List<String> schemas = jdbi.withHandle(DbPersistence::listSchemas);
+        synchronized(knownSchemas) {
+            knownSchemas.clear();
+            knownSchemas.addAll(schemas);
+        }
+        return schemas.contains(schema);
+    }
+
+    private static List<String> listSchemas(org.jdbi.v3.core.Handle handle) {
+        return handle.createQuery("show schemas").mapTo(String.class).list();
+    }
+
+    /** A child wallet schema that exists right now, and whose name is safe to put between backticks */
+    static boolean isDroppableSchema(String schema, Collection<String> existingSchemas) {
+        return schema != null && !schema.equals(MASTER_SCHEMA) && !schema.equalsIgnoreCase(DEFAULT_SCHEMA)
+                && DROPPABLE_SCHEMA.matcher(schema).matches() && existingSchemas.contains(schema);
     }
 
     private void cleanAndAddWallet(Storage storage, Wallet wallet, String password) throws StorageException {
         String schema = getSchema(wallet);
+        knownSchemas.remove(schema);
         cleanAndMigrate(storage, schema, password);
 
         Jdbi jdbi = getJdbi(storage, password);
@@ -517,9 +554,10 @@ public class DbPersistence implements Persistence {
             byte[] salt = new byte[SALT_LENGTH_BYTES];
 
             if(walletFile != null && walletFile.exists()) {
-                try(InputStream inputStream = new FileInputStream(walletFile)) {
-                    inputStream.skip(H2_ENCRYPT_HEADER.length + H2_ENCRYPT_SALT_LENGTH_BYTES + HEADER_MAGIC_1.length);
-                    inputStream.read(salt, 0, salt.length);
+                //skip() and read() may stop short; a short read here would derive the key from a partly zero salt
+                try(DataInputStream inputStream = new DataInputStream(new FileInputStream(walletFile))) {
+                    inputStream.skipNBytes(H2_ENCRYPT_HEADER.length + H2_ENCRYPT_SALT_LENGTH_BYTES + HEADER_MAGIC_1.length);
+                    inputStream.readFully(salt, 0, salt.length);
                 }
             } else {
                 SecureRandom secureRandom = new SecureRandom();
@@ -538,9 +576,9 @@ public class DbPersistence implements Persistence {
             return getDatasourcePassword() != null;
         }
 
-        byte[] header = new byte[H2_ENCRYPT_HEADER.length];
         try(InputStream inputStream = new FileInputStream(walletFile)) {
-            inputStream.read(header, 0, H2_ENCRYPT_HEADER.length);
+            //readNBytes keeps reading until the header is filled or the file ends; a file shorter than the header is not encrypted
+            byte[] header = inputStream.readNBytes(H2_ENCRYPT_HEADER.length);
             return Arrays.equals(H2_ENCRYPT_HEADER, header);
         }
     }
@@ -603,6 +641,7 @@ public class DbPersistence implements Persistence {
 
     private void closeDataSource() {
         jdbi = null;
+        knownSchemas.clear();
         if(dataSource != null && !dataSource.isClosed()) {
             dataSource.close();
         }
@@ -830,7 +869,7 @@ public class DbPersistence implements Persistence {
     @Subscribe
     public void walletHistoryChanged(WalletHistoryChangedEvent event) {
         if(persistsFor(event.getWallet()) && !event.getHistoryChangedNodes().isEmpty()) {
-            updateExecutor.execute(() -> dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).historyNodes.addAll(event.getHistoryChangedNodes()));
+            updateExecutor.execute(() -> addLatest(dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).historyNodes, event.getHistoryChangedNodes()));
         }
     }
 
@@ -858,14 +897,14 @@ public class DbPersistence implements Persistence {
     @Subscribe
     public void walletEntryLabelsChanged(WalletEntryLabelsChangedEvent event) {
         if(persistsFor(event.getWallet())) {
-            updateExecutor.execute(() -> dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).labelEntries.addAll(event.getEntries()));
+            updateExecutor.execute(() -> addLatest(dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).labelEntries, event.getEntries()));
         }
     }
 
     @Subscribe
     public void walletUtxoStatusChanged(WalletUtxoStatusChangedEvent event) {
         if(persistsFor(event.getWallet())) {
-            updateExecutor.execute(() -> dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).utxoStatuses.addAll(event.getUtxos()));
+            updateExecutor.execute(() -> addLatest(dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).utxoStatuses, event.getUtxos()));
         }
     }
 
@@ -896,14 +935,14 @@ public class DbPersistence implements Persistence {
     @Subscribe
     public void keystoreLabelsChanged(KeystoreLabelsChangedEvent event) {
         if(persistsFor(event.getWallet())) {
-            updateExecutor.execute(() -> dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).labelKeystores.addAll(event.getChangedKeystores()));
+            updateExecutor.execute(() -> addLatest(dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).labelKeystores, event.getChangedKeystores()));
         }
     }
 
     @Subscribe
     public void keystoreEncryptionChanged(KeystoreEncryptionChangedEvent event) {
         if(persistsFor(event.getWallet())) {
-            updateExecutor.execute(() -> dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).encryptionKeystores.addAll(event.getChangedKeystores()));
+            updateExecutor.execute(() -> addLatest(dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).encryptionKeystores, event.getChangedKeystores()));
         }
     }
 
@@ -914,22 +953,31 @@ public class DbPersistence implements Persistence {
         }
     }
 
+    /** Adds each item, replacing an equal one already there so the latest object (and the state it carries) is what gets written */
+    static <T> void addLatest(Set<T> set, Collection<? extends T> items) {
+        for(T item : items) {
+            set.remove(item);
+            set.add(item);
+        }
+    }
+
     private static class DirtyPersistables {
         public boolean deleteAccount;
         public boolean clearHistory;
-        public final List<WalletNode> historyNodes = new ArrayList<>();
+        //Sets, in insertion order, so a node or entry changed many times before a flush is written once
+        public final Set<WalletNode> historyNodes = new LinkedHashSet<>();
         public String label;
         public Integer blockHeight = null;
         public Integer gapLimit = null;
         public Integer watchLast = null;
-        public final List<Entry> labelEntries = new ArrayList<>();
-        public final List<BlockTransactionHashIndex> utxoStatuses = new ArrayList<>();
+        public final Set<Entry> labelEntries = new LinkedHashSet<>();
+        public final Set<BlockTransactionHashIndex> utxoStatuses = new LinkedHashSet<>();
         public boolean walletConfig;
         public boolean mixConfig;
         public final Map<Sha256Hash, UtxoMixData> changedUtxoMixes = new HashMap<>();
         public final Map<Sha256Hash, UtxoMixData> removedUtxoMixes = new HashMap<>();
-        public final List<Keystore> labelKeystores = new ArrayList<>();
-        public final List<Keystore> encryptionKeystores = new ArrayList<>();
+        public final Set<Keystore> labelKeystores = new LinkedHashSet<>();
+        public final Set<Keystore> encryptionKeystores = new LinkedHashSet<>();
 
         public String toString() {
             return "Dirty Persistables" +

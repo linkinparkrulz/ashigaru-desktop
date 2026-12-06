@@ -143,10 +143,14 @@ abstract public class ExtraModuleInfoTransform implements TransformAction<ExtraM
         }
     }
 
+    //A multi-release jar's versioned descriptor (META-INF/versions/9/module-info.class, as Jackson 2.15+ ships) takes precedence
+    //over a root one, so it is dropped too: otherwise the descriptor added here would be silently ignored
+    private static final Pattern VERSIONED_MODULE_INFO = Pattern.compile("META-INF/versions/\\d+/module-info.class");
+
     private static void copyEntries(JarInputStream inputStream, JarOutputStream outputStream) throws IOException {
         JarEntry jarEntry = inputStream.getNextJarEntry();
         while (jarEntry != null) {
-            if(!jarEntry.getName().equals("module-info.class") && !jarEntry.getName().equals("org/bouncycastle/CachingBcPublicKeyDataDecryptorFactory.class")) {
+            if(!jarEntry.getName().equals("module-info.class") && !VERSIONED_MODULE_INFO.matcher(jarEntry.getName()).matches() && !jarEntry.getName().equals("org/bouncycastle/CachingBcPublicKeyDataDecryptorFactory.class")) {
                 outputStream.putNextEntry(jarEntry);
                 outputStream.write(inputStream.readAllBytes());
                 outputStream.closeEntry();

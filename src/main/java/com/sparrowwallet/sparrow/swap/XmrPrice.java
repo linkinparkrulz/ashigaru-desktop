@@ -1,9 +1,13 @@
 package com.sparrowwallet.sparrow.swap;
 
-import com.sparrowwallet.sparrow.net.HttpClientService;
+import com.google.gson.Gson;
+import com.sparrowwallet.sparrow.net.ProxiedHttp;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.net.Proxy;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +24,11 @@ public final class XmrPrice {
     private static final Map<String, String> HEADERS = Map.of(
             "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "Accept", "application/json");
+    private static final Gson GSON = new Gson();
+    private static final int CONNECT_TIMEOUT_MILLIS = 30_000;
+    private static final int READ_TIMEOUT_MILLIS = 30_000;
+    /** A day of CoinGecko points or Kraken candles is tens of KiB; anything near this is not a price answer */
+    private static final long MAX_BODY_BYTES = 4L * 1024 * 1024;
 
     /** BTC for one XMR now, and over the last day as (epoch millis, BTC per XMR) points, oldest first */
     public record Snapshot(double btcPerXmr, List<double[]> history, String source) {}
@@ -28,22 +37,35 @@ public final class XmrPrice {
 
     /** Blocks; call off the JavaFX thread */
     public static Snapshot fetch() throws Exception {
-        //A client of its own, built from the proxy that was checked and never from the shared one, whose proxy can change or go while this runs:
-        //a request that cannot reach that proxy fails, and does not go out directly
+        //One request per connection straight through the proxy that was checked, never the shared client, whose proxy can change or go while
+        //this runs: a request that cannot reach that proxy fails, and does not go out directly. ProxiedHttp hands the host name to Tor and
+        //starts no client of its own (no Jetty client per fetch).
         //One look at Tor gives both the proxy and whether it is Ashigaru's own; any other proxy must be shown to be Tor (TorRoute)
         TorRoute.Route route = TorRoute.current();
         requireTor(route == null ? null : route.proxy());
         requireTorExit(TorRoute.isTor(route));
-        HttpClientService http = new HttpClientService(route.proxy());
+        Proxy proxy = ProxiedHttp.socks(route.proxy());
         try {
-            try {
-                return fromCoinGecko(http);
-            } catch(Exception e) {
-                log.info("CoinGecko XMR price unavailable, trying Kraken: " + e.getMessage());
+            return fromCoinGecko(proxy);
+        } catch(Exception e) {
+            log.info("CoinGecko XMR price unavailable, trying Kraken: " + e.getMessage());
+        }
+        return fromKraken(proxy);
+    }
+
+    private static <T> T getJson(Proxy proxy, String url, Class<T> type) throws IOException {
+        try(ProxiedHttp.Response response = ProxiedHttp.request("GET", new URL(url), HEADERS, null, proxy, null,
+                CONNECT_TIMEOUT_MILLIS, READ_TIMEOUT_MILLIS, MAX_BODY_BYTES)) {
+            if(response.status() != 200) {
+                throw new IOException("HTTP " + response.status() + " from " + new URL(url).getHost());
             }
-            return fromKraken(http);
-        } finally {
-            http.shutdown();
+            T parsed = GSON.fromJson(response.bodyText(), type);
+            if(parsed == null) {
+                throw new IOException("Empty answer from " + new URL(url).getHost());
+            }
+            return parsed;
+        } catch(com.google.gson.JsonParseException e) {
+            throw new IOException("Unreadable answer from " + new URL(url).getHost(), e);
         }
     }
 
@@ -61,9 +83,9 @@ public final class XmrPrice {
         }
     }
 
-    private static Snapshot fromCoinGecko(HttpClientService http) throws Exception {
-        CoinGeckoChart chart = http.requestJson("https://api.coingecko.com/api/v3/coins/monero/market_chart?vs_currency=btc&days=1",
-                CoinGeckoChart.class, HEADERS);
+    private static Snapshot fromCoinGecko(Proxy proxy) throws Exception {
+        CoinGeckoChart chart = getJson(proxy, "https://api.coingecko.com/api/v3/coins/monero/market_chart?vs_currency=btc&days=1",
+                CoinGeckoChart.class);
         List<double[]> history = new ArrayList<>();
         for(List<Number> point : chart.prices) {
             if(point.size() >= 2) {
@@ -74,8 +96,8 @@ public final class XmrPrice {
     }
 
     @SuppressWarnings("unchecked")
-    private static Snapshot fromKraken(HttpClientService http) throws Exception {
-        KrakenOhlc ohlc = http.requestJson("https://api.kraken.com/0/public/OHLC?pair=XMRXBT&interval=15", KrakenOhlc.class, HEADERS);
+    private static Snapshot fromKraken(Proxy proxy) throws Exception {
+        KrakenOhlc ohlc = getJson(proxy, "https://api.kraken.com/0/public/OHLC?pair=XMRXBT&interval=15", KrakenOhlc.class);
         if(ohlc.error != null && !ohlc.error.isEmpty()) {
             throw new IllegalStateException("Kraken: " + ohlc.error);
         }

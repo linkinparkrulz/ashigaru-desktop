@@ -32,8 +32,6 @@
   <string>Copyright (C) 2026 Ashigaru Open Source Project</string>
   <key>NSHighResolutionCapable</key>
   <string>true</string>
-  <key>NSCameraUsageDescription</key>
-  <string>Ashigaru requires access to the camera in order to scan QR codes</string>
   <key>CFBundleURLTypes</key>
   <array>
       <dict>

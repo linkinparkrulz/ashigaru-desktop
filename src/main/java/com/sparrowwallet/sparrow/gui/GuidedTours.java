@@ -318,9 +318,9 @@ public final class GuidedTours {
         Runnable settings = () -> nav.showSettings(PreferenceGroup.SERVER);
         return List.of(
                 new TourManager.TourStep("serverTypeSegmentedButton", "Public or private",
-                        "Every connection goes through Tor. A public server, including community Dojos from Dojo Bay, can see the addresses your wallets look up. Your own Electrum server keeps that to yourself.", settings),
-                new TourManager.TourStep("publicElectrumServer", "A public server",
-                        "Pick a server here, or Browse Dojo Bay for a community Dojo you trust.", settings),
+                        "Every connection goes through Tor. A public server from Dojo Bay can see the addresses your wallets look up. Your own Electrum server keeps that to yourself.", settings),
+                new TourManager.TourStep("publicElectrumServer", "A verified Dojo",
+                        "Browse Dojo Bay for a community Dojo you trust. Its Electrum address is checked directly against the operator's BIP47-signed Dojo over Tor before connecting.", settings),
                 new TourManager.TourStep("electrumHost", "Your own server",
                         "Enter your Electrum server's address, often a .onion. Turn on SSL and choose its certificate if it uses one.", settings),
                 new TourManager.TourStep("testConnection", "Test Connection",

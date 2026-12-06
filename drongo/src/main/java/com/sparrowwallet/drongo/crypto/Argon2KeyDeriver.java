@@ -8,14 +8,17 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 
 public class Argon2KeyDeriver implements KeyDeriver, AsymmetricKeyDeriver {
+    //Weak parameters for unit tests only. Nothing picks these implicitly: a test has to pass them to a constructor.
     public static final Argon2Parameters TEST_PARAMETERS = new Argon2Parameters(16, 32, 1, 1024, 1);
+    //The parameters every wallet file has been encrypted with. Wallet files do not store them, so changing them
+    //would make existing wallets undecryptable.
     public static final Argon2Parameters SPRW1_PARAMETERS = new Argon2Parameters(16, 32, 10, 256 * 1024, 4);
 
     private final Argon2Parameters argon2Parameters;
     private final byte[] salt;
 
     public Argon2KeyDeriver() {
-        this(isTest() ? TEST_PARAMETERS : SPRW1_PARAMETERS);
+        this(SPRW1_PARAMETERS);
     }
 
     public Argon2KeyDeriver(Argon2Parameters argon2Parameters) {
@@ -27,7 +30,7 @@ public class Argon2KeyDeriver implements KeyDeriver, AsymmetricKeyDeriver {
     }
 
     public Argon2KeyDeriver(byte[] salt) {
-        this(isTest() ? TEST_PARAMETERS : SPRW1_PARAMETERS, salt);
+        this(SPRW1_PARAMETERS, salt);
     }
 
     public Argon2KeyDeriver(Argon2Parameters argon2Parameters, byte[] salt) {
@@ -55,7 +58,11 @@ public class Argon2KeyDeriver implements KeyDeriver, AsymmetricKeyDeriver {
     @Override
     public ECKey deriveECKey(CharSequence password) throws KeyCrypterException {
         Key key = deriveKey(password);
-        return ECKey.fromPrivate(key.getKeyBytes());
+        try {
+            return ECKey.fromPrivate(key.getKeyBytes());
+        } finally {
+            key.clear();
+        }
     }
 
     @Override
@@ -63,8 +70,8 @@ public class Argon2KeyDeriver implements KeyDeriver, AsymmetricKeyDeriver {
         return EncryptionType.Deriver.ARGON2;
     }
 
-    private static boolean isTest() {
-        return System.getProperty("org.gradle.test.worker") != null;
+    public Argon2Parameters getParameters() {
+        return argon2Parameters;
     }
 
     public static class Argon2Parameters {

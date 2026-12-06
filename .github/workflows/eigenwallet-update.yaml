@@ -1,0 +1,126 @@
+name: Eigenwallet update
+
+# Watches eigenwallet/core for a new release. When one is out, it moves the swap engine to it on a branch of its own
+# (engine/eigenwallet-<version>): the pinned commit, the dependency lock and the README. It checks that Ashigaru's patches
+# still apply and that the lock still resolves, pushes the branch, opens a pull request with upstream's changelog and a
+# review checklist, and starts the engine check and the full swap build on the branch.
+#
+# It never merges, tags or releases: a new engine is released only after a person has read it and run a real swap
+# (docs/EngineUpgrade5x.md). Changes it cannot make (a patch to rebase, the shim, a new Rust release in the workflows,
+# which a workflow token may not edit) are listed in the pull request.
+#
+# Pushes and pull requests made with the workflow token start no workflows by themselves, so the builds are started
+# here with workflow_dispatch. For the pull request to be opened, Settings > Actions > General must allow GitHub
+# Actions to create pull requests; otherwise an issue is opened instead.
+
+on:
+  schedule:
+    # Daily
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: An eigenwallet release tag to move to (default the newest)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eigenwallet-update
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  CARGO_HTTP_MULTIPLEXING: false
+
+jobs:
+  update:
+    name: Move to the newest eigenwallet release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Look for a newer release and apply it
+        id: bump
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ runner.temp }}/update-notes.md
+        run: bash .github/scripts/eigenwallet-update.sh "$VERSION"
+
+      - name: Skip a release that already has a branch
+        id: branch
+        if: ${{ steps.bump.outputs.update == 'true' }}
+        env:
+          LATEST: ${{ steps.bump.outputs.latest }}
+        run: |
+          branch="engine/eigenwallet-${LATEST#v}"
+          echo "name=$branch" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "Branch $branch already exists: this release was proposed before"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and push the branch
+        if: ${{ steps.bump.outputs.update == 'true' && steps.branch.outputs.exists == 'false' }}
+        env:
+          BRANCH: ${{ steps.branch.outputs.name }}
+          CURRENT: ${{ steps.bump.outputs.current }}
+          LATEST: ${{ steps.bump.outputs.latest }}
+          REV: ${{ steps.bump.outputs.rev }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add swap-engine/EIGENWALLET_REV swap-engine/Cargo.lock.overlay README.md
+          git commit -m "Swap engine: eigenwallet $CURRENT to $LATEST" -m "Pin $REV. Upstream's Cargo.lock changes applied to the overlay. Opened by the Eigenwallet update workflow; not yet reviewed."
+          git push origin "$BRANCH"
+
+      - name: Open a pull request (or an issue)
+        if: ${{ steps.bump.outputs.update == 'true' && steps.branch.outputs.exists == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.branch.outputs.name }}
+          BASE: ${{ github.event.repository.default_branch }}
+          LATEST: ${{ steps.bump.outputs.latest }}
+          PATCHES: ${{ steps.bump.outputs.patches }}
+          LOCK: ${{ steps.bump.outputs.lock }}
+          NOTES: ${{ runner.temp }}/update-notes.md
+        run: |
+          title="Swap engine: eigenwallet $LATEST"
+          if [ "$PATCHES" != ok ] || [ "$LOCK" != ok ]; then
+            title="$title (needs work)"
+          fi
+          if ! url="$(gh pr create --base "$BASE" --head "$BRANCH" --title "$title" --body-file "$NOTES")"; then
+            echo "::warning::Could not open a pull request (are GitHub Actions allowed to create them?). Opening an issue instead."
+            { echo "Branch: \`$BRANCH\`"; echo; cat "$NOTES"; } > "$RUNNER_TEMP/issue.md"
+            url="$(gh issue create --title "$title" --body-file "$RUNNER_TEMP/issue.md")"
+          fi
+          echo "Opened $url"
+          { echo "### eigenwallet $LATEST"; echo; echo "$url"; echo; cat "$NOTES"; } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only worth the runners when the engine can be fetched and locked
+      - name: Start the engine check and the swap build
+        if: ${{ steps.bump.outputs.update == 'true' && steps.branch.outputs.exists == 'false' && steps.bump.outputs.patches == 'ok' && steps.bump.outputs.lock == 'ok' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.branch.outputs.name }}
+        run: |
+          gh workflow run swap-engine-pr.yaml --ref "$BRANCH"
+          gh workflow run swap-package.yaml --ref "$BRANCH"

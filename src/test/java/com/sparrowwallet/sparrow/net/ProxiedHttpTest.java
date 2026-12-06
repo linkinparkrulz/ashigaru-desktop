@@ -211,4 +211,105 @@ class ProxiedHttpTest {
             }
         }
     }
+
+    //T2(e): limits on what a response may make this client do
+
+    private static String headers(String name, int count) {
+        StringBuilder sb = new StringBuilder();
+        for(int i = 0; i < count; i++) {
+            sb.append(name).append(i).append(": v\r\n");
+        }
+        return sb.toString();
+    }
+
+    @Test
+    void tooManyResponseHeadersAreRefused() throws Exception {
+        try(FakeProxy proxy = new FakeProxy("HTTP/1.1 200 OK\r\n" + headers("X-H", ProxiedHttp.MAX_HEADER_LINES + 1) + "Content-Length: 0\r\n\r\n")) {
+            IOException refused = assertThrows(IOException.class, () -> ProxiedHttp.request("GET", new URL("http://" + ONION + "/"), Map.of(), null, proxy.proxy(), null, 10_000, 10_000));
+            assertTrue(refused.getMessage().contains("Too many response headers"), refused.getMessage());
+        }
+        //At the limit is fine
+        try(FakeProxy proxy = new FakeProxy("HTTP/1.1 200 OK\r\n" + headers("X-H", ProxiedHttp.MAX_HEADER_LINES - 1) + "Content-Length: 2\r\n\r\nok")) {
+            try(ProxiedHttp.Response response = ProxiedHttp.request("GET", new URL("http://" + ONION + "/"), Map.of(), null, proxy.proxy(), null, 10_000, 10_000)) {
+                assertEquals("ok", response.bodyText());
+            }
+        }
+    }
+
+    @Test
+    void tooManyTrailersAreRefused() throws Exception {
+        try(FakeProxy proxy = new FakeProxy("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n" + headers("X-T", ProxiedHttp.MAX_HEADER_LINES + 1) + "\r\n")) {
+            try(ProxiedHttp.Response response = ProxiedHttp.request("GET", new URL("http://" + ONION + "/"), Map.of(), null, proxy.proxy(), null, 10_000, 10_000)) {
+                IOException refused = assertThrows(IOException.class, response::bodyText);
+                assertTrue(refused.getMessage().contains("Too many trailers"), refused.getMessage());
+            }
+        }
+    }
+
+    @Test
+    void aNegativeContentLengthIsRefused() throws Exception {
+        try(FakeProxy proxy = new FakeProxy("HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nabc")) {
+            IOException refused = assertThrows(IOException.class, () -> ProxiedHttp.request("GET", new URL("http://" + ONION + "/"), Map.of(), null, proxy.proxy(), null, 10_000, 10_000));
+            assertTrue(refused.getMessage().contains("Bad Content-Length"), refused.getMessage());
+        }
+    }
+
+    @Test
+    void aNegativeChunkSizeIsRefused() throws Exception {
+        try(FakeProxy proxy = new FakeProxy("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nhello\r\n0\r\n\r\n")) {
+            try(ProxiedHttp.Response response = ProxiedHttp.request("GET", new URL("http://" + ONION + "/"), Map.of(), null, proxy.proxy(), null, 10_000, 10_000)) {
+                IOException refused = assertThrows(IOException.class, response::bodyText);
+                assertTrue(refused.getMessage().contains("Bad chunk size"), refused.getMessage());
+            }
+        }
+    }
+
+    @Test
+    void aLineBreakInThePathOrHostIsRefusedBeforeConnecting() throws Exception {
+        try(FakeProxy proxy = new FakeProxy()) {
+            URL path = new URL("http://" + ONION + "/a\r\nInjected: 1");
+            assertThrows(IOException.class, () -> ProxiedHttp.request("GET", path, Map.of(), null, proxy.proxy(), null, 1000, 1000));
+            //The JDK already refuses a line break in a URL's host; requestHead checks the host it is given too (below)
+            assertThrows(MalformedURLException.class, () -> new URL("http", "a\r\nInjected", 80, "/"));
+            assertEquals(List.of(), proxy.hosts, "no connection was made");
+        }
+        assertThrows(IllegalArgumentException.class, () -> ProxiedHttp.requestHead("GET", new URL("http://a/x\ny"), "a", 80, false, Map.of(), null));
+        assertThrows(IllegalArgumentException.class, () -> ProxiedHttp.requestHead("GET", new URL("http://a/"), "a\rb", 80, false, Map.of(), null));
+    }
+
+    @Test
+    void credentialsAreDroppedOnACrossOriginRedirectAndKeptOnTheSameOrigin() throws Exception {
+        Map<String, String> headers = new java.util.LinkedHashMap<>();
+        headers.put("User-Agent", "Ashigaru-Desktop");
+        headers.put("Authorization", "Bearer secret");
+        headers.put("cookie", "a=b");
+        try(FakeProxy proxy = new FakeProxy("HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 302 Found\r\nLocation: http://" + OTHER + "/asset\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata")) {
+            try(ProxiedHttp.Response response = ProxiedHttp.request("GET", new URL("http://" + ONION + "/start"), headers, null, proxy.proxy(), null, 10_000, 10_000)) {
+                assertEquals("data", response.bodyText());
+            }
+            assertTrue(proxy.requests.get(0).contains("Authorization: Bearer secret"));
+            assertTrue(proxy.requests.get(1).contains("Authorization: Bearer secret"), "same origin keeps them");
+            assertTrue(proxy.requests.get(1).contains("cookie: a=b"));
+            String crossOrigin = proxy.requests.get(2);
+            assertFalse(crossOrigin.toLowerCase().contains("authorization"), crossOrigin);
+            assertFalse(crossOrigin.toLowerCase().contains("cookie"), crossOrigin);
+            assertTrue(crossOrigin.contains("User-Agent: Ashigaru-Desktop"), crossOrigin);
+        }
+        assertFalse(ProxiedHttp.sameOrigin(new URL("http://a/"), new URL("https://a/")));
+        assertFalse(ProxiedHttp.sameOrigin(new URL("http://a/"), new URL("http://a:8080/")));
+        assertTrue(ProxiedHttp.sameOrigin(new URL("http://A/x"), new URL("http://a:80/y")));
+    }
+
+    @Test
+    void moreThanMaxRedirectsThrows() throws Exception {
+        String[] responses = new String[ProxiedHttp.MAX_REDIRECTS + 1];
+        java.util.Arrays.fill(responses, "HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n");
+        try(FakeProxy proxy = new FakeProxy(responses)) {
+            IOException refused = assertThrows(IOException.class, () -> ProxiedHttp.request("GET", new URL("http://" + ONION + "/"), Map.of(), null, proxy.proxy(), null, 10_000, 10_000));
+            assertTrue(refused.getMessage().contains("Too many redirects"), refused.getMessage());
+            assertEquals(ProxiedHttp.MAX_REDIRECTS + 1, proxy.requests.size());
+        }
+    }
 }

@@ -43,7 +43,7 @@ public class LogsController implements Initializable {
     private static final int MAX_LINES = 5000;
     private static final long MAX_BYTES = 2 * 1024 * 1024;
 
-    //Matches the leading date of the logback pattern: %date [%thread] %level %logger.%method(%file:%line) - %msg
+    //Matches the leading date of the logback pattern: %date [%thread] %level %logger - %rmsg
     private static final Pattern ENTRY_START = Pattern.compile("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2},\\d{3} \\[[^]]*] (TRACE|DEBUG|INFO|WARN|ERROR)\\b");
 
     //The swap engine's lines, as SwapService keeps them: HH:mm:ss, two spaces, the level unless INFO, the message

@@ -66,7 +66,7 @@ diff -r squashfs-root/usr build/jpackage/Ashigaru && echo "Reproduced"
 ## Notes
 
 - The `.exe` (Windows) and `.dmg` (macOS) installers embed platform-packager metadata; reproduce those on the matching OS using the same workflow commands
-  shown in `.github/workflows/release.yaml`.
+  shown in `.github/workflows/package-platforms.yaml`, the packaging job `release.yaml` runs with `release: true`.
 - The AppImage build downloads `appimagetool` at build time. Pin its checksum with
   `-PappImageToolSha256=...` (recorded per release) so the tool itself is verified.
 - If a build does not reproduce, double-check the JDK build number first — it is the most common

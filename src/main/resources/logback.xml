@@ -5,9 +5,6 @@
     <conversionRule conversionWord="rmsg" converterClass="com.sparrowwallet.drongo.log.RedactingMessageConverter" />
     <conversionRule conversionWord="rex" converterClass="com.sparrowwallet.drongo.log.RedactingThrowableConverter" />
 
-    <logger name="com.github.sarxos.webcam.Webcam" level="OFF"/>
-    <logger name="com.github.sarxos.webcam.ds.cgt.WebcamOpenTask" level="OFF"/>
-    <logger name="com.github.sarxos.webcam.ds.cgt.WebcamCloseTask" level="OFF"/>
     <logger name="javafx.css" level="ERROR"/>
     <logger name="javafx.scene.focus" level="INFO"/>
     <logger name="sun.net.www.protocol.http.HttpURLConnection" level="INFO" />
@@ -39,13 +36,7 @@
     <logger name="org.eclipse.jetty.client.HttpParser" level="OFF" />
     <logger name="org.eclipse.jetty.http.HttpParser" level="OFF" />
     <logger name="org.eclipse.jetty.util.log" level="OFF" />
-    <logger name="org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler" level="OFF" />
     <logger name="org.bitcoinj.crypto.MnemonicCode" level="OFF" />
-    <logger name="org.springframework.core.KotlinDetector" level="OFF" />
-    <logger name="org.springframework.http.converter.json.Jackson2ObjectMapperBuilder" level="OFF" />
-    <logger name="org.springframework.web.HttpLogging" level="OFF" />
-    <logger name="org.springframework.web.socket.sockjs.client.SockJsClient" level="OFF" />
-    <logger name="org.springframework.web.socket.sockjs.client.DefaultTransportRequest" level="OFF" />
     <logger name="com.sparrowwallet.nightjar.stomp.JavaStompClient" level="ERROR" />
 
     <contextListener class="ch.qos.logback.classic.jul.LevelChangePropagator"/>
@@ -63,13 +54,14 @@
             <totalSizeCap>40MB</totalSizeCap>
         </rollingPolicy>
         <encoder>
-            <pattern>%date [%thread] %level %logger.%method\(%file:%line\) - %rmsg%n%rex</pattern>
+            <pattern>%date [%thread] %level %logger - %rmsg%n%rex</pattern>
         </encoder>
     </appender>
 
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <filter class="com.sparrowwallet.drongo.log.ConsoleEnabledFilter" />
         <encoder>
-            <pattern>%date [%thread] %highlight(%-5level) %cyan(%logger{36}.%method\(%line\)) - %rmsg%n%rex</pattern>
+            <pattern>%date [%thread] %highlight(%-5level) %cyan(%logger{36}) - %rmsg%n%rex</pattern>
         </encoder>
     </appender>
 

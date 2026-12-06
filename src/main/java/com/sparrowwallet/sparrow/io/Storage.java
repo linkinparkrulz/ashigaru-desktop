@@ -12,7 +12,6 @@ import com.sparrowwallet.sparrow.whirlpool.Whirlpool;
 import javafx.concurrent.ScheduledService;
 import javafx.concurrent.Service;
 import javafx.concurrent.Task;
-import org.apache.commons.lang3.concurrent.BasicThreadFactory;
 import org.controlsfx.tools.Platform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,11 +24,9 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateEncodingException;
-import java.text.DateFormat;
-import java.text.SimpleDateFormat;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,7 +34,8 @@ public class Storage {
     private static final Logger log = LoggerFactory.getLogger(Storage.class);
     public static final ECKey NO_PASSWORD_KEY = ECKey.fromPublicOnly(ECKey.fromPrivate(Utils.hexToBytes("885e5a09708a167ea356a252387aa7c4893d138d632e296df8fbf5c12798bd28")));
 
-    private static final DateFormat BACKUP_DATE_FORMAT = new SimpleDateFormat("yyyyMMddHHmmss");
+    //Immutable and thread-safe, unlike the SimpleDateFormat it replaces; same pattern, ASCII digits, the system time zone at each use
+    private static final DateTimeFormatter BACKUP_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss", Locale.ROOT);
     private static final Pattern DATE_PATTERN = Pattern.compile(".+-([0-9]{14}?).*");
 
     public static final String SPARROW_DIR = ".ashigaru";
@@ -239,9 +237,8 @@ public class Storage {
     private void backupWallet(String prefix) throws IOException {
         File backupDir = getWalletsBackupDir();
 
-        Date backupDate = new Date();
         String walletName = persistence.getWalletName(walletFile, null);
-        String dateSuffix = "-" + BACKUP_DATE_FORMAT.format(backupDate);
+        String dateSuffix = "-" + BACKUP_DATE_FORMAT.format(LocalDateTime.now());
         String backupName = walletName + dateSuffix + walletFile.getName().substring(walletName.length());
 
         if(prefix != null) {
@@ -272,17 +269,6 @@ public class Storage {
 
     public void deleteBackups() {
         deleteBackups(null);
-    }
-
-    private boolean hasStartedSince(File lastBackup) {
-        try {
-            Date date = BACKUP_DATE_FORMAT.parse(getBackupDate(lastBackup.getName()));
-            ProcessHandle.Info processInfo = ProcessHandle.current().info();
-            return (processInfo.startInstant().isPresent() && processInfo.startInstant().get().isAfter(date.toInstant()));
-        } catch(Exception e) {
-            log.error("Error parsing date for backup file " + lastBackup.getName(), e);
-            return false;
-        }
     }
 
     private void deleteBackups(String prefix) {
@@ -357,8 +343,9 @@ public class Storage {
             existingFile = null;
             throw e;
         } finally {
-            if(existingFile != null) {
-                existingFile.delete();
+            if(existingFile != null && !existingFile.getAbsoluteFile().equals(walletFile.getAbsoluteFile())) {
+                //The old file holds the same wallet, encrypted or not: overwrite it rather than just unlink it
+                IOUtils.secureDelete(existingFile);
             }
         }
     }
@@ -530,14 +517,64 @@ public class Storage {
     }
 
     public static void saveCertificate(String host, Certificate cert) {
-        try(FileWriter writer = new FileWriter(new File(getCertsDir(), host))) {
+        saveCertificate(getCertsDir(), host, cert);
+    }
+
+    /**
+     * The host name comes from server settings or a server's reply, so the file it names must sit directly in the
+     * certificates directory, and only the owner may read or replace a certificate the app then trusts.
+     */
+    static boolean saveCertificate(File certsDir, String host, Certificate cert) {
+        if(host == null || host.isEmpty()) {
+            log.error("Not saving a certificate without a host name");
+            return false;
+        }
+
+        File certFile = new File(certsDir, host);
+        Path dirPath = certsDir.toPath().toAbsolutePath().normalize();
+        if(!isContainedIn(certsDir, certFile) || !dirPath.equals(certFile.toPath().toAbsolutePath().normalize().getParent())) {
+            log.error("Not saving a certificate whose host name resolves outside " + certsDir.getAbsolutePath());
+            return false;
+        }
+
+        try {
+            if(Files.isSymbolicLink(certFile.toPath())) {
+                Files.delete(certFile.toPath());
+            }
+            if(certFile.exists()) {
+                setOwnerOnly(certFile);
+            } else if(!createOwnerOnlyFile(certFile) && !certFile.exists()) {
+                log.error("Could not create certificate file for " + host);
+                return false;
+            }
+        } catch(IOException e) {
+            log.error("Error preparing certificate file", e);
+            return false;
+        }
+
+        try(FileWriter writer = new FileWriter(certFile)) {
             writer.write("-----BEGIN CERTIFICATE-----\n");
             writer.write(Base64.getEncoder().encodeToString(cert.getEncoded()).replaceAll("(.{64})", "$1\n"));
             writer.write("\n-----END CERTIFICATE-----\n");
+            return true;
         } catch(CertificateEncodingException e) {
             log.error("Error encoding PEM certificate", e);
         } catch(IOException e) {
             log.error("Error writing PEM certificate", e);
+        }
+
+        return false;
+    }
+
+    private static void setOwnerOnly(File file) throws IOException {
+        if(Platform.getCurrent() == Platform.WINDOWS) {
+            return;
+        }
+
+        try {
+            Files.setPosixFilePermissions(file.toPath(), getFileOwnerOnlyPosixFilePermissions());
+        } catch(UnsupportedOperationException e) {
+            //Not a POSIX file system
         }
     }
 
@@ -670,8 +707,6 @@ public class Storage {
         private final Storage storage;
         private final SecureString password;
 
-        private static Executor singleThreadedExecutor;
-
         public LoadWalletService(Storage storage) {
             this.storage = storage;
             this.password = null;
@@ -689,8 +724,12 @@ public class Storage {
                     WalletAndKey walletAndKey;
 
                     if(password != null) {
-                        walletAndKey = storage.loadEncryptedWallet(password);
-                        password.clear();
+                        try {
+                            walletAndKey = storage.loadEncryptedWallet(password);
+                        } finally {
+                            //Clear on a wrong password or a failed load too, not only on success
+                            password.clear();
+                        }
                     } else {
                         walletAndKey = storage.loadUnencryptedWallet();
                     }
@@ -698,15 +737,6 @@ public class Storage {
                     return walletAndKey;
                 }
             };
-        }
-
-        public static Executor getSingleThreadedExecutor() {
-            if(singleThreadedExecutor == null) {
-                BasicThreadFactory factory = new BasicThreadFactory.Builder().namingPattern("LoadWalletService-single").daemon(true).priority(Thread.MIN_PRIORITY).build();
-                singleThreadedExecutor = Executors.newSingleThreadScheduledExecutor(factory);
-            }
-
-            return singleThreadedExecutor;
         }
     }
 

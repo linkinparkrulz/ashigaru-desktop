@@ -19,10 +19,19 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
-import static com.sparrowwallet.sparrow.AppServices.ENUMERATE_HW_PERIOD_SECS;
 import static com.sparrowwallet.sparrow.net.PagedBatchRequestBuilder.DEFAULT_PAGE_SIZE;
 import static com.sparrowwallet.sparrow.net.TcpTransport.DEFAULT_MAX_TIMEOUT;
 import static com.sparrowwallet.sparrow.wallet.WalletUtxosEntry.DUST_ATTACK_THRESHOLD_SATS;
@@ -77,14 +86,10 @@ public class Config {
     private List<File> recentWalletFiles;
     private Integer keyDerivationPeriod;
     private long dustAttackThreshold = DUST_ATTACK_THRESHOLD_SATS;
-    private File hwi;
-    private int enumerateHwPeriod = ENUMERATE_HW_PERIOD_SECS;
     private QRDensity qrDensity;
-    private Boolean hdCapture;
-    private boolean mirrorCapture = true;
-    private boolean useZbar = true;
-    private String webcamDevice;
-    private String webcamDeviceId;
+    //Removed with the hardware-wallet and webcam code: hwi, enumerateHwPeriod, hdCapture, mirrorCapture, useZbar, webcamDevice,
+    //webcamDeviceId. Gson skips JSON keys that have no field, so an existing config file with them still loads (ConfigLegacyKeysTest);
+    //they are left out of the file on the next write.
     private ServerType serverType;
     private Server publicElectrumServer;
     private List<Server> discoveredServers;
@@ -109,12 +114,39 @@ public class Config {
     private boolean usePayNym;
     private boolean sameAppMixing;
     private boolean mempoolFullRbf;
+    //The main window's place and size when it was last closed (its size while not maximized), and whether it was maximized
+    private Double appX;
+    private Double appY;
     private Double appWidth;
     private Double appHeight;
+    //Set on the JavaFX thread, read when the config is written on the flush thread
+    private volatile boolean appMaximized;
 
     private static Config INSTANCE;
 
-    private static Gson getGson() {
+    //One Gson: adapters are stateless, and building it on every load or flush was wasted work
+    private static final Gson GSON = createGson();
+    private static final long FLUSH_DELAY_MS = 100;
+    //Transient: these are runtime flags, not settings. If they are written to the file, a saved
+    //flushScheduled=true stops scheduleFlush from ever arming another write.
+    private transient AtomicBoolean configDirty = new AtomicBoolean();
+    private transient AtomicBoolean flushScheduled = new AtomicBoolean();
+    private static final ScheduledExecutorService CONFIG_FLUSH_EXECUTOR = Executors.newSingleThreadScheduledExecutor(thread -> {
+        Thread flushThread = new Thread(thread, "config-flush");
+        flushThread.setDaemon(true);
+        return flushThread;
+    });
+
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Config config = INSTANCE;
+            if(config != null) {
+                config.writeRemainingConfig();
+            }
+        }, "config-flush-shutdown"));
+    }
+
+    private static Gson createGson() {
         GsonBuilder gsonBuilder = new GsonBuilder();
         gsonBuilder.registerTypeAdapter(File.class, new FileSerializer());
         gsonBuilder.registerTypeAdapter(File.class, new FileDeserializer());
@@ -130,24 +162,74 @@ public class Config {
 
     private static Config load() {
         File configFile = getConfigFile();
-        if(configFile.exists()) {
-            try {
-                Reader reader = new FileReader(configFile);
-                Config config = getGson().fromJson(reader, Config.class);
-                reader.close();
+        if(!configFile.exists()) {
+            return new Config();
+        }
 
+        try {
+            byte[] bytes = Files.readAllBytes(configFile.toPath());
+            try {
+                Config config = GSON.fromJson(decodeStrict(bytes, StandardCharsets.UTF_8), Config.class);
                 if(config != null) {
+                    config.resetFlushState();
                     return config;
                 }
-            } catch(Exception e) {
-                log.error("Error opening " + configFile.getAbsolutePath(), e);
-                //Keep the unreadable file rather than letting the next flush overwrite it - it is the
-                //only copy of the user's settings, and a truncated one can still be read by hand
-                preserveCorruptConfig(configFile);
+            } catch(CharacterCodingException e) {
+                Config config = GSON.fromJson(decodeStrict(bytes, legacyCharset()), Config.class);
+                if(config != null) {
+                    //A legacy encoding: rewrite as UTF-8 on the next flush, including the one we schedule now
+                    config.resetFlushState();
+                    config.configDirty.set(true);
+                    config.scheduleFlush();
+                    return config;
+                }
             }
+            //Keep the unreadable file rather than letting the next flush overwrite it - it is the
+            //only copy of the user's settings, and a truncated one can still be read by hand
+            log.error("Error opening " + configFile.getAbsolutePath() + ": could not parse");
+            preserveCorruptConfig(configFile);
+        } catch(Exception e) {
+            log.error("Error opening " + configFile.getAbsolutePath(), e);
+            preserveCorruptConfig(configFile);
         }
 
         return new Config();
+    }
+
+    /** Strict decode: malformed or unmappable input fails, it is not replaced */
+    static String decodeStrict(byte[] bytes, Charset charset) throws CharacterCodingException {
+        CharsetDecoder decoder = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        return decoder.decode(ByteBuffer.wrap(bytes)).toString();
+    }
+
+    /**
+     * The charset a pre-UTF-8 config was written in: windows-1252 on Windows, otherwise the platform
+     * default, except when that default is already UTF-8, in which case windows-1252 (an older Windows
+     * config is what a strict UTF-8 decode would have just rejected).
+     */
+    static Charset legacyCharset() {
+        if(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            return Charset.forName("windows-1252");
+        }
+        Charset platform = Charset.defaultCharset();
+        return platform.equals(StandardCharsets.UTF_8) ? Charset.forName("windows-1252") : platform;
+    }
+
+    /** For tests that need to load a fresh config from a temp home */
+    static synchronized void resetInstance() {
+        INSTANCE = null;
+    }
+
+    /**
+     * Drop any deserialized flush flags (including from a file written before these fields were
+     * transient) and start from a clean, unscheduled state. Called after every successful load;
+     * do not rely only on Gson skipping transient fields.
+     */
+    void resetFlushState() {
+        configDirty = new AtomicBoolean(false);
+        flushScheduled = new AtomicBoolean(false);
     }
 
     private static void preserveCorruptConfig(File configFile) {
@@ -499,69 +581,12 @@ public class Config {
         return dustAttackThreshold;
     }
 
-    public File getHwi() {
-        return hwi;
-    }
-
-    public void setHwi(File hwi) {
-        this.hwi = hwi;
-        flush();
-    }
-
-    public int getEnumerateHwPeriod() {
-        return enumerateHwPeriod;
-    }
-
     public QRDensity getQrDensity() {
         return qrDensity == null ? QRDensity.NORMAL : qrDensity;
     }
 
     public void setQrDensity(QRDensity qrDensity) {
         this.qrDensity = qrDensity;
-        flush();
-    }
-
-    public Boolean getHdCapture() {
-        return hdCapture;
-    }
-
-    public Boolean isHdCapture() {
-        return hdCapture != null && hdCapture;
-    }
-
-    public void setHdCapture(Boolean hdCapture) {
-        this.hdCapture = hdCapture;
-        flush();
-    }
-
-    public boolean isUseZbar() {
-        return useZbar;
-    }
-
-    public boolean isMirrorCapture() {
-        return mirrorCapture;
-    }
-
-    public void setMirrorCapture(boolean mirrorCapture) {
-        this.mirrorCapture = mirrorCapture;
-        flush();
-    }
-
-    public String getWebcamDevice() {
-        return webcamDevice;
-    }
-
-    public void setWebcamDevice(String webcamDevice) {
-        this.webcamDevice = webcamDevice;
-        flush();
-    }
-
-    public String getWebcamDeviceId() {
-        return webcamDeviceId;
-    }
-
-    public void setWebcamDeviceId(String webcamDeviceId) {
-        this.webcamDeviceId = webcamDeviceId;
         flush();
     }
 
@@ -605,15 +630,6 @@ public class Config {
     public void setPublicElectrumServer(Server publicElectrumServer) {
         this.publicElectrumServer = publicElectrumServer;
         flush();
-    }
-
-    public void changePublicServer() {
-        List<Server> allServers = new ArrayList<>(PublicElectrumServer.getServers().stream().map(PublicElectrumServer::getServer).collect(Collectors.toList()));
-        allServers.addAll(getDiscoveredServers());
-        List<Server> otherServers = allServers.stream().filter(server -> !server.equals(getPublicElectrumServer())).collect(Collectors.toList());
-        if(!otherServers.isEmpty()) {
-            setPublicElectrumServer(otherServers.get(new Random().nextInt(otherServers.size())));
-        }
     }
 
     public List<Server> getDiscoveredServers() {
@@ -910,24 +926,88 @@ public class Config {
         flush();
     }
 
+    public Double getAppX() {
+        return appX;
+    }
+
+    public Double getAppY() {
+        return appY;
+    }
+
+    /**
+     * The main window's place and size, set together so they are written as one. A window that was never shown reports
+     * NaN for all four, and JSON has no NaN: such bounds are ignored, keeping the last real ones.
+     */
+    public void setAppBounds(double x, double y, double width, double height) {
+        if(!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(width) || !Double.isFinite(height)) {
+            return;
+        }
+        this.appX = x;
+        this.appY = y;
+        this.appWidth = width;
+        this.appHeight = height;
+        flush();
+    }
+
+    public boolean isAppMaximized() {
+        return appMaximized;
+    }
+
+    public void setAppMaximized(boolean appMaximized) {
+        this.appMaximized = appMaximized;
+        flush();
+    }
+
+    /** Marks the in-memory config dirty and coalesces a write onto a short delay, so a burst of setters is one file write */
+    private void flush() {
+        configDirty.set(true);
+        scheduleFlush();
+    }
+
+    private void scheduleFlush() {
+        if(flushScheduled.compareAndSet(false, true)) {
+            CONFIG_FLUSH_EXECUTOR.schedule(this::writeConfigIfDirty, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private synchronized void writeConfigIfDirty() {
+        flushScheduled.set(false);
+        if(!configDirty.getAndSet(false)) {
+            return;
+        }
+        try {
+            writeConfig();
+        } finally {
+            if(configDirty.get()) {
+                scheduleFlush();
+            }
+        }
+    }
+
+    /** On exit, keep writing until a write starts with no further setters, so a delayed flush is not lost */
+    synchronized void writeRemainingConfig() {
+        flushScheduled.set(false);
+        while(configDirty.getAndSet(false)) {
+            writeConfig();
+        }
+    }
+
     /**
      * Writes the config by building it alongside the real file and moving it into place, so that a
      * crash or a second process writing at the same time leaves either the whole previous file or
      * the whole new one. Writing directly truncates the file before the first byte is written, which
      * is how a half-written config that no longer parses comes about.
      */
-    private synchronized void flush() {
-        Gson gson = getGson();
+    private void writeConfig() {
+        File configFile = getConfigFile();
+        File tempFile = new File(configFile.getParentFile(), CONFIG_TEMP_FILENAME);
         try {
-            File configFile = getConfigFile();
-            File tempFile = new File(configFile.getParentFile(), CONFIG_TEMP_FILENAME);
-
             //createOwnerOnlyFile fails if the path already exists, so clear anything a previous run left
             Files.deleteIfExists(tempFile.toPath());
             Storage.createOwnerOnlyFile(tempFile);
 
-            try(Writer writer = new FileWriter(tempFile)) {
-                gson.toJson(this, writer);
+            try(Writer writer = new OutputStreamWriter(new FileOutputStream(tempFile), StandardCharsets.UTF_8)) {
+                GSON.toJson(this, writer);
                 writer.flush();
             }
 
@@ -937,8 +1017,17 @@ public class Config {
                 //Not every filesystem can do this; a plain replace is still better than truncating in place
                 Files.move(tempFile.toPath(), configFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (IOException e) {
-            //Ignore
+        } catch(IOException e) {
+            log.error("Error writing " + configFile.getAbsolutePath(), e);
+        } catch(RuntimeException e) {
+            //A value Gson cannot write (such as NaN). The previous file is untouched; drop the partial temp file and
+            //keep going, so neither the flush thread nor the shutdown hook dies on it
+            log.error("Error writing " + configFile.getAbsolutePath(), e);
+            try {
+                Files.deleteIfExists(tempFile.toPath());
+            } catch(IOException ignored) {
+                //Cleared before the next write anyway
+            }
         }
     }
 

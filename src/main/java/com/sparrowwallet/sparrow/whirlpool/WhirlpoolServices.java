@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import java.net.SocketTimeoutException;
 import java.util.*;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static com.sparrowwallet.sparrow.AppServices.getTorProxy;
@@ -98,6 +99,12 @@ public class WhirlpoolServices {
         }
         if (wallet.getMasterMixConfig().getMixOnStartup() != Boolean.FALSE) {
             HostAndPort torProxy = getTorProxy();
+            if (torProxy == null) {
+                //Whirlpool is only reached at its onion address: no Tor, no start (and never the clearnet coordinator). A later connection event retries.
+                log.warn("Whirlpool not started: " + Whirlpool.TorRequiredHttpClientService.NO_TOR);
+                EventManager.get().post(new StatusEvent("Whirlpool not started: Tor is not running"));
+                return;
+            }
             if (!Objects.equals(whirlpool.getTorProxy(), torProxy)) {
                 whirlpool.setTorProxy(getTorProxy());
             }
@@ -219,12 +226,6 @@ public class WhirlpoolServices {
                 && StandardAccount.isMixableAccount(wallet.getStandardAccountType());
     }
 
-    public static boolean canWatchPostmix(Wallet wallet) {
-        return Whirlpool.WHIRLPOOL_NETWORKS.contains(Network.get())
-                && wallet.getScriptType() != ScriptType.P2TR    //Taproot not yet supported
-                && wallet.getKeystores().size() == 1;
-    }
-
     public static List<Wallet> prepareWhirlpoolWallet(Wallet decryptedWallet, String walletId, Storage storage) {
         Whirlpool whirlpool = AppServices.getWhirlpoolServices().getWhirlpool(walletId);
         whirlpool.setScode(decryptedWallet.getMasterMixConfig().getScode());
@@ -311,35 +312,7 @@ public class WhirlpoolServices {
      * UI), so wallet deletion needs to call this directly instead of relying on walletTabsClosed.
      */
     public void closeWallet(String walletId) {
-        Platform.runLater(() -> {
-            Whirlpool whirlpool = whirlpoolMap.remove(walletId);
-            if (whirlpool != null) {
-                if (whirlpool.isStarted()) {
-                    Whirlpool.ShutdownService shutdownService = new Whirlpool.ShutdownService(whirlpool);
-                    shutdownService.setOnSucceeded(workerStateEvent -> {
-                        WhirlpoolEventService.getInstance().unregister(whirlpool);
-                    });
-                    shutdownService.setOnFailed(workerStateEvent -> {
-                        log.error("Failed to shutdown whirlpool", workerStateEvent.getSource().getException());
-                        WhirlpoolEventService.getInstance().unregister(whirlpool);
-                    });
-                    shutdownService.start();
-                } else {
-                    //Ensure http clients are shutdown
-                    whirlpool.shutdown();
-                    WhirlpoolEventService.getInstance().unregister(whirlpool);
-                }
-            }
-
-            Whirlpool mixToWhirlpool = getWhirlpoolForMixToWallet(walletId);
-            if (mixToWhirlpool != null && !walletId.equals(mixToWhirlpool.getWalletId())) {
-                mixToWhirlpool.setMixToWallet(null, null);
-                if (mixToWhirlpool.isStarted()) {
-                    //Will automatically restart
-                    stopWhirlpool(mixToWhirlpool, false);
-                }
-            }
-        });
+        Platform.runLater(() -> teardownWhirlpool(walletId, walletId::equals));
     }
 
     @Subscribe
@@ -347,46 +320,55 @@ public class WhirlpoolServices {
         Platform.runLater(() -> {
             for (WalletTabData walletTabData : event.getClosedWalletTabData()) {
                 String walletId = walletTabData.getStorage().getWalletId(walletTabData.getWallet());
-                Whirlpool whirlpool = whirlpoolMap.remove(walletId);
-                if (whirlpool != null) {
-                    if (whirlpool.isStarted()) {
-                        Whirlpool.ShutdownService shutdownService = new Whirlpool.ShutdownService(whirlpool);
-                        shutdownService.setOnSucceeded(workerStateEvent -> {
-                            WhirlpoolEventService.getInstance().unregister(whirlpool);
-                        });
-                        shutdownService.setOnFailed(workerStateEvent -> {
-                            log.error("Failed to shutdown whirlpool", workerStateEvent.getSource().getException());
-                            WhirlpoolEventService.getInstance().unregister(whirlpool);
-                        });
-                        shutdownService.start();
-                    } else {
-                        //Ensure http clients are shutdown
-                        whirlpool.shutdown();
-                        WhirlpoolEventService.getInstance().unregister(whirlpool);
-                    }
-                }
-
-                Whirlpool mixToWhirlpool = getWhirlpoolForMixToWallet(walletId);
-                if (mixToWhirlpool != null && event.getClosedWalletTabData().stream().noneMatch(walletTabData1 -> walletTabData1.getWalletForm().getWalletId().equals(mixToWhirlpool.getWalletId()))) {
-                    mixToWhirlpool.setMixToWallet(null, null);
-                    if (mixToWhirlpool.isStarted()) {
-                        //Will automatically restart
-                        stopWhirlpool(mixToWhirlpool, false);
-                    }
-                }
+                teardownWhirlpool(walletId, mixToWalletId -> event.getClosedWalletTabData().stream()
+                        .anyMatch(closedTabData -> closedTabData.getWalletForm().getWalletId().equals(mixToWalletId)));
             }
         });
     }
 
-    @Subscribe
-    public void walletHistoryChanged(WalletHistoryChangedEvent event) {
-        Platform.runLater(() -> {
-            Whirlpool whirlpool = getWhirlpool(event.getWallet());
-            if (whirlpool != null) {
-                whirlpool.refreshUtxos();
+    /**
+     * The teardown shared by closeWallet and walletTabsClosed, on the FX thread: stops and removes the closed wallet's Whirlpool engine,
+     * unregisters it and clears its seed, then clears the Mix To link of a wallet that mixes into the closed one, unless that wallet is
+     * closing too ({@code closing} is asked about the mixing wallet's id only when there is one).
+     */
+    private void teardownWhirlpool(String walletId, Predicate<String> closing) {
+        Whirlpool whirlpool = whirlpoolMap.remove(walletId);
+        if (whirlpool != null) {
+            if (whirlpool.isStarted()) {
+                Whirlpool.ShutdownService shutdownService = new Whirlpool.ShutdownService(whirlpool);
+                shutdownService.setOnSucceeded(workerStateEvent -> {
+                    WhirlpoolEventService.getInstance().unregister(whirlpool);
+                    //The wallet is closed: its seed has no reason to stay in memory
+                    whirlpool.clearHDWallet();
+                });
+                shutdownService.setOnFailed(workerStateEvent -> {
+                    log.error("Failed to shutdown whirlpool", workerStateEvent.getSource().getException());
+                    WhirlpoolEventService.getInstance().unregister(whirlpool);
+                    //The wallet is closed: its seed has no reason to stay in memory
+                    whirlpool.clearHDWallet();
+                });
+                shutdownService.start();
+            } else {
+                //Ensure http clients are shutdown
+                whirlpool.shutdown();
+                WhirlpoolEventService.getInstance().unregister(whirlpool);
+                //The wallet is closed: its seed has no reason to stay in memory
+                whirlpool.clearHDWallet();
             }
-        });
+        }
+
+        Whirlpool mixToWhirlpool = getWhirlpoolForMixToWallet(walletId);
+        if (mixToWhirlpool != null && !closing.test(mixToWhirlpool.getWalletId())) {
+            mixToWhirlpool.setMixToWallet(null, null);
+            if (mixToWhirlpool.isStarted()) {
+                //Will automatically restart
+                stopWhirlpool(mixToWhirlpool, false);
+            }
+        }
     }
+
+    //No WalletHistoryChangedEvent handler here: SparrowDataSource already refreshes the Whirlpool wallet for its own accounts,
+    //off the FX thread; refreshing here as well ran the same fetchWalletResponse() a second time, on the FX thread
 
     @Subscribe
     public void whirlpoolIndexHighFrequency(WhirlpoolIndexHighFrequencyEvent event) {

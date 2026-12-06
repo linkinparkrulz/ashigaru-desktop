@@ -59,6 +59,16 @@ public class WhirlpoolView extends HBox {
     private long lastFrameNanos;
     private boolean timerRunning;
     private final javafx.beans.value.ChangeListener<Boolean> windowShowingListener = (obs, was, is) -> updateAnimationState();
+    //Follows the window of the scene the view is in: added when the view joins a scene, removed when it leaves it
+    private final javafx.beans.value.ChangeListener<javafx.stage.Window> windowListener = (wObs, oldWin, newWin) -> {
+        if(oldWin != null) {
+            oldWin.showingProperty().removeListener(windowShowingListener);
+        }
+        if(newWin != null) {
+            newWin.showingProperty().addListener(windowShowingListener);
+        }
+        updateAnimationState();
+    };
     private final AnimationTimer timer = new AnimationTimer() {
         @Override
         public void handle(long now) {
@@ -95,16 +105,13 @@ public class WhirlpoolView extends HBox {
             if(oldScene != null && oldScene.getWindow() != null) {
                 oldScene.getWindow().showingProperty().removeListener(windowShowingListener);
             }
+            //The scene left behind stops telling this view about its window: before, each scene the view had been in kept its listener (and
+            //the view) for good
+            if(oldScene != null) {
+                oldScene.windowProperty().removeListener(windowListener);
+            }
             if(newScene != null) {
-                newScene.windowProperty().addListener((wObs, oldWin, newWin) -> {
-                    if(oldWin != null) {
-                        oldWin.showingProperty().removeListener(windowShowingListener);
-                    }
-                    if(newWin != null) {
-                        newWin.showingProperty().addListener(windowShowingListener);
-                    }
-                    updateAnimationState();
-                });
+                newScene.windowProperty().addListener(windowListener);
                 if(newScene.getWindow() != null) {
                     newScene.getWindow().showingProperty().addListener(windowShowingListener);
                 }

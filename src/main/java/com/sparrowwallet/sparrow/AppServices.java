@@ -4,7 +4,6 @@ import com.google.common.eventbus.Subscribe;
 import com.google.common.net.HostAndPort;
 import com.sparrowwallet.drongo.Network;
 import com.sparrowwallet.drongo.SecureString;
-import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.bip47.PaymentCode;
 import com.sparrowwallet.drongo.crypto.ECKey;
 import com.sparrowwallet.drongo.crypto.EncryptionType;
@@ -33,7 +32,6 @@ import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import javafx.concurrent.ScheduledService;
-import javafx.concurrent.Service;
 import javafx.concurrent.Task;
 import javafx.concurrent.Worker;
 import javafx.fxml.FXMLLoader;
@@ -75,9 +73,7 @@ public class AppServices {
     private static final Logger log = LoggerFactory.getLogger(AppServices.class);
 
     private static final int SERVER_PING_PERIOD_SECS = 60;
-    private static final int PUBLIC_SERVER_RETRY_PERIOD_SECS = 3;
-    private static final int PRIVATE_SERVER_RETRY_PERIOD_SECS = 15;
-    public static final int ENUMERATE_HW_PERIOD_SECS = 30;
+    private static final int SERVER_RETRY_PERIOD_SECS = 15;
     private static final int RATES_PERIOD_SECS = 5 * 60;
     private static final int VERSION_CHECK_PERIOD_HOURS = 24;
     private static final int CONNECTION_DELAY_SECS = 2;
@@ -133,13 +129,9 @@ public class AppServices {
 
     private static CurrencyRate fiatCurrencyExchangeRate;
 
-    private static List<Device> devices;
-
     private static final List<File> argFiles = new ArrayList<>();
 
     private static final List<URI> argUris = new ArrayList<>();
-
-    private static final Map<Address, BitcoinURI> payjoinURIs = new HashMap<>();
 
     private final ChangeListener<Boolean> onlineServicesListener = new ChangeListener<>() {
         @Override
@@ -413,6 +405,14 @@ public class AppServices {
                         Platform.runLater(() -> restartService(connectionService));
                         return;
                     }
+                } else if(tlsServerException.getCause().getCause() instanceof UnknownCertificateException unknownException) {
+                    //A clearnet server with a certificate no authority vouches for (usually a private server's self-signed one): trust it only once approved
+                    Optional<ButtonType> optButton = AppServices.showErrorDialog("Unrecognised Server Certificate", unknownException.approvalMessage(tlsServerException.getServer().getHost()), ButtonType.NO, ButtonType.YES);
+                    if(optButton.isPresent() && optButton.get() == ButtonType.YES) {
+                        Storage.saveCertificate(tlsServerException.getServer().getHost(), unknownException.getCertificate());
+                        Platform.runLater(() -> restartService(connectionService));
+                        return;
+                    }
                 }
             }
 
@@ -425,12 +425,8 @@ public class AppServices {
             onlineProperty.setValue(false);
             onlineProperty.addListener(onlineServicesListener);
 
-            if(Config.get().getServerType() == ServerType.PUBLIC_ELECTRUM_SERVER) {
-                Config.get().changePublicServer();
-                connectionService.setPeriod(Duration.seconds(PUBLIC_SERVER_RETRY_PERIOD_SECS));
-            } else {
-                connectionService.setPeriod(Duration.seconds(PRIVATE_SERVER_RETRY_PERIOD_SECS));
-            }
+            //Never silently switch to a different operator when the chosen public Dojo fails to connect
+            connectionService.setPeriod(Duration.seconds(SERVER_RETRY_PERIOD_SECS));
 
             log.debug("Connection failed", failEvent.getSource().getException());
             EventManager.get().post(new ConnectionFailedEvent(failEvent.getSource().getException()));
@@ -793,25 +789,6 @@ public class AppServices {
         return fiatCurrencyExchangeRate;
     }
 
-    public static List<Device> getDevices() {
-        return devices == null ? new ArrayList<>() : devices;
-    }
-
-    public static BitcoinURI getPayjoinURI(Address address) {
-        return payjoinURIs.get(address);
-    }
-
-    public static void addPayjoinURI(BitcoinURI bitcoinURI) {
-        if(bitcoinURI.getPayjoinUrl() == null) {
-            throw new IllegalArgumentException("Not a payjoin URI");
-        }
-        payjoinURIs.put(bitcoinURI.getAddress(), bitcoinURI);
-    }
-
-    public static void clearPayjoinURI(Address address) {
-        payjoinURIs.remove(address);
-    }
-
     public static void clearTransactionHistoryCache(Wallet wallet) {
         ElectrumServer.clearRetrievedScriptHashes(wallet);
 
@@ -1126,25 +1103,6 @@ public class AppServices {
         }
     }
 
-    public static void openFileUriArgumentsAfterWalletLoading(Window window) {
-        if(!argFiles.isEmpty() || !argUris.isEmpty()) {
-            Service<Void> service = new Service<>() {
-                @Override
-                protected Task<Void> createTask() {
-                    return new Task<>() {
-                        @Override
-                        protected Void call() {
-                            Platform.runLater(() -> openFileUriArguments(window));
-                            return null;
-                        }
-                    };
-                }
-            };
-            service.setExecutor(Storage.LoadWalletService.getSingleThreadedExecutor());
-            service.start();
-        }
-    }
-
     public static void openFileUriArguments(Window window) {
         openFiles(argFiles, window);
         argFiles.clear();
@@ -1230,13 +1188,13 @@ public class AppServices {
             Wallet wallet = selectWallet(List.of(PolicyType.SINGLE), scriptTypes, false, true, "login to " + auth47.getCallback().getHost(), true);
 
             if(wallet != null) {
-                try {
-                    auth47.sendResponse(wallet);
-                    EventManager.get().post(new StatusEvent("Successfully authenticated to " + auth47.getCallback().getHost()));
-                } catch(Exception e) {
-                    log.error("Could not authenticate the auth47 URI", e);
-                    showErrorDialog("Not authenticated", "Could not log in to " + auth47.getCallback().getHost() + ". See Tools → Logs for the details.");
-                }
+                //Signing and the request through Tor (up to a minute) happen off the JavaFX thread; the result is shown back on it
+                sendLoginInBackground("Auth47", () -> auth47.sendResponse(wallet), null,
+                        () -> EventManager.get().post(new StatusEvent("Successfully authenticated to " + auth47.getCallback().getHost())),
+                        e -> {
+                            log.error("Could not authenticate the auth47 URI", e);
+                            showErrorDialog("Not authenticated", "Could not log in to " + auth47.getCallback().getHost() + ". See Tools → Logs for the details.");
+                        });
             }
         } catch(Exception e) {
             log.error("Not a valid auth47 URI", e);
@@ -1263,17 +1221,26 @@ public class AppServices {
                             EventManager.get().post(new StorageEvent(storage.getWalletId(wallet), TimedEvent.Action.END, "Done"));
                             ECKey encryptionFullKey = keyDerivationService.getValue();
                             Key key = new Key(encryptionFullKey.getPrivKeyBytes(), storage.getKeyDeriver().getSalt(), EncryptionType.Deriver.ARGON2);
-                            copy.decrypt(key);
                             try {
-                                lnurlAuth.sendResponse(copy);
-                                EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain()));
+                                copy.decrypt(key);
                             } catch(Exception e) {
-                                showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage());
-                            } finally {
+                                copy.clearPrivate();
                                 key.clear();
                                 encryptionFullKey.clear();
                                 password.get().clear();
+                                showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage());
+                                return;
                             }
+                            //The request goes through Tor off the JavaFX thread; the keys are cleared once it is done, whatever the outcome
+                            sendLoginInBackground("LNURL-auth", () -> lnurlAuth.sendResponse(copy), () -> {
+                                        //The decrypted copy holds the seed: wipe it along with the keys
+                                        copy.clearPrivate();
+                                        key.clear();
+                                        encryptionFullKey.clear();
+                                        password.get().clear();
+                                    },
+                                    () -> EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain())),
+                                    e -> showErrorDialog("Error authenticating", "Failed to authenticate.\n\n" + e.getMessage()));
                         });
                         keyDerivationService.setOnFailed(workerStateEvent -> {
                             EventManager.get().post(new StorageEvent(storage.getWalletId(wallet), TimedEvent.Action.END, "Failed"));
@@ -1290,22 +1257,56 @@ public class AppServices {
                         keyDerivationService.start();
                     }
                 } else {
-                    try {
-                        lnurlAuth.sendResponse(wallet);
-                        EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain()));
-                    } catch(LnurlAuth.LnurlAuthException e) {
-                        log.warn("Could not authenticate with LNURL-auth", e);
-                        showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
-                    } catch(Exception e) {
-                        log.error("Failed to authenticate using LNURL-auth", e);
-                        showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
-                    }
+                    sendLoginInBackground("LNURL-auth", () -> lnurlAuth.sendResponse(wallet), null,
+                            () -> EventManager.get().post(new StatusEvent("Successfully authenticated to " + lnurlAuth.getDomain())),
+                            e -> {
+                                if(e instanceof LnurlAuth.LnurlAuthException) {
+                                    log.warn("Could not authenticate with LNURL-auth", e);
+                                } else {
+                                    log.error("Failed to authenticate using LNURL-auth", e);
+                                }
+                                showErrorDialog("Not authenticated", "Could not log in to " + lnurlAuth.getDomain() + ". See Tools → Logs for the details.");
+                            });
                 }
             }
         } catch(Exception e) {
             log.error("Not a valid LNURL-auth URI", e);
             showErrorDialog("Login link not recognised", "That link is not a valid LNURL-auth URI.");
         }
+    }
+
+    /** A login's signing and request, which may wait on Tor for up to a minute */
+    interface LoginSend {
+        void send() throws Exception;
+    }
+
+    /**
+     * Runs a login send on a background thread so the JavaFX thread (the whole window) does not wait on the network. {@code cleanup} runs on that
+     * thread once the send is over, whatever the outcome; {@code onSuccess} and {@code onFailure} run back on the JavaFX thread.
+     */
+    static void sendLoginInBackground(String name, LoginSend send, Runnable cleanup, Runnable onSuccess, java.util.function.Consumer<Exception> onFailure) {
+        Thread thread = new Thread(() -> {
+            Exception failure = null;
+            try {
+                send.send();
+            } catch(Exception e) {
+                failure = e;
+            } finally {
+                if(cleanup != null) {
+                    cleanup.run();
+                }
+            }
+            Exception result = failure;
+            Platform.runLater(() -> {
+                if(result == null) {
+                    onSuccess.run();
+                } else {
+                    onFailure.accept(result);
+                }
+            });
+        }, name + " login");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static Wallet selectWallet(List<PolicyType> policyTypes, List<ScriptType> scriptTypes, boolean taprootAllowed, boolean privateKeysRequired, String actionDescription, boolean alwaysAsk) {
@@ -1372,11 +1373,6 @@ public class AppServices {
             log.warn("Tor stopped by itself; restarting it");
             restartTor(false);
         });
-    }
-
-    @Subscribe
-    public void usbDevicesFound(UsbDeviceEvent event) {
-        devices = Collections.unmodifiableList(event.getDevices());
     }
 
     @Subscribe
@@ -1494,6 +1490,9 @@ public class AppServices {
     public void requestConnect(RequestConnectEvent event) {
         if(Config.get().hasServer()) {
             onlineProperty.set(true);
+        } else if(Config.get().requiresInternalTor() && !isTorRunning() && torService != null) {
+            //Going online before a server is picked still boots Tor so the user can browse Dojo Bay
+            Platform.runLater(() -> restartService(torService));
         }
     }
 
@@ -1514,10 +1513,8 @@ public class AppServices {
     @Subscribe
     public void walletHistoryFailed(WalletHistoryFailedEvent event) {
         if(Config.get().getServerType() == ServerType.PUBLIC_ELECTRUM_SERVER && isConnected()) {
-            onlineProperty.set(false);
-            log.warn("Failed to fetch wallet history from " + Config.get().getServerDisplayName() + ", reconnecting to another server...");
-            Config.get().changePublicServer();
-            onlineProperty.set(true);
+            //Never silently switch to another operator and leak wallet addresses without the user choosing it
+            log.warn("Could not fetch wallet history from " + Config.get().getServerDisplayName());
         }
     }
 }

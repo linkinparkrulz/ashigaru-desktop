@@ -15,8 +15,6 @@ import org.bitcoinj.core.Base58;
 import org.bitcoinj.core.NetworkParameters;
 import org.bitcoinj.core.Sha256Hash;
 import org.bitcoinj.core.TransactionOutPoint;
-import org.bitcoinj.crypto.DeterministicKey;
-import org.bitcoinj.crypto.HDKeyDerivation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -229,10 +227,6 @@ public class PaymentCode {
 
     private byte setBit(byte b, int pos)    {
         return (byte)(b | (1 << pos));
-    }
-
-    private DeterministicKey createMasterPubKeyFromBytes(byte[] pub, byte[] chain) throws AddressFormatException {
-        return HDKeyDerivation.createMasterPubKeyFromBytes(pub, chain);
     }
 
     private static byte[] xor(byte[] a, byte[] b) {

@@ -509,7 +509,12 @@ public class WalletSwapHost {
                     .map(Map.Entry::getValue).findFirst()
                     .orElseThrow(() -> new IllegalStateException("A lock input is not a coin of " + source.getRefundDestination()));
             ECKey key = signer.getKeystores().get(0).getKey(node);
-            proofs.add(ownershipProof(key, challenge, node.getOutputScript().getProgram()));
+            try {
+                proofs.add(ownershipProof(key, challenge, node.getOutputScript().getProgram()));
+            } finally {
+                //A freshly derived private key: drop it once it has signed
+                key.clear();
+            }
         }
         JsonObject answer = new JsonObject();
         answer.add("proofs", proofs);

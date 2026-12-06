@@ -1,5 +1,6 @@
 package com.sparrowwallet.sparrow.net;
 
+import com.google.gson.annotations.SerializedName;
 import com.sparrowwallet.sparrow.AppServices;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,18 +16,13 @@ public enum FeeRatesSource {
             return Collections.emptyMap();
         }
     },
+    //The bitcoinfees source was removed in T9; a config file that still names it reads as mempool.space
+    @SerializedName(value = "MEMPOOL_SPACE", alternate = {"BITCOINFEES_EARN_COM"})
     MEMPOOL_SPACE("mempool.space") {
         @Override
         public Map<Integer, Double> getBlockTargetFeeRates(Map<Integer, Double> defaultblockTargetFeeRates) {
             //Only the onion address, only through Tor: without a Tor proxy (or offline) the server's own estimates are kept
             String url = "http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1/fees/recommended";
-            return getThreeTierFeeRates(this, defaultblockTargetFeeRates, url);
-        }
-    },
-    BITCOINFEES_EARN_COM("bitcoinfees.earn.com") {
-        @Override
-        public Map<Integer, Double> getBlockTargetFeeRates(Map<Integer, Double> defaultblockTargetFeeRates) {
-            String url = "https://bitcoinfees.earn.com/api/v1/fees/recommended";
             return getThreeTierFeeRates(this, defaultblockTargetFeeRates, url);
         }
     },

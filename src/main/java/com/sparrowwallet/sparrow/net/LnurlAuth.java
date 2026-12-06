@@ -44,6 +44,7 @@ public class LnurlAuth {
         byte[] urlBytes = Bech32.convertBits(bech32.data, 0, bech32.data.length, 5, 8, false);
         String strUrl = new String(urlBytes, StandardCharsets.UTF_8);
         this.url = new URL(strUrl);
+        requireSecureCallback(url);
 
         Map<String, String> parameterMap = new LinkedHashMap<>();
         String query = url.getQuery();
@@ -79,6 +80,21 @@ public class LnurlAuth {
         }
 
         this.action = parameterMap.get("action") == null ? "login" : parameterMap.get("action").toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * A login callback must be https, or plain http only to an onion service (whose address already authenticates it and whose traffic Tor
+     * encrypts), as LNURL requires: over plain http to anything else the signed login could be read or altered on the way.
+     */
+    static void requireSecureCallback(URL callback) {
+        String protocol = callback.getProtocol().toLowerCase(Locale.ROOT);
+        if(protocol.equals("https")) {
+            return;
+        }
+        if(protocol.equals("http") && Protocol.isOnionHost(callback.getHost())) {
+            return;
+        }
+        throw new IllegalArgumentException("The login address must use https (or be an onion address): " + callback.getProtocol() + "://" + callback.getHost());
     }
 
     public String getDomain() {
@@ -124,7 +140,8 @@ public class LnurlAuth {
         }
 
         if(log.isDebugEnabled()) {
-            log.debug("Received from " + callback + ": " + res);
+            //Only the host: the callback url carries the linking key and signature
+            log.debug("Received from " + callback.getHost() + ": " + res);
         }
 
         JsonObject result = JsonParser.parseString(res.toString()).getAsJsonObject();
@@ -142,8 +159,12 @@ public class LnurlAuth {
     private URL getReturnURL(Wallet wallet) {
         try {
             ECKey linkingKey = deriveLinkingKey(wallet);
-            byte[] signature = getSignature(linkingKey);
-            return new URL(url.toString() + "&sig=" + Utils.bytesToHex(signature) + "&key=" + Utils.bytesToHex(linkingKey.getPubKey()));
+            try {
+                byte[] signature = getSignature(linkingKey);
+                return new URL(url.toString() + "&sig=" + Utils.bytesToHex(signature) + "&key=" + Utils.bytesToHex(linkingKey.getPubKey()));
+            } finally {
+                linkingKey.clear();
+            }
         } catch(MalformedURLException e) {
             throw new IllegalStateException("Malformed return URL", e);
         }
@@ -158,10 +179,14 @@ public class LnurlAuth {
             throw new IllegalArgumentException("Wallet must be decrypted.");
         }
 
+        ExtendedKey masterPrivateKey = null;
+        ECKey hashingKey = null;
+        byte[] hashingKeyBytes = null;
         try {
-            ExtendedKey masterPrivateKey = wallet.getKeystores().get(0).getExtendedMasterPrivateKey();
-            ECKey hashingKey = masterPrivateKey.getKey(List.of(LNURL_PURPOSE, ChildNumber.ZERO));
-            byte[] hash = getHmacSha256Hash(hashingKey.getPrivKeyBytes(), getDomain());
+            masterPrivateKey = wallet.getKeystores().get(0).getExtendedMasterPrivateKey();
+            hashingKey = masterPrivateKey.getKey(List.of(LNURL_PURPOSE, ChildNumber.ZERO));
+            hashingKeyBytes = hashingKey.getPrivKeyBytes();
+            byte[] hash = getHmacSha256Hash(hashingKeyBytes, getDomain());
             List<ChildNumber> pathIndexes = IntStream.range(0, 4).mapToLong(i -> ByteBuffer.wrap(hash, i * 4, 4).getInt() & 0xFFFFFFFFL)
                     .mapToObj(i -> new ChildNumber((int)i)).collect(Collectors.toList());
 
@@ -171,6 +196,17 @@ public class LnurlAuth {
             return masterPrivateKey.getKey(derivationPath);
         } catch(Exception e) {
             throw new IllegalStateException("Could not determine linking key", e);
+        } finally {
+            //Only the linking key leaves here: the master key, the hashing key and its bytes are dropped
+            if(hashingKeyBytes != null) {
+                java.util.Arrays.fill(hashingKeyBytes, (byte)0);
+            }
+            if(hashingKey != null) {
+                hashingKey.clear();
+            }
+            if(masterPrivateKey != null) {
+                masterPrivateKey.getKey().clear();
+            }
         }
     }
 

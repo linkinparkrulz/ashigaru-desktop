@@ -9,6 +9,15 @@ import java.util.Map;
  * Minimal STOMP 1.2 frame encoder/decoder for Whirlpool's coordinator WebSocket protocol.
  */
 public final class StompFrame {
+    /** Maximum UTF-8 size of the STOMP header section (all header lines plus the terminating blank line). */
+    public static final int MAX_HEADERS_BYTES = 8 * 1024;
+    /** Maximum UTF-8 size of the STOMP body. Sized for a base64 mix transaction with headroom. */
+    public static final int MAX_BODY_BYTES = 248 * 1024;
+    /** Maximum UTF-8 size of a single STOMP frame, including command, headers, body and NUL. */
+    public static final int MAX_FRAME_BYTES = MAX_HEADERS_BYTES + MAX_BODY_BYTES + 1024;
+    /** SockJS websocket text may wrap one STOMP frame in a JSON array; allow a small wrapper overhead. */
+    public static final int MAX_SOCKJS_TEXT_BYTES = MAX_FRAME_BYTES + 4096;
+
     private final String command;
     private final Map<String, String> headers;
     private final String body;
@@ -65,6 +74,10 @@ public final class StompFrame {
         if (raw == null || raw.isEmpty()) {
             return null;
         }
+        int frameBytes = utf8ByteLength(raw);
+        if (frameBytes > MAX_FRAME_BYTES) {
+            throw new IllegalArgumentException("STOMP frame exceeds max size of " + MAX_FRAME_BYTES + " bytes");
+        }
         int start = 0;
         int len = raw.length();
         while (start < len && (raw.charAt(start) == '\r' || raw.charAt(start) == '\n')) {
@@ -83,6 +96,7 @@ public final class StompFrame {
 
         Map<String, String> headers = new LinkedHashMap<>();
         int pos = lineEnd + 1;
+        int headerStart = pos;
         while (pos < len) {
             int nextEnd = findLineEnd(raw, pos);
             if (nextEnd < 0) {
@@ -105,6 +119,10 @@ public final class StompFrame {
                 headers.putIfAbsent(key, value);
             }
         }
+        int headersBytes = utf8ByteLength(raw.substring(headerStart, Math.min(pos, len)));
+        if (headersBytes > MAX_HEADERS_BYTES) {
+            throw new IllegalArgumentException("STOMP headers exceed max size of " + MAX_HEADERS_BYTES + " bytes");
+        }
 
         int nul = raw.indexOf('\u0000', pos);
         String body;
@@ -112,6 +130,10 @@ public final class StompFrame {
             body = raw.substring(pos, nul);
         } else {
             body = raw.substring(pos);
+        }
+        int bodyBytes = utf8ByteLength(body);
+        if (bodyBytes > MAX_BODY_BYTES) {
+            throw new IllegalArgumentException("STOMP body exceeds max size of " + MAX_BODY_BYTES + " bytes");
         }
 
         return new StompFrame(command, headers, body);

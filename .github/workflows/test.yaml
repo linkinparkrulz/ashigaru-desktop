@@ -31,9 +31,28 @@ jobs:
         shell: bash
         run: bash .github/scripts/require-java.sh 21.0.13.1
 
+      # Downloaded dependencies and the Gradle distribution. Gradle checks every dependency it resolves against gradle/verification-metadata.xml,
+      # from this cache or from the network alike, so the cache saves the downloads without weakening that; the file is in the key. A pull request
+      # saves to its own scope only, so it cannot change what main or a release builds with (releases use no Gradle cache at all).
+      - name: Cache Gradle dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
+          restore-keys: gradle-${{ runner.os }}-${{ runner.arch }}-
+
       # WhirlpoolServicesTest starts the JavaFX platform, which needs a display
       - name: Install virtual display
         run: sudo apt-get update && sudo apt-get install -y xvfb
 
       - name: Build and test
         run: xvfb-run --auto-servernum ./gradlew test
+
+      # The JavaFX jars of the other release platforms (Windows, macOS x64/arm64, Linux arm64) checked against the verification metadata from
+      # here, in seconds; dependency-verification.yaml also resolves on real Windows and macOS runners when the build files change
+      - name: Verify every platform's dependencies
+        run: ./gradlew resolveAllPlatformArtifacts
