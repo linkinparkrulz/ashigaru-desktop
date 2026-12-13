@@ -11,13 +11,12 @@ import javafx.scene.layout.Pane;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Arc;
 import javafx.scene.shape.ArcType;
-import javafx.scene.shape.Circle;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.util.Duration;
 
 /**
  * The ring that orbits the splash's logo and shows how startup is going, in place of a status line. It has three sectors, clockwise from
- * the top: Tor, the server, and opening the wallets. Tor pulses while it starts and, once ready, stays lit. The server does the same while
+ * the top: Tor, the server, and opening the wallets. Tor pulses and fills as it bootstraps and, once ready, stays lit. The server pulses while
  * it connects. The last sector then sweeps round, the gaps between the sectors close, and the circle is whole: the workspace opens.
  * The whole ring turns slowly all the while.
  */
@@ -40,7 +39,7 @@ public class SplashRing extends Pane {
     static final Color GLOW = Color.rgb(198, 21, 0, 0.75);
     static final Color SKIPPED_COLOUR = Color.web("#6B6F7A");
     static final Color FAILED_COLOUR = Color.web("#F2B53A");
-    static final Color TRACK = Color.rgb(255, 255, 255, 0.08);
+    static final Color TRACK = Color.rgb(140, 143, 153, 0.32);
 
     /** Each sector's share of the circle, the gap between neighbours, and how long a turn of the ring takes */
     static final double SECTOR = 120;
@@ -57,6 +56,7 @@ public class SplashRing extends Pane {
     private final Timeline[] pulses = new Timeline[3];
     private final Group orbit = new Group();
     private final Timeline spin;
+    private Timeline bootstrap;
     private Timeline closing;
 
     /**
@@ -72,21 +72,12 @@ public class SplashRing extends Pane {
         getStyleClass().add("splash-ring");
 
         double centre = size / 2;
-        Circle track = new Circle(centre, centre, radius, Color.TRANSPARENT);
-        track.setStroke(TRACK);
-        track.setStrokeWidth(stroke);
-        orbit.getChildren().add(track);
-
         for(int i = 0; i < 3; i++) {
-            Arc arc = new Arc(centre, centre, radius, radius, startOf(i, GAP), 0);
-            arc.setType(ArcType.OPEN);
-            arc.setFill(null);
-            arc.setStroke(LIT);
-            arc.setStrokeWidth(stroke);
-            arc.setStrokeLineCap(StrokeLineCap.ROUND);
+            Arc track = arc(centre, radius, i, stroke * 0.6, TRACK);
+            Arc arc = arc(centre, radius, i, stroke, LIT);
             arc.setVisible(false);
             sectors[i] = arc;
-            orbit.getChildren().add(arc);
+            orbit.getChildren().addAll(track, arc);
         }
         getChildren().add(orbit);
 
@@ -96,6 +87,16 @@ public class SplashRing extends Pane {
         spin = new Timeline(new KeyFrame(Duration.ZERO, new KeyValue(turn.angleProperty(), 0)),
                 new KeyFrame(ORBIT, new KeyValue(turn.angleProperty(), 360, Interpolator.LINEAR)));
         spin.setCycleCount(Animation.INDEFINITE);
+    }
+
+    private static Arc arc(double centre, double radius, int sector, double stroke, Color colour) {
+        Arc arc = new Arc(centre, centre, radius, radius, startOf(sector, GAP), lengthOf(GAP));
+        arc.setType(ArcType.OPEN);
+        arc.setFill(null);
+        arc.setStroke(colour);
+        arc.setStrokeWidth(stroke);
+        arc.setStrokeLineCap(StrokeLineCap.ROUND);
+        return arc;
     }
 
     /** Where sector i starts, in JavaFX's arc angles (counter-clockwise from three o'clock): clockwise from twelve, with half a gap first */
@@ -114,6 +115,34 @@ public class SplashRing extends Pane {
 
     public void setTor(Phase phase) {
         set(0, phase);
+    }
+
+    void setTorProgress(int percent) {
+        if(isWhole() || tor() == Phase.FAILED || tor() == Phase.DONE || tor() == Phase.SKIPPED) {
+            return;
+        }
+        if(percent >= 100) {
+            setTor(Phase.DONE);
+            return;
+        }
+        setTor(Phase.ACTIVE);
+        stopBootstrap();
+        Arc tor = sectors[0];
+        bootstrap = new Timeline(new KeyFrame(Duration.millis(250),
+                new KeyValue(tor.lengthProperty(), bootstrapLength(percent), Interpolator.EASE_OUT)));
+        bootstrap.play();
+    }
+
+    static double bootstrapLength(int percent) {
+        //Keep a small pulsing mark visible even before the first percentage arrives.
+        return lengthOf(GAP) * Math.max(0.03, percent / 100.0);
+    }
+
+    private void stopBootstrap() {
+        if(bootstrap != null) {
+            bootstrap.stop();
+            bootstrap = null;
+        }
     }
 
     public void setServer(Phase phase) {
@@ -139,13 +168,16 @@ public class SplashRing extends Pane {
         phases[i] = phase;
         Arc arc = sectors[i];
         stopPulse(i);
+        if(i == 0) {
+            stopBootstrap();
+        }
         if(phase == Phase.PENDING) {
             arc.setVisible(false);
             return;
         }
         arc.setVisible(true);
         arc.setStartAngle(startOf(i, GAP));
-        arc.setLength(lengthOf(GAP));
+        arc.setLength(i == 0 && phase == Phase.ACTIVE ? bootstrapLength(0) : lengthOf(GAP));
         arc.setStroke(phase == Phase.SKIPPED ? SKIPPED_COLOUR : phase == Phase.FAILED ? FAILED_COLOUR : LIT);
         arc.setEffect(phase == Phase.DONE || phase == Phase.ACTIVE ? new DropShadow(14, GLOW) : null);
         if(phase == Phase.ACTIVE) {
@@ -213,6 +245,7 @@ public class SplashRing extends Pane {
     /** Stops every animation, for when the splash closes */
     public void stop() {
         spin.stop();
+        stopBootstrap();
         for(int i = 0; i < 3; i++) {
             stopPulse(i);
         }

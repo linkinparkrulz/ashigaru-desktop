@@ -23,7 +23,6 @@ import javafx.scene.layout.Region;
 import javafx.collections.ListChangeListener;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
-import javafx.stage.StageStyle;
 import javafx.stage.Window;
 import javafx.util.Duration;
 import org.slf4j.Logger;
@@ -237,21 +236,10 @@ public class AshigaruGui extends Application {
             Parent splashRoot = splashLoader.load();
             AshigaruSplashController splashCtrl = splashLoader.getController();
 
-            //The splash is the round logo in a see-through window; where windows cannot be see-through, a dark square around it
             boolean seeThrough = SplashWindow.canBeSeeThrough();
-            Stage splashStage = new Stage();
-            splashStage.initStyle(seeThrough ? StageStyle.TRANSPARENT : StageStyle.UNDECORATED);
-            splashStage.setTitle("Ashigaru Desktop " + AshigaruTerminal.APP_VERSION + AshigaruTerminal.APP_VERSION_SUFFIX);
-            if (!seeThrough) {
-                splashRoot.getStyleClass().add("splash-opaque");
-            }
-            Scene splashScene = new Scene(splashRoot);
-            AppServices.addAshigaruStylesheets(splashScene.getStylesheets());
-            splashScene.setFill(seeThrough ? Color.TRANSPARENT : APP_BACKGROUND);
-            splashStage.setScene(splashScene);
+            Stage splashStage = SplashWindow.show(splashRoot, mainStage.getTitle(), seeThrough);
             splashStage.setUserData(splashCtrl);
             splashStage.getIcons().addAll(mainStage.getIcons());
-            splashStage.show();
             splashCtrl.playIntro(splashStage, seeThrough);
             return splashStage;
         } catch (Exception e) {

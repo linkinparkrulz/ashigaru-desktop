@@ -6,6 +6,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SplashRingTest {
     @Test
+    void torProgressKeepsAVisibleStartAndFillsOnlyItsSector() {
+        double full = SplashRing.lengthOf(SplashRing.GAP);
+        assertTrue(SplashRing.bootstrapLength(0) < 0);
+        assertTrue(SplashRing.bootstrapLength(0) > SplashRing.bootstrapLength(5));
+        assertEquals(full / 2, SplashRing.bootstrapLength(50), 1e-9);
+        assertEquals(full, SplashRing.bootstrapLength(100), 1e-9);
+    }
+
+    @Test
     void theSectorsRunClockwiseFromTheTopWithGapsBetween() {
         //JavaFX arc angles: counter-clockwise from three o'clock, so clockwise lengths are negative
         assertEquals(90 - SplashRing.GAP / 2, SplashRing.startOf(0, SplashRing.GAP), 1e-9, "Tor starts at twelve o'clock");

@@ -78,8 +78,10 @@ public class AshigaruSplashController implements Initializable {
     public void initialize(URL location, ResourceBundle resources) {
         ring = new SplashRing(ORB, RING_RADIUS, RING_STROKE);
         orb.getChildren().add(0, ring);
-        //The ring fades in with the circle
+        //Keep the ring concentric with the circle as it grows into place.
         ring.opacityProperty().bind(logoCircle.opacityProperty());
+        ring.scaleXProperty().bind(logoCircle.scaleXProperty());
+        ring.scaleYProperty().bind(logoCircle.scaleYProperty());
         logoCircle.setOpacity(0);
         logoEagle.setOpacity(0);
         splashRoot.setAccessibleText("Ashigaru is starting");
@@ -97,7 +99,7 @@ public class AshigaruSplashController implements Initializable {
 
     /**
      * Plays the intro, once the splash window is showing. With a see-through window the eagle sets off from the corner of the screen,
-     * crossing it in a window of its own; otherwise from the corner of the splash. It holds nothing up: startup carries on under it.
+     * crossing it in a window of its own; otherwise it swoops in within the ring. Startup carries on under it.
      */
     public void playIntro(Stage splash, boolean seeThrough) {
         ring.startOrbit();
@@ -112,16 +114,13 @@ public class AshigaruSplashController implements Initializable {
             intro = null;
         }
         if(intro == null) {
-            //Within the splash's own window, from its corner
+            Node eagle = logoEagle;
             if(beatingEagle != null) {
-                Node eagle = flier();
+                eagle = flier();
                 orb.getChildren().add(eagle);
                 inOrb = eagle;
-                intro = intro(eagle, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
-            } else {
-                logoEagle.setOpacity(1);
-                intro = intro(logoEagle, ORB / 2 + OFF_SCREEN, ORB / 2 + OFF_SCREEN);
             }
+            intro = intro(eagle, LOGO * 0.29, LOGO * 0.22);
         }
         intro.setOnLanded(this::land);
         intro.prepare();
@@ -231,7 +230,7 @@ public class AshigaruSplashController implements Initializable {
 
     /**
      * Startup is done: the last sector sweeps round and the circle closes, then {@code then} runs (the main window opens). Once the eagle
-     * has landed, so the intro is never cut short; that is under two seconds from the start at most.
+     * has landed, so the intro is never cut short.
      */
     public void finish(Runnable then) {
         if(finishing || stopped) {
@@ -313,7 +312,7 @@ public class AshigaruSplashController implements Initializable {
         if(event instanceof TorFailedStatusEvent) {
             onFx(() -> {
                 ring.setTor(SplashRing.Phase.FAILED);
-                showFailure("Tor failed to start. " + (event.getStatus() == null ? "" : event.getStatus()));
+                showFailure(event.getStatus());
                 splashRoot.setAccessibleText("Tor failed to start");
             });
             return;
@@ -337,7 +336,7 @@ public class AshigaruSplashController implements Initializable {
         if(matcher.find()) {
             int percent = Math.min(100, Integer.parseInt(matcher.group(1)));
             onFx(() -> {
-                ring.setTor(percent >= 100 ? SplashRing.Phase.DONE : SplashRing.Phase.ACTIVE);
+                ring.setTorProgress(percent);
                 splashRoot.setAccessibleText("Bootstrapping Tor, " + percent + "%");
             });
         }

@@ -832,11 +832,13 @@
 .splash-orb {
     -fx-background-color: transparent;
 }
-/* Where the window cannot be see-through, it is a plain dark square around the logo */
+/* No border or padding: the ring and the native circular window share the same centre. */
 .splash-orb.splash-opaque {
     -fx-background-color: -ag-bg;
-    -fx-border-color: -ag-border;
-    -fx-border-width: 1;
+}
+.splash-opaque .splash-orb-logo {
+    -fx-background-color: radial-gradient(center 50% 50%, radius 50%, #292026 0%, #1D1C22 82%, #14151A 96%, #282A32 100%);
+    -fx-background-radius: 250;
 }
 .splash-failure {
     -fx-background-color: rgba(26, 27, 32, 0.96);

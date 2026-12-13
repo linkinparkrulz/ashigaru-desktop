@@ -13,7 +13,7 @@ import javafx.util.Duration;
  * The splash's opening: the red circle fades in while the eagle flies in from the lower right (the corner of the screen, when the
  * window can be see-through). It climbs with its wings beating for the
  * first half or so, then levels off and soars into its place in the logo, growing as it comes closer. The logo is two images for this, the
- * circle and the eagle, which at rest draw it exactly. It takes under two seconds and waits for nothing: the startup steps run
+ * circle and the eagle, which at rest draw it exactly. It waits for nothing: the startup steps run
  * underneath it.
  *
  * <p>The eagle in the logo faces left (its head is on the left) with its wings spread along the diagonal, so it flies in head first,
@@ -56,9 +56,9 @@ public final class SplashIntro extends Transition {
     private boolean drawnWingbeats = true;
     /** Told where the intro is, from 0 to 1, as it plays, so a flying eagle of frames can follow it */
     private java.util.function.DoubleConsumer onProgress = t -> {};
-    //The eagle is black, and so are many desktops and the splash's own dark square: a pale glow shows its outline on the way in, and fades as it lands
-    private static final double GLOW_OPACITY = 0.7;
-    private final DropShadow glow = new DropShadow(BlurType.GAUSSIAN, Color.rgb(255, 255, 255, GLOW_OPACITY), 9, 0.3, 0, 0);
+    //A soft rim keeps the black silhouette visible against dark desktops while it flies in.
+    private static final double GLOW_OPACITY = 0.46;
+    private final DropShadow glow = new DropShadow(BlurType.GAUSSIAN, Color.rgb(255, 255, 255, GLOW_OPACITY), 9, 0.12, 0, 0);
 
     /** An intro within the logo's own window: the eagle starts below and to its right */
     public SplashIntro(Node circle, Node eagle, double size) {
@@ -115,8 +115,10 @@ public final class SplashIntro extends Transition {
     /** The pose at time t, from 0 (start) to 1 (the logo as it rests); x and y are offsets in pixels from where the eagle rests */
     static Pose pose(double t, double startX, double startY, double size) {
         double length = Math.hypot(HEADING_X, HEADING_Y);
-        double[] PATH = {startX, startY, CLIMB_X * startX, CLIMB_Y * startY, -APPROACH * size * HEADING_X / length,
-                -APPROACH * size * HEADING_Y / length, 0, 0};
+        //On the shorter in-ring flight the approach must also be shorter or the eagle turns back on itself.
+        double approach = Math.min(APPROACH * size, startX * 0.45);
+        double[] PATH = {startX, startY, CLIMB_X * startX, CLIMB_Y * startY, -approach * HEADING_X / length,
+                -approach * HEADING_Y / length, 0, 0};
         t = clamp(t);
         double c = easeOut(clamp(t / 0.4));
         //The eagle sets off just after the circle starts to show, and slows as it comes in to land

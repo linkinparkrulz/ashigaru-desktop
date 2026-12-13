@@ -511,8 +511,9 @@ HOW TO USE
       times: the eagle must never vanish for a frame.
   [ ] Once landed it beats its wings a third time, more slowly, on the
       logo, and settles in the logo's pose.
-  [ ] The ring: Tor's sector (top) pulses while Tor starts and stays
-      lit once ready; the server's does the same while it connects.
+  [ ] The ring: Tor's sector starts as a pulsing mark, fills as Tor
+      reports its bootstrap percentage, and stays lit once ready.
+      The server's sector pulses while connecting and then stays lit.
       When startup is done the last sector sweeps round, the gaps
       close, and the circle is whole. Only then does the main window
       open, and never before the third wingbeat has finished.
@@ -525,9 +526,12 @@ HOW TO USE
       Tor". Both work.
   [ ] Launch with -Dashigaru.splash=classic: the earlier eagle, whose
       wingbeats are drawn by squashing it, with no third beat.
-  [ ] Linux: the logo sits on a plain dark square (the graphics-card
-      renderer cannot draw a see-through window). With -Dprism.order=sw
-      it is see-through like on macOS, at a CPU cost (section 33).
+  [ ] Linux (X11 and XWayland with X Shape): with graphics acceleration
+      or without a compositor, the eagle flies inside a round dark rim.
+      Check on a light desktop at 100% and HiDPI: no square corners,
+      no clipped wings, and the Tor failure buttons below still work.
+      With a compositor and -Dprism.order=sw, check the full flight
+      from the corner of the screen (section 33).
   [ ] No splash errors in Tools -> Logs after the main window opens.
 
 

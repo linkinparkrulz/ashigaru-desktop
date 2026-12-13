@@ -1,18 +1,14 @@
 package com.sparrowwallet.sparrow.gui;
 
-import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.event.ConnectionEvent;
 import com.sparrowwallet.sparrow.event.ConnectionStartEvent;
 import com.sparrowwallet.sparrow.event.TorBootStatusEvent;
 import com.sparrowwallet.sparrow.event.TorReadyStatusEvent;
-import javafx.application.ConditionalFeature;
+import com.sparrowwallet.sparrow.event.TorStatusEvent;
 import javafx.application.Platform;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
-import javafx.scene.Scene;
-import javafx.scene.paint.Color;
 import javafx.stage.Stage;
-import javafx.stage.StageStyle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -58,7 +54,6 @@ class SplashIntroFramesTest {
 
     @Test
     void frames() throws Exception {
-        System.setProperty("prism.order", "sw");
         //SPLASH_VARIANT=classic records the earlier eagle, with drawn wingbeats
         if(System.getenv("SPLASH_VARIANT") != null) {
             System.setProperty(SplashEagleFrames.PROPERTY, System.getenv("SPLASH_VARIANT"));
@@ -72,17 +67,9 @@ class SplashIntroFramesTest {
                 FXMLLoader loader = new FXMLLoader(AshigaruGui.class.getResource("ashigaru-splash.fxml"));
                 Parent root = loader.load();
                 controller[0] = loader.getController();
-                boolean seeThrough = Platform.isSupported(ConditionalFeature.TRANSPARENT_WINDOW);
+                boolean seeThrough = SplashWindow.canBeSeeThrough();
                 System.out.println("See-through windows: " + seeThrough);
-                stage[0] = new Stage(seeThrough ? StageStyle.TRANSPARENT : StageStyle.UNDECORATED);
-                if(!seeThrough) {
-                    root.getStyleClass().add("splash-opaque");
-                }
-                Scene scene = new Scene(root);
-                AppServices.addAshigaruStylesheets(scene.getStylesheets());
-                scene.setFill(seeThrough ? Color.TRANSPARENT : Color.web("#0E0F12"));
-                stage[0].setScene(scene);
-                stage[0].show();
+                stage[0] = SplashWindow.show(root, "Ashigaru splash test", seeThrough);
                 controller[0].playIntro(stage[0], seeThrough);
             } catch(Exception e) {
                 throw new RuntimeException(e);
@@ -92,6 +79,7 @@ class SplashIntroFramesTest {
         Thread.sleep(700);
         grab("splash-flight");
         controller[0].torStatus(new TorBootStatusEvent());
+        controller[0].torStatus(new TorStatusEvent("Bootstrapped 55%"));
         Thread.sleep(2600);
         grab("splash-tor");
         controller[0].torStatus(new TorReadyStatusEvent());
