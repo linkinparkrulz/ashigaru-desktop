@@ -293,6 +293,8 @@ never used are gone, and every release is signed, attested and built from pinned
 
 ## Tester fixes
 
+- **A guided tour steps aside when you go somewhere else.** Clicking outside what the step is about, such as an account, Settings or
+  another tab in Tools, closes the tour and leaves you where you clicked. Clicks on the control or page the step is about leave it up.
 - **A wrong wallet password says so in plain words.** Starting a swap, viewing the seed and pairing with Sentinel used to
   show the cipher's own message ("Could not decrypt bytes") and, for a swap, then repeated it in a second banner. They now
   say "That is not the password for <wallet>. Nothing was unlocked, locked or sent. Try again." once, and cancelling the
