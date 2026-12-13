@@ -25,7 +25,7 @@ public class AshigaruTerminal {
     //that lock) made Ashigaru believe it was already open and exit a second after launch, with no window and no message.
     public static final String APP_ID = "org.ashigaru.desktop";
     public static final String APP_NAME = "Ashigaru";
-    public static final String APP_VERSION = "1.5.1";
+    public static final String APP_VERSION = "2.0.0";
     public static final String APP_VERSION_SUFFIX = "";
     public static final String APP_HOME_PROPERTY = "sparrow.home";
     public static final String NETWORK_ENV_PROPERTY = "SPARROW_NETWORK";
