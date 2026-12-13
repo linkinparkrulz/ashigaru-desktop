@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @EnabledIfEnvironmentVariable(named = "PROMO_VIDEOS", matches = ".+")
 class PromoVideosTest {
-    private static final Path out = Path.of(System.getenv("PROMO_VIDEOS"));
+    private static final Path out = Path.of(System.getenv().getOrDefault("PROMO_VIDEOS", "build/promo"));
     private static final String video = System.getenv().getOrDefault("PROMO_VIDEO", "swaps");
 
     private static File walletFile;
