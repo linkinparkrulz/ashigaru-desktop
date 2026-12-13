@@ -99,7 +99,8 @@ public class TourManager {
     private String topic;
 
     private List<TourStep> active = List.of();
-    private int index = -1;
+    //Only written on the JavaFX thread; volatile so that what finished() and currentStep() read is the latest from any thread
+    private volatile int index = -1;
     /** Direction of travel, +1 forward / -1 back, so an unresolvable anchor is skipped the way the user is moving. */
     private int direction = 1;
     /** Layout attempts spent on the current step; reset by showStep, bounded by MAX_ANCHOR_ATTEMPTS. */

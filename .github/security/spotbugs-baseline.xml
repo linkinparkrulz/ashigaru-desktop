@@ -500,14 +500,6 @@
     <Field classname="com.sparrowwallet.drongo.wallet.WalletNode" name="index" signature="I" isStatic="false" primary="true">
       </Field>
   </BugInstance>
-  <BugInstance type="AT_STALE_THREAD_WRITE_OF_PRIMITIVE" priority="2" rank="14" abbrev="AT" category="MT_CORRECTNESS" instanceHash="d626aef9c72d8d48b1cb49fb27535154">
-    <Class classname="com.sparrowwallet.sparrow.gui.TourManager" primary="true">
-      </Class>
-    <Method classname="com.sparrowwallet.sparrow.gui.TourManager" name="showStep" signature="(I)V" isStatic="false" primary="true">
-      </Method>
-    <Field classname="com.sparrowwallet.sparrow.gui.TourManager" name="index" signature="I" isStatic="false" primary="true">
-      </Field>
-  </BugInstance>
   <BugInstance type="AT_STALE_THREAD_WRITE_OF_PRIMITIVE" priority="2" rank="14" abbrev="AT" category="MT_CORRECTNESS" instanceHash="d77d6b1b63ac416eddffcf471009232c">
     <Class classname="com.sparrowwallet.sparrow.io.Config" primary="true">
       </Class>
