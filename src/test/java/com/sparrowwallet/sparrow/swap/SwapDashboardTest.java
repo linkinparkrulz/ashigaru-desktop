@@ -261,6 +261,16 @@ class SwapDashboardTest {
     }
 
     @Test
+    void aSlowNodeCheckSaysToTurnSwapsBackOn() {
+        //Unticking the node is done from Settings, and Edit nodes turns the switch off to allow it
+        SwapProgress.Status slow = new SwapProgress.Status(Step.NODES, null, T0, false);
+        String text = of(slow, null, true, null).now().slow();
+        assertTrue(text.contains("untick it in Settings → Swaps"), text);
+        assertTrue(text.contains(SwapCopy.editNodesTurnsSwapsOff()), text);
+        assertTrue(text.contains("Nothing is locked yet"), text);
+    }
+
+    @Test
     void theProtocolStepsStayAvailableForTheDetailsSection() {
         SwapDashboard d = of(at(Step.MAKER_LOCK, null), before(20), true, TERMS);
         assertEquals(SwapProgress.MAIN_STEPS.size(), d.protocolSteps().size());

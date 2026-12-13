@@ -1395,7 +1395,9 @@ public class SwapService implements SwapHost {
                     + "is reached directly; any other server is reached through Tor." + bitcoinServerHint(unreachable) + "\n" + lines;
         }
         return "Not started: " + (monero == 1 ? "a Monero node" : monero + " Monero nodes")
-                + " did not answer. Untick it in Settings → Swaps (keeping at least two public nodes) or add your own node, then try again.\n" + lines;
+                + " did not answer. Untick " + (monero == 1 ? "it" : "them")
+                + " in Settings → Swaps (keeping at least two public nodes) or add your own node. "
+                + SwapCopy.editNodesTurnsSwapsOff() + " Then try again.\n" + lines;
     }
 
     /**

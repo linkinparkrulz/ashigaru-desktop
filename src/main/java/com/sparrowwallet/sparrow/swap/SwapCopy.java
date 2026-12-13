@@ -190,4 +190,12 @@ public final class SwapCopy {
     public static String priceAccepted(double percentLess) {
         return "You accepted " + percentText(percentLess) + " less XMR than the offer you chose.";
     }
+
+    /**
+     * Edit nodes turns the Enable swaps switch off, and Swap to XMR disappears until it is turned back on.
+     * Said in the same words wherever the user is told to untick a node, and on Settings after Edit nodes has done it.
+     */
+    public static String editNodesTurnsSwapsOff() {
+        return "Edit nodes turns swaps off, so remember to turn swaps back on.";
+    }
 }

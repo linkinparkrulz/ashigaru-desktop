@@ -1,6 +1,5 @@
 package com.sparrowwallet.sparrow.swap;
 
-import com.google.gson.Gson;
 import com.sparrowwallet.sparrow.net.ProxiedHttp;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,29 +7,39 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.Proxy;
 import java.net.URL;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * The market XMR/BTC price, to compare maker offers against and chart the last day. Fetched only
- * through Tor: Ashigaru's web client goes direct when Tor is down, and swap users should not leak
- * that they are looking at Monero. CoinGecko first; Kraken when CoinGecko refuses Tor, as it often
- * does.
+ * The market XMR/BTC price, to compare maker offers against. Fetched only through Tor, and only from
+ * ChartXMR's onion {@code /lite} page: Ashigaru's web client goes direct when Tor is down, and swap
+ * users should not leak that they are looking at Monero. There is no clearnet price source. A failed
+ * fetch stays failed.
+ *
+ * <p>{@code /lite} is an HTML page, not JSON. The price in use is the figure in the top of the page
+ * that is given in BTC (the peer-to-peer average, for example {@code 0.007206 BTC} beside the dollar
+ * price). The chart under it is a dollar SVG and is not read. Other BTC figures further down the page
+ * are single sources, not the average, and are not read either.
  */
 public final class XmrPrice {
     private static final Logger log = LoggerFactory.getLogger(XmrPrice.class);
 
+    /** ChartXMR's no-JS page. HTTP to the onion only: Tor authenticates the address, and nothing else is asked */
+    static final String LITE_URL = "http://q4mjodfg6bbq4rvm4n6qcxttpqbgyrrbretqaezgn75in55uztqidgad.onion/lite";
+    static final String SOURCE = "ChartXMR";
+
     private static final Map<String, String> HEADERS = Map.of(
             "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Accept", "application/json");
-    private static final Gson GSON = new Gson();
+            "Accept", "text/html");
     private static final int CONNECT_TIMEOUT_MILLIS = 30_000;
     private static final int READ_TIMEOUT_MILLIS = 30_000;
-    /** A day of CoinGecko points or Kraken candles is tens of KiB; anything near this is not a price answer */
-    private static final long MAX_BODY_BYTES = 4L * 1024 * 1024;
+    /** The /lite page is tens of KiB of HTML. Anything near this is not that page */
+    private static final long MAX_BODY_BYTES = 1024L * 1024;
+    private static final Pattern BTC_PRICE = Pattern.compile("(?<![0-9.])([0-9]+(?:\\.[0-9]+)?)\\s*BTC");
 
-    /** BTC for one XMR now, and over the last day as (epoch millis, BTC per XMR) points, oldest first */
+    /** BTC for one XMR now. {@code history} is that one reading as (epoch millis, BTC per XMR): /lite does not give a BTC series */
     public record Snapshot(double btcPerXmr, List<double[]> history, String source) {}
 
     private XmrPrice() {}
@@ -45,28 +54,71 @@ public final class XmrPrice {
         requireTor(route == null ? null : route.proxy());
         requireTorExit(TorRoute.isTor(route));
         Proxy proxy = ProxiedHttp.socks(route.proxy());
-        try {
-            return fromCoinGecko(proxy);
-        } catch(Exception e) {
-            log.info("CoinGecko XMR price unavailable, trying Kraken: " + e.getMessage());
-        }
-        return fromKraken(proxy);
+        return fromChartXmr(proxy);
     }
 
-    private static <T> T getJson(Proxy proxy, String url, Class<T> type) throws IOException {
+    private static Snapshot fromChartXmr(Proxy proxy) throws IOException {
+        log.info("Requesting the XMR price from ChartXMR over Tor");
+        return parseLite(getText(proxy, LITE_URL));
+    }
+
+    private static String getText(Proxy proxy, String url) throws IOException {
+        //Redirects are not followed: a redirect off this onion would be a clearnet fetch, and the price is only read from this page
         try(ProxiedHttp.Response response = ProxiedHttp.request("GET", new URL(url), HEADERS, null, proxy, null,
-                CONNECT_TIMEOUT_MILLIS, READ_TIMEOUT_MILLIS, MAX_BODY_BYTES)) {
+                CONNECT_TIMEOUT_MILLIS, READ_TIMEOUT_MILLIS, MAX_BODY_BYTES, null, false)) {
             if(response.status() != 200) {
                 throw new IOException("HTTP " + response.status() + " from " + new URL(url).getHost());
             }
-            T parsed = GSON.fromJson(response.bodyText(), type);
-            if(parsed == null) {
+            String body = response.bodyText();
+            if(body == null || body.isBlank()) {
                 throw new IOException("Empty answer from " + new URL(url).getHost());
             }
-            return parsed;
-        } catch(com.google.gson.JsonParseException e) {
-            throw new IOException("Unreadable answer from " + new URL(url).getHost(), e);
+            return body;
         }
+    }
+
+    /**
+     * The BTC price from a {@code /lite} page. The number read is the one in the top price, before the
+     * range links: that is the average. A BTC figure in the source table is a single venue and is left out.
+     */
+    static Snapshot parseLite(String html) {
+        if(html == null) {
+            throw new IllegalStateException("ChartXMR returned no BTC price");
+        }
+        int start = indexOfClass(html, "top-price");
+        int end = indexOfClass(html, "bar-nav");
+        if(start < 0 || end <= start) {
+            throw new IllegalStateException("ChartXMR returned no BTC price");
+        }
+        String top = html.substring(start, end)
+                .replace("&nbsp;", " ")
+                .replace("&#160;", " ")
+                .replace("&#xa0;", " ")
+                .replace("&#xA0;", " ");
+        Matcher matcher = BTC_PRICE.matcher(top);
+        if(!matcher.find()) {
+            throw new IllegalStateException("ChartXMR returned no BTC price");
+        }
+        double btcPerXmr;
+        try {
+            btcPerXmr = Double.parseDouble(matcher.group(1));
+        } catch(NumberFormatException e) {
+            throw new IllegalStateException("ChartXMR returned no BTC price");
+        }
+        if(!(btcPerXmr > 0) || Double.isInfinite(btcPerXmr)) {
+            throw new IllegalStateException("ChartXMR returned no BTC price");
+        }
+        long now = System.currentTimeMillis();
+        return new Snapshot(btcPerXmr, List.of(new double[] {now, btcPerXmr}), SOURCE);
+    }
+
+    /** The first {@code class="name"} or {@code class="name }, or -1 */
+    private static int indexOfClass(String html, String className) {
+        int exact = html.indexOf("class=\"" + className + "\"");
+        if(exact >= 0) {
+            return exact;
+        }
+        return html.indexOf("class=\"" + className + " ");
     }
 
     /** A configured proxy that is not shown to be Tor is refused, not trusted */
@@ -83,49 +135,6 @@ public final class XmrPrice {
         }
     }
 
-    private static Snapshot fromCoinGecko(Proxy proxy) throws Exception {
-        CoinGeckoChart chart = getJson(proxy, "https://api.coingecko.com/api/v3/coins/monero/market_chart?vs_currency=btc&days=1",
-                CoinGeckoChart.class);
-        List<double[]> history = new ArrayList<>();
-        for(List<Number> point : chart.prices) {
-            if(point.size() >= 2) {
-                history.add(new double[] {point.get(0).doubleValue(), point.get(1).doubleValue()});
-            }
-        }
-        return snapshot(history, "CoinGecko");
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Snapshot fromKraken(Proxy proxy) throws Exception {
-        KrakenOhlc ohlc = getJson(proxy, "https://api.kraken.com/0/public/OHLC?pair=XMRXBT&interval=15", KrakenOhlc.class);
-        if(ohlc.error != null && !ohlc.error.isEmpty()) {
-            throw new IllegalStateException("Kraken: " + ohlc.error);
-        }
-        List<double[]> history = new ArrayList<>();
-        long dayAgo = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
-        for(Map.Entry<String, Object> entry : ohlc.result.entrySet()) {
-            if(!(entry.getValue() instanceof List<?> rows)) {
-                continue;
-            }
-            //[time, open, high, low, close, vwap, volume, count]
-            for(Object row : rows) {
-                List<Object> fields = (List<Object>)row;
-                double time = Double.parseDouble(String.valueOf(fields.get(0))) * 1000;
-                if(time >= dayAgo) {
-                    history.add(new double[] {time, Double.parseDouble(String.valueOf(fields.get(4)))});
-                }
-            }
-        }
-        return snapshot(history, "Kraken");
-    }
-
-    private static Snapshot snapshot(List<double[]> history, String source) {
-        if(history.isEmpty()) {
-            throw new IllegalStateException(source + " returned no prices");
-        }
-        return new Snapshot(history.get(history.size() - 1)[1], history, source);
-    }
-
     /**
      * How much better (positive) or worse an offer is than the market, in percent. Makers quote the
      * BTC price of one XMR, so a lower price is better for the taker.
@@ -133,14 +142,5 @@ public final class XmrPrice {
     public static double offerVersusMarket(long offerSatsPerXmr, double marketBtcPerXmr) {
         double offer = offerSatsPerXmr / 100_000_000d;
         return (marketBtcPerXmr - offer) / marketBtcPerXmr * 100;
-    }
-
-    private static class CoinGeckoChart {
-        public List<List<Number>> prices = new ArrayList<>();
-    }
-
-    private static class KrakenOhlc {
-        public List<String> error;
-        public Map<String, Object> result = Map.of();
     }
 }

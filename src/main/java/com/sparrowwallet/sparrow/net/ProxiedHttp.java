@@ -87,6 +87,16 @@ public final class ProxiedHttp {
     public static Response request(String method, URL url, Map<String, String> headers, byte[] body, Proxy proxy, SSLSocketFactory ssl,
                                    int connectTimeoutMillis, int readTimeoutMillis, long maxBodyBytes,
                                    java.util.function.Consumer<Socket> opened) throws IOException {
+        return request(method, url, headers, body, proxy, ssl, connectTimeoutMillis, readTimeoutMillis, maxBodyBytes, opened, true);
+    }
+
+    /**
+     * As above. When {@code followRedirects} is false, a redirect is returned as the response instead of being followed, so a caller that must
+     * stay on one host (an onion price page) can refuse it rather than be sent on to another.
+     */
+    public static Response request(String method, URL url, Map<String, String> headers, byte[] body, Proxy proxy, SSLSocketFactory ssl,
+                                   int connectTimeoutMillis, int readTimeoutMillis, long maxBodyBytes,
+                                   java.util.function.Consumer<Socket> opened, boolean followRedirects) throws IOException {
         if(proxy == null || proxy.type() != Proxy.Type.SOCKS) {
             throw new IOException("Not sent: a request to " + url.getHost() + " only goes through a SOCKS proxy (Tor)");
         }
@@ -95,7 +105,7 @@ public final class ProxiedHttp {
         for(int redirects = 0; ; redirects++) {
             Response response = once(method, current, currentHeaders, body, proxy, ssl, connectTimeoutMillis, readTimeoutMillis, maxBodyBytes, opened);
             String location = response.headers().get("location");
-            if(!"GET".equals(method) || !isRedirect(response.status()) || location == null) {
+            if(!followRedirects || !"GET".equals(method) || !isRedirect(response.status()) || location == null) {
                 return response;
             }
             response.close();

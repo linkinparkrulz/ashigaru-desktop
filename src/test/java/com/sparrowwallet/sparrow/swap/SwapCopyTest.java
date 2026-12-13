@@ -103,4 +103,10 @@ class SwapCopyTest {
     void anAcceptedWorsePriceIsNamedInTheReview() {
         assertEquals("You accepted 3.0% less XMR than the offer you chose.", SwapCopy.priceAccepted(3.0));
     }
+
+    @Test
+    void editingNodesSaysToTurnSwapsBackOn() {
+        //The same sentence wherever the user is told to untick a node, so Settings and the swap screen agree
+        assertEquals("Edit nodes turns swaps off, so remember to turn swaps back on.", SwapCopy.editNodesTurnsSwapsOff());
+    }
 }

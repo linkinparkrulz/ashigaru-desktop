@@ -7,6 +7,7 @@ import com.sparrowwallet.sparrow.gui.Icons;
 import com.sparrowwallet.sparrow.io.Config;
 import com.sparrowwallet.sparrow.swap.MoneroNodeCheck;
 import com.sparrowwallet.sparrow.swap.MoneroNodes;
+import com.sparrowwallet.sparrow.swap.SwapCopy;
 import com.sparrowwallet.sparrow.swap.SwapService;
 import javafx.fxml.FXML;
 import javafx.geometry.Pos;
@@ -49,6 +50,9 @@ public class SwapsPreferencesController extends PreferencesDetailController {
     private final List<Button> removeButtons = new ArrayList<>();
     //Each node's last check result, beside its address
     private final java.util.Map<String, Label> nodeResults = new java.util.HashMap<>();
+    //Edit nodes turns the Enable swaps switch off. Kept until the user turns it back on, including after a tick changes,
+    //because that is the moment the Swaps tool and Swap to XMR disappear and are easy to lose.
+    private boolean editingNodes;
 
     @Override
     public void initializeView(Config config) {
@@ -58,11 +62,16 @@ public class SwapsPreferencesController extends PreferencesDetailController {
         swapsEnabled.selectedProperty().addListener((observable, oldValue, enabled) -> {
             config.setSwapsEnabled(enabled);
             if(enabled) {
+                //The reminder was for the switch Edit nodes turned off; turning it back on ends that
+                editingNodes = false;
                 service.startIfEnabled();
             } else {
                 service.stop();
             }
             updateNodeLock();
+            if(enabled) {
+                showNodeProblem();
+            }
         });
         engineStatus.textProperty().bind(service.statusProperty());
         showRunning(service.runningProperty().get());
@@ -181,18 +190,22 @@ public class SwapsPreferencesController extends PreferencesDetailController {
         addNodeRow.setManaged(!locked);
         editNodesBtn.setVisible(locked);
         editNodesBtn.setManaged(locked);
+        nodeCard.getStyleClass().removeAll("locked", "editing");
         if(locked) {
             nodeLockIcon.setGraphic(Icons.of(FontAwesome5.Glyph.LOCK, 12));
             nodeLockNote.setText("Locked while swaps are on");
-            nodeLockDetail.setText("To change them, choose \"Edit nodes\" on the right. That turns swaps off until you turn them back on.");
-            if(!nodeCard.getStyleClass().contains("locked")) {
-                nodeCard.getStyleClass().add("locked");
-            }
+            nodeLockDetail.setText("To change them, choose \"Edit nodes\" on the right. " + SwapCopy.editNodesTurnsSwapsOff());
+            nodeCard.getStyleClass().add("locked");
+        } else if(editingNodes) {
+            //The switch at the top of the page just moved, which is easy to miss from down here. Say that it is off, in the card being edited.
+            nodeLockIcon.setGraphic(Icons.of(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 12));
+            nodeLockNote.setText("Swaps are off");
+            nodeLockDetail.setText(SwapCopy.editNodesTurnsSwapsOff() + " The Enable swaps switch is at the top of this page.");
+            nodeCard.getStyleClass().add("editing");
         } else {
             nodeLockIcon.setGraphic(Icons.of(FontAwesome5.Glyph.LOCK_OPEN, 12));
             nodeLockNote.setText("Choose the nodes swaps use");
             nodeLockDetail.setText("Tick at least two public nodes, or add your own below.");
-            nodeCard.getStyleClass().remove("locked");
         }
     }
 
@@ -211,9 +224,11 @@ public class SwapsPreferencesController extends PreferencesDetailController {
             showNodeMessage("A swap is running and relies on these nodes. Wait until it has finished, then edit them.");
             return;
         }
-        //The switch's own listener turns the engine off and unlocks the nodes
+        //The switch's own listener turns the engine off and unlocks the nodes. Set the flag first, so that listener
+        //draws the "swaps are off" state instead of the ordinary unlocked one.
+        editingNodes = true;
         swapsEnabled.setSelected(false);
-        showNodeMessage("Swaps are off while you change the nodes. Turn them back on when you are done.");
+        showNodeMessage("Swaps are off while you change the nodes. " + SwapCopy.editNodesTurnsSwapsOff());
     }
 
     /**
@@ -275,9 +290,25 @@ public class SwapsPreferencesController extends PreferencesDetailController {
     }
 
     private void showNodeMessage(String message) {
+        //A tick, a check, or a problem replaces this line. While the nodes were unlocked by Edit nodes, the reminder stays with it.
+        if(editingNodes) {
+            String reminder = "Swaps are off while you change the nodes. " + SwapCopy.editNodesTurnsSwapsOff();
+            if(message == null || message.isEmpty()) {
+                message = reminder;
+            } else if(!message.contains("turn swaps back on")) {
+                message = message + "\n" + reminder;
+            }
+        }
         nodeMessage.setText(message == null ? "" : message);
         nodeMessage.setVisible(message != null);
         nodeMessage.setManaged(message != null);
+        if(message != null && message.contains("turn swaps back on")) {
+            if(!nodeMessage.getStyleClass().contains("swaps-off-reminder")) {
+                nodeMessage.getStyleClass().add("swaps-off-reminder");
+            }
+        } else {
+            nodeMessage.getStyleClass().remove("swaps-off-reminder");
+        }
     }
 
     private void saveMaxSwap(Config config) {
