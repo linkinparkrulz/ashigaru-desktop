@@ -571,6 +571,21 @@ public class DojoBayDirectory {
                 && core.getAsJsonObject("pairing").get("version").isJsonPrimitive() && core.getAsJsonObject("pairing").getAsJsonPrimitive("version").isString();
     }
 
+    /**
+     * True when a signed message would be read here as a Dojo pairing: the text before its "BIP47:" line is a JSON object with a
+     * {@code pairing} object, read exactly as a listing is read. Tools -> Sign refuses such text, so a message signed there can never be
+     * taken for an untagged listing.
+     */
+    public static boolean isPairingPayload(String message) {
+        if(message == null) {
+            return false;
+        }
+        String body = message.strip();
+        Matcher tail = LISTING_TAIL.matcher(body);
+        JsonObject payload = parseObject(tail.matches() ? tail.group(1).strip() : body);
+        return payload != null && payload.has("pairing") && payload.get("pairing").isJsonObject();
+    }
+
     private static JsonObject parseObject(String text) {
         try {
             JsonElement element = JsonParser.parseString(text);

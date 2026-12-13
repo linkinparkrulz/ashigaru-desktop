@@ -270,8 +270,10 @@ never used are gone, and every release is signed, attested and built from pinned
   back in charge, and no fresh identity is taken while earlier ones have unfinished swaps. PayNym login tokens, Tools → Sign messages, Auth47 logins and
   Dojo listings can no longer be passed off as one another. On Windows, icacls is run from System32 by its full path. The release's own workflow check now
   runs (it failed every Linux release build), clippy denies warnings, and the engine build uses Rust 1.92.0 exactly with build paths kept out of the library.
-- **Tools → Sign marks what it signs; the XMR price checks its proxy is Tor.** Every message signed with a payment code now starts with the line
-  "Ashigaru BIP47 signed message:", so a signed message can never be the PayNym directory's login token or an Auth47 challenge, which the same key signs.
+- **Tools → Sign signs what Ashigaru Mobile signs; the XMR price checks its proxy is Tor.** A message of two or more words, or more than one line, is
+  signed exactly as written, so the same text and payment code give the same signed bytes in Desktop and Mobile. A single word, the only kind of
+  text that could pass as the PayNym directory's login token, which the same key signs, starts with the line "Ashigaru BIP47 signed message:". Sign
+  refuses Auth47 challenges and Dojo pairings, which are signed by their own tools.
   When Ashigaru's own Tor is not running, the XMR price is only fetched through the proxy in Settings once the Tor Project's check confirms the proxy is Tor.
   Release workflows use fixed macOS runners, a pinned `cargo-audit`, record their build package versions, and check themselves before a release is built.
 - **Pair with Sentinel clears the clipboard.** Words or pairing text copied from the window are removed from the clipboard after a minute, if the clipboard still holds them.

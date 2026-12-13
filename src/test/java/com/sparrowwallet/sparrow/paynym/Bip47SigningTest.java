@@ -75,7 +75,7 @@ class Bip47SigningTest {
         assertEquals(Boolean.TRUE, Bip47Verification.verify(named.paymentCode(), named.message(), named.signature()).namedCode());
 
         Signed plain = Bip47Signing.sign(wallet, "Challenge 4711", false);
-        assertEquals(Bip47Signing.MESSAGE_PREFIX + "Challenge 4711", plain.message());
+        assertEquals("Challenge 4711", plain.message(), "text with a space is signed as written");
         assertNull(Bip47Verification.verify(plain.paymentCode(), plain.message(), plain.signature()).namedCode());
     }
 
@@ -92,10 +92,46 @@ class Bip47SigningTest {
     }
 
     @Test
+    void textIsSignedByteForByteAsAshigaruMobileSignsIt() throws Exception {
+        //Issue #44: the same text and payment code sign the same bytes in both apps, so either app's signature verifies the same way
+        Wallet wallet = wallet();
+        Signed signed = Bip47Signing.sign(wallet, "Sentinel test\nLine two\nLine three", true);
+        String mobile = "Sentinel test\nLine two\nLine three\n\nBIP47: " + wallet.getPaymentCode();
+        assertEquals(mobile, signed.message());
+        assertEquals(Bip47Signing.notificationKey(wallet).signMessage(mobile, ScriptType.P2PKH), signed.signature());
+        assertEquals(Outcome.VERIFIED, Bip47Verification.verify(signed.paymentCode(), mobile, signed.signature()).outcome());
+    }
+
+    @Test
+    void onlyASingleWordGetsTheFirstLine() {
+        assertTrue(Bip47Signing.addsPrefix("a1b2c3d4e5f6"));
+        assertTrue(Bip47Signing.addsPrefix("auth47://nonce?r=https://example.org"));
+        assertFalse(Bip47Signing.addsPrefix("two words"));
+        assertFalse(Bip47Signing.addsPrefix("line\nbreak"));
+        assertFalse(Bip47Signing.addsPrefix("tab\there"));
+        assertFalse(Bip47Signing.addsPrefix(Bip47Signing.MESSAGE_PREFIX + "x"), "never twice");
+        assertFalse(Bip47Signing.addsPrefix(""));
+    }
+
+    @Test
+    void aDojoPairingIsNotSignedSoItCannotPassAsAListing() throws Exception {
+        Wallet wallet = wallet();
+        String pairing = "{\"pairing\":{\"type\":\"dojo.api\",\"version\":\"1.27.0\",\"apikey\":\"k\",\"url\":\"http://example.onion/v2\"}}";
+        for(String text : new String[] {pairing, "  " + pairing + "\n", pairing + "\n\nBIP47: " + wallet.getPaymentCode()}) {
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> Bip47Signing.sign(wallet, text, true));
+            assertTrue(refused.getMessage().contains("Dojo pairing"));
+            assertThrows(IllegalArgumentException.class, () -> Bip47Signing.sign(wallet, text, false));
+        }
+        //Other JSON, and text that mentions a pairing, are signed
+        assertNotNull(Bip47Signing.sign(wallet, "{\"release\":\"2.0.0\",\"sha256\":\"ab\"}", true));
+        assertNotNull(Bip47Signing.sign(wallet, "My Dojo pairing is ready", true));
+    }
+
+    @Test
     void aMessageThatAlreadyNamesACodeIsNotGivenASecondLine() throws Exception {
         Wallet wallet = wallet();
         String text = "https://example.org/\n\nBIP47: " + wallet.getPaymentCode();
-        assertEquals(Bip47Signing.MESSAGE_PREFIX + text, Bip47Signing.sign(wallet, text, true).message());
+        assertEquals(text, Bip47Signing.sign(wallet, text, true).message());
     }
 
     @Test
@@ -140,7 +176,7 @@ class Bip47SigningTest {
         //A message with Windows line breaks and blank lines around it still verifies after the round trip
         Wallet wallet = wallet();
         Signed signed = Bip47Signing.sign(wallet, "\r\n\r\nhello\r\nworld\r\n\r\n", true);
-        assertEquals(Bip47Signing.MESSAGE_PREFIX + "hello\nworld\n\nBIP47: " + signed.paymentCode(), signed.message());
+        assertEquals("hello\nworld\n\nBIP47: " + signed.paymentCode(), signed.message());
         assertEquals(Outcome.VERIFIED, Bip47Verification.verify(signed.paymentCode(), SignedMessageVerifier.parse(signed.block()).message(), signed.signature()).outcome());
     }
 
@@ -206,8 +242,11 @@ class Bip47SigningTest {
             assertThrows(IllegalArgumentException.class, () -> Bip47Signing.checkPayNymToken(bad), String.valueOf(bad));
         }
 
-        //Dojo listings: a Sign message or a login is not one
-        assertTrue(Bip47Signing.isSignMessageOrLogin(Bip47Signing.sign(wallet, "http://x.onion/pairing", true).message()));
+        //Dojo listings: a login, or a single word signed with Tools -> Sign, is marked as not one; Sign refuses a pairing, so the rest
+        //(signed as written, as Ashigaru Mobile signs them) are never the pairing a listing must be
+        assertTrue(Bip47Signing.isSignMessageOrLogin(Bip47Signing.sign(wallet, "http://x.onion/pairing", false).message()));
+        assertFalse(com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.isPairingPayload(Bip47Signing.sign(wallet, "http://x.onion/pairing", true).message()));
+        assertThrows(IllegalArgumentException.class, () -> Bip47Signing.sign(wallet, "{\"pairing\":{\"url\":\"http://x.onion/pairing\"}}", true));
         assertTrue(Bip47Signing.isSignMessageOrLogin("AUTH47://nonce?r=http://x.onion/pairing"));
         assertFalse(Bip47Signing.isSignMessageOrLogin("{\"pairing\":{\"url\":\"http://x.onion/pairing\"}}\n\nBIP47: PM8T"));
         assertFalse(Bip47Signing.isSignMessageOrLogin(null));
