@@ -2,8 +2,9 @@
 # Records the raw footage of one promotional video from the real app, on a 1920x1200 virtual display (the app drawn at 1.5x).
 #   docs/promo/record.sh swaps|overview|mix [output folder, default build/promo]
 # Needs Xvfb, xdotool and ffmpeg. Writes <video>-raw.mkv and <video>-cues.tsv; then
-#   python3 docs/promo/compose.py <video> <same folder>
-# makes the finished 1080p <video>.mp4 with its captions, title and end cards. Needs the dmz-cursor-theme package too.
+#   python3 docs/promo/compose.py <video> <same folder> [--vertical] [--music FILE | --no-music]
+# makes the finished <video>.mp4 (16:9) or <video>-vertical.mp4 (9:16) with captions, cards and music (numpy, for music.py).
+# Needs the dmz-cursor-theme package too.
 set -euo pipefail
 video=${1:?which video: swaps, overview or mix}
 outdir=$(realpath -m "${2:-build/promo}")

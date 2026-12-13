@@ -37,7 +37,9 @@ final class PromoDriver {
     private Process ffmpeg;
     private long startedAt;
     private final List<String> cues = new ArrayList<>();
-    private double mouseX = 640, mouseY = 400;
+    //record.sh starts the pointer in the middle of the display
+    private double mouseX = 960, mouseY = 600;
+    private boolean parking;
 
     PromoDriver(Path out, String name) {
         this.out = out;
@@ -258,6 +260,8 @@ final class PromoDriver {
 
     /** Glides the pointer to (x, y) in display pixels, the way a hand would, over {@code millis} */
     void glide(double x, double y, long millis) throws Exception {
+        //Where the pointer goes and when, for the mobile cut's crop to follow; a parked pointer is out of the way, not a place to look
+        cues.add((parking ? "park" : "pointer") + "\t" + now() + "\t" + (now() + millis) + "\t" + Math.round(x) + "," + Math.round(y));
         int steps = Math.max(6, (int)(millis / 16));
         double x0 = mouseX, y0 = mouseY;
         for(int i = 1; i <= steps; i++) {
@@ -361,7 +365,22 @@ final class PromoDriver {
 
     /** Parks the pointer somewhere out of the way */
     void park() throws Exception {
-        glide(1280 * SCALE - 40, 800 * SCALE - 40, 600);
+        parking = true;
+        try {
+            glide(1280 * SCALE - 40, 800 * SCALE - 40, 600);
+        } finally {
+            parking = false;
+        }
+    }
+
+    /** Where the mobile cut should look from now, without moving the pointer: for what changes on screen while the pointer is parked */
+    void focus(Node node) throws Exception {
+        focus(node, 0.5, 0.5);
+    }
+
+    void focus(Node node, double fx, double fy) throws Exception {
+        double[] c = centre(node, fx, fy);
+        cues.add("focus\t" + now() + "\t" + now() + "\t" + Math.round(c[0]) + "," + Math.round(c[1]));
     }
 
     static void xdo(String... args) throws IOException, InterruptedException {

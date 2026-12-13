@@ -241,6 +241,11 @@ class PromoVideosTest {
                 com.sparrowwallet.sparrow.swap.SwapSource.BADBANK);
     }
 
+    /** The whole main window, for the mobile cut to look at a part of it */
+    static javafx.scene.Node screen() throws Exception {
+        return fx(() -> mainWindow().getScene().getRoot());
+    }
+
     static <T extends javafx.scene.Node> T findIn(Class<T> type) {
         List<javafx.scene.Node> all = new java.util.ArrayList<>();
         collect(AshigaruGui.get().getMainStage().getScene().getRoot(), all);
@@ -360,6 +365,7 @@ class PromoVideosTest {
         SwapsToolController controller = found[0];
         assertNotNull(controller, "the Swaps screen did not open");
         d.park();
+        d.focus(fx(() -> findIn(SwapOffersPane.class)), 0.5, 0.25);
         d.caption("Makers are found over Tor. Nothing is sent until you approve.", 3000);
         for(int i = 1; i <= 3; i++) {
             int count = i * 2;
@@ -421,6 +427,7 @@ class PromoVideosTest {
         pause(600);
         d.caption("The final review: what you send, what you receive, the maker's deposit and how recovery works.", 5200, () -> {
             d.park();
+            d.focus(screen(), 0.6, 0.45);
             pause(1800);
         });
         javafx.scene.Node approve = awaitButton("Approve and publish BTC lock");
@@ -433,6 +440,7 @@ class PromoVideosTest {
 
         showDashboard(controller, com.sparrowwallet.sparrow.swap.SwapProgress.Step.LOCK_CONFIRM, "1 confirmation · 0ad8c9aa…eff81c7d", 8, false);
         d.park();
+        d.focus(fx(() -> findIn(SwapDashboardPane.class)), 0.5, 0.3);
         d.caption("A dashboard says where your funds are, and whether you need to do anything.", 4600);
         showDashboard(controller, com.sparrowwallet.sparrow.swap.SwapProgress.Step.MAKER_LOCK, "4 confirmations · 0ad8c9aa…eff81c7d", 29, false);
         d.caption("If the maker never locks its XMR, Ashigaru cancels the swap and refunds your BTC.", 4800);
@@ -646,6 +654,7 @@ class PromoVideosTest {
         });
         d.click(cont);
         d.park();
+        d.focus(screen(), 0.5, 0.5);
         d.caption("Every listing is checked against its operator's BIP47 signature.", 2000, () -> {
             await(() -> find(n -> n instanceof javafx.scene.control.Labeled l && l.getText() != null && l.getText().contains("Dojos verified")), 15_000, "the list");
             pause(1600);
@@ -785,6 +794,7 @@ class PromoVideosTest {
         d.caption("Leftover change goes to Badbank, kept apart from your mixed coins.", 3400, () -> d.moveTo(awaitId("unmixedChangeValue"), 0.5, 0.5));
         d.click(broadcast);
         d.park();
+        d.focus(screen(), 0.5, 0.5);
         d.caption("Signed and broadcast from your own wallet.", 3300);
 
         //The Tx0's outputs, then the mixes
@@ -814,6 +824,7 @@ class PromoVideosTest {
                 mixStep(premix, p, com.samourai.whirlpool.client.mix.listener.MixStep.REGISTERED_INPUT);
             }
             d.park();
+            d.focus(awaitId("utxoTable"), 0.5, 0.25);
             pause(1600);
         });
         com.samourai.whirlpool.client.mix.listener.MixStep[] round = {
@@ -851,6 +862,7 @@ class PromoVideosTest {
         d.caption("The Whirlpool view shows every coin and how many times it has mixed.", 1000, () -> {
             d.clickId("whirlpoolViewBtn");
             d.park();
+            d.focus(awaitId("whirlpoolView"), 0.5, 0.5);
             pause(3600);
         });
         d.caption("Mixed coins remix for free, for as long as you leave Ashigaru running.", 4200);
@@ -874,7 +886,10 @@ class PromoVideosTest {
         pause(1500);
         d.cutSince(0, "start-up");
 
-        d.caption("When Samourai Wallet was shut down, its privacy tools didn't have to go with it.", 4200, () -> d.park());
+        d.caption("When Samourai Wallet was shut down, its privacy tools didn't have to go with it.", 4200, () -> {
+            d.park();
+            d.focus(screen(), 0.6, 0.4);
+        });
         d.caption("Ashigaru Desktop carries them on: Whirlpool, PayNyms, Sentinel and your own Dojo, in one desktop wallet.", 4600);
 
         //The accounts, and the privacy they add up to
@@ -893,6 +908,7 @@ class PromoVideosTest {
             pause(1200);
             d.clickId("whirlpoolViewBtn");
             d.park();
+            d.focus(awaitId("whirlpoolView"), 0.5, 0.5);
             pause(3600);
         });
 
@@ -912,6 +928,7 @@ class PromoVideosTest {
             d.click(awaitLabel("Pair with Sentinel…"));
             awaitButton("Copy pairing text");
             d.park();
+            d.focus(screen(), 0.5, 0.5);
             pause(3400);
         });
         d.clickButton("Close");
@@ -957,6 +974,7 @@ class PromoVideosTest {
                 offers.setDiscovery(null);
             });
             d.park();
+            d.focus(fx(() -> findIn(SwapOffersPane.class)), 0.5, 0.25);
             pause(3400);
         });
         d.caption("Nothing is locked until you review the maker's final terms and approve.", 3200);
@@ -967,6 +985,7 @@ class PromoVideosTest {
             pause(900);
             d.clickId("updatePrefsBtn");
             d.park();
+            d.focus(screen(), 0.5, 0.35);
             pause(3800);
         });
         d.caption("Free and open source. No accounts. Your keys stay on your desktop.", 4200);
