@@ -280,17 +280,30 @@ public class TourManager {
     }
 
     private void onMousePressed(javafx.scene.input.MouseEvent event) {
-        Node within = area;
-        //Between steps, or the area was rebuilt underneath (the watch puts the step up again on the new one): nothing to go by
-        if (finished() || within == null || within.getScene() == null || !(event.getTarget() instanceof Node target)) {
+        //Put away while Ashigaru was behind another app: this click may be the one bringing it back, and the step comes back with it
+        if (finished() || suspended || !(event.getTarget() instanceof Node target)) {
             return;
         }
-        for (Node n = target; n != null; n = n.getParent()) {
+        TourStep step = active.get(index);
+        Node within = area;
+        if (within == null || within.getScene() == null) {
+            //No box up: the step is waiting for its screen to load, or the screen was rebuilt under it. The step's control as it is now
+            //says where the user is meant to be; with none, there is nothing on screen to stay for. Left alone, the step would come back
+            //where the user no longer is, or give up and take them to the next step's screen.
+            if (step.centred()) {
+                return;
+            }
+            //Not resolve: a control just rebuilt has no size until the next layout, and it is where it is, not whether it can be pointed at
+            Node anchor = stage.getScene().getRoot().lookupAll("#" + step.anchorId()).stream()
+                    .filter(node -> node.getScene() != null && isShowing(node)).findFirst().orElse(null);
+            within = anchor == null ? null : areaOf(anchor);
+        }
+        for (Node n = target; within != null && n != null; n = n.getParent()) {
             if (n == within) {
                 return;
             }
         }
-        log.info("Guided tour: closed by a click outside \"" + active.get(index).title() + "\"");
+        log.info("Guided tour: closed by a click outside \"" + step.title() + "\"");
         finish(false, false);
     }
 

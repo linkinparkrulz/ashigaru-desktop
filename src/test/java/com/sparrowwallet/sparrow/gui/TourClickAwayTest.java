@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class TourClickAwayTest {
     private Stage stage;
+    private BorderPane tool;
     private TourManager tour;
     private final AtomicInteger exits = new AtomicInteger();
 
@@ -62,12 +63,7 @@ class TourClickAwayTest {
             swapsTab.setId("swapsButton");
             ToggleButton signTab = new ToggleButton("Sign");
             signTab.setId("bip47SignerButton");
-            TextField address = new TextField();
-            address.setId("xmrAddressField");
-            Button review = button("reviewBtn");
-            StackPane page = new StackPane(new VBox(8, address, review));
-            page.getStyleClass().add(TourManager.PAGE_STYLE_CLASS);
-            BorderPane tool = new BorderPane(page, new HBox(8, swapsTab, signTab), null, null, null);
+            tool = new BorderPane(page(), new HBox(8, swapsTab, signTab), null, null, null);
             BorderPane content = new BorderPane(tool);
             content.setId(TourManager.CONTENT_PANE_ID);
 
@@ -80,6 +76,7 @@ class TourClickAwayTest {
 
     @AfterEach
     void close() throws Exception {
+        TourManager.appInFront = () -> true;
         //The box fades as it goes: closing the window under a popup still being drawn takes the virtual display's renderer down
         fx(() -> {
             if(tour != null && tour.currentBox() != null) {
@@ -89,6 +86,15 @@ class TourClickAwayTest {
         Thread.sleep(500);
         fx(() -> stage.close());
         Thread.sleep(100);
+    }
+
+    /** The Swaps page, built afresh as the app rebuilds a screen */
+    private static StackPane page() {
+        TextField address = new TextField();
+        address.setId("xmrAddressField");
+        StackPane page = new StackPane(new VBox(8, address, button("reviewBtn")));
+        page.getStyleClass().add(TourManager.PAGE_STYLE_CLASS);
+        return page;
     }
 
     private static Button button(String id) {
@@ -181,6 +187,42 @@ class TourClickAwayTest {
         start("xmrAddressField");
         click("reviewBtn");
         assertTrue(running(), "the first tour's click watch went with it");
+    }
+
+    @Test
+    void aClickWhileTheStepWaitsForItsScreenClosesTheTour() throws Exception {
+        //A step whose control is not there yet, as while its screen loads: the tour keeps trying, with no box up
+        fx(() -> {
+            tour = new TourManager(stage, List.of(new TourManager.TourStep("notYetLoaded", "Later", "Loading", () -> {})), null, exits::incrementAndGet);
+            tour.start();
+        });
+        Thread.sleep(200);
+        assertNull(call(() -> tour.currentBox()));
+        click("bip47SignerButton");
+        assertTrue(call(() -> tour.finished()), "left alone, it would give up and move on to a screen the user has left");
+        assertEquals(0, exits.get());
+    }
+
+    @Test
+    void aClickOnAPageRebuiltUnderTheStepIsJudgedByThePageAsItIsNow() throws Exception {
+        start("xmrAddressField");
+        //A sync rebuilds the screen: the box's area is gone until the tour puts the step up again on the new one
+        fx(() -> tool.setCenter(page()));
+        click("reviewBtn");
+        assertFalse(call(() -> tour.finished()), "the new page is still what the step is about");
+        click("bip47SignerButton");
+        assertTrue(call(() -> tour.finished()));
+    }
+
+    @Test
+    void theClickThatBringsAshigaruBackDoesNotCloseTheTour() throws Exception {
+        start("xmrAddressField");
+        TourManager.appInFront = () -> false;
+        waitFor(() -> tour.suspended());
+        click("depositBtn");
+        assertFalse(call(() -> tour.finished()), "the step was put away while Ashigaru was behind; it comes back with it");
+        TourManager.appInFront = () -> true;
+        waitFor(() -> tour.currentStep() != null);
     }
 
     private void waitFor(Callable<Boolean> condition) throws Exception {

@@ -35,6 +35,8 @@ class TourClickAwayAppTest {
             config.setServerType(com.sparrowwallet.sparrow.net.ServerType.ELECTRUM_SERVER);
             config.setElectrumServer(new com.sparrowwallet.sparrow.io.Server("tcp://sample-dojo.example.org:50001", "Your Dojo"));
         }, null);
+        //The swap engine cannot start here; as available, Swaps shows in Tools and Swap to XMR in Badbank, which the Swaps tour points at
+        PromoVideosTest.setField(com.sparrowwallet.sparrow.swap.SwapService.get(), com.sparrowwallet.sparrow.swap.SwapService.class, "available", Boolean.TRUE);
         pause(3000);
         PromoVideosTest.openSampleWallet();
         pause(5000);
@@ -50,8 +52,14 @@ class TourClickAwayAppTest {
             for(int k = 0; k < steps; k++) {
                 if(k > 0) {
                     startTopic(topic);
-                    for(int i = 0; i < k; i++) {
-                        next();
+                    //A step whose control is hidden here is skipped, so a topic can show fewer steps than its count
+                    boolean reached = true;
+                    for(int i = 0; i < k && reached; i++) {
+                        reached = next();
+                    }
+                    if(!reached) {
+                        fxRun(() -> nextButton().fire());
+                        break;
                     }
                 }
                 String where = topic.getId() + " step " + (k + 1) + " (" + fx(() -> TourManager.current().currentStep().title()) + ")";
@@ -112,18 +120,24 @@ class TourClickAwayAppTest {
         return Integer.parseInt(counter.substring(counter.indexOf('/') + 1).strip());
     }
 
-    private void next() throws Exception {
+    /** Moves to the next step; false, without moving, on the last */
+    private boolean next() throws Exception {
         String at = counter();
+        String[] parts = at.split("/");
+        if(parts[0].strip().equals(parts[1].strip())) {
+            return false;
+        }
         fxRun(() -> nextButton().fire());
         for(int i = 0; i < 300; i++) {
             pause(50);
             String now = counter();
             if(now != null && !now.equals(at)) {
                 pause(500);
-                return;
+                return true;
             }
         }
-        fail("the tour did not move on from " + at);
+        shot("stuck-" + at.replace(" / ", "-of-"));
+        throw new AssertionError("the tour did not move on from " + at + "; it shows " + counter());
     }
 
     /** The box's "k / n", or null with no box */
@@ -164,11 +178,15 @@ class TourClickAwayAppTest {
     private String settledOn(String tab) throws Exception {
         for(int i = 0; i < 40; i++) {
             pause(100);
-            boolean box = fx(() -> Window.getWindows().stream().anyMatch(w -> w instanceof PopOver && w.isShowing()));
+            //The tour's own box: one it has just put away fades out for a fifth of a second, its window still open
+            boolean box = fx(() -> TourManager.current() != null && TourManager.current().currentBox() != null);
             if(box) {
                 return "a tour box is showing " + (i + 1) * 100 + " ms after the click, on \""
                         + fx(() -> TourManager.current().currentStep() == null ? "?" : TourManager.current().currentStep().title()) + "\"";
             }
+        }
+        if(fx(() -> Window.getWindows().stream().anyMatch(w -> w instanceof PopOver && w.isShowing()))) {
+            return "a tour box is still on screen";
         }
         if(!fx(() -> TourManager.current().finished())) {
             return "the tour is still running";
