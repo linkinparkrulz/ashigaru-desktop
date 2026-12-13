@@ -1,6 +1,6 @@
 # Ashigaru Desktop 2.0.0
 
-*Unreleased*
+*Released 2026-12-16*
 
 Everything since 1.5.1, including the 1.5.2 fixes, which were never released on their own. Swaps
 from Bitcoin to Monero are built into the wallet, a first mainnet run connects to no server until
