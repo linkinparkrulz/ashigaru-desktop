@@ -29,10 +29,13 @@ public final class Bip47Signing {
     private static final String END_SIGNATURE = "-----END BITCOIN SIGNATURE-----";
 
     /**
-     * The first line of every message signed here. The notification key also signs the PayNym directory's login token (an arbitrary string the
-     * server chooses) and Auth47 challenges, so a message signed here must never be exactly such a string: with this line it cannot be.
+     * The first line of a message signed here that has no space or line break in it. The notification key also signs the PayNym directory's
+     * login token and Auth47 challenges, both single strings with no space or line break, so such a message must never be exactly one of
+     * them: with this line it cannot be. Any other message is signed as written, as Ashigaru Mobile signs it (see {@link #addsPrefix}).
      */
     public static final String MESSAGE_PREFIX = "Ashigaru BIP47 signed message:\n";
+
+    private static final java.util.regex.Pattern WHITESPACE = java.util.regex.Pattern.compile("\\s");
 
     /** The first line every Dojo directory listing must start with (DojoBayDirectory): Tools -> Sign never signs text that starts with it */
     public static final String DOJO_LISTING_TAG = "Dojo node listing v1";
@@ -82,10 +85,11 @@ public final class Bip47Signing {
     }
 
     /*
-     * The notification key signs four kinds of text: Tools -> Sign messages (which start with MESSAGE_PREFIX), Auth47 challenges (auth47://...),
-     * the PayNym directory's login token, and, by Dojo operators with their own keys, Dojo directory listings (a message naming a pairing url and
-     * a payment code). None may pass as another: a token is only signed if it is a plain opaque string, which none of the others can be, and a
-     * Dojo listing is refused if it is a Sign message or a login challenge.
+     * The notification key signs four kinds of text: Tools -> Sign messages, Auth47 challenges (auth47://...), the PayNym directory's login
+     * token, and, by Dojo operators with their own keys, Dojo directory listings (a message naming a pairing url and a payment code). None may
+     * pass as another: a token is only signed if it is a plain opaque string, which a Sign message cannot be (it has a space or line break, or
+     * starts with MESSAGE_PREFIX); Sign refuses login challenges, tagged listings and Dojo pairings; and a Dojo listing is refused if it is a
+     * login challenge or starts with MESSAGE_PREFIX.
      */
 
     /** What a PayNym directory login token may be: an opaque string (letters, digits and . _ ~ + / = -), never a message, a link or a challenge */
@@ -105,6 +109,16 @@ public final class Bip47Signing {
         }
         String start = message.stripLeading();
         return start.startsWith(MESSAGE_PREFIX.strip()) || start.toLowerCase(Locale.ROOT).startsWith(AUTH47_SCHEME.substring(0, AUTH47_SCHEME.length() - 2));
+    }
+
+    /**
+     * Whether {@link #MESSAGE_PREFIX} goes in front of a message, which has been through {@link #prepare}. Only text with no space or line
+     * break could be a PayNym login token or an Auth47 challenge, so only that text gets the line. Text with one is signed exactly as written,
+     * byte for byte what Ashigaru Mobile signs for the same text, so a signature from either app verifies the same way. Every message that
+     * names its payment code has a line break, so with "Add my payment code" on (the default) no message gets the line.
+     */
+    public static boolean addsPrefix(String message) {
+        return message != null && !message.isBlank() && !message.startsWith(MESSAGE_PREFIX) && !WHITESPACE.matcher(message).find();
     }
 
     /**
@@ -149,6 +163,12 @@ public final class Bip47Signing {
                     + "Listings are signed with the Dojo's own listing tool, so this is not signed here.");
         }
 
+        //Dojo Bay still reads a listing without its tag line until DojoBayDirectory.UNTAGGED_LISTINGS_UNTIL: a pairing signed here could pass as one
+        if(com.sparrowwallet.sparrow.net.dojo.DojoBayDirectory.isPairingPayload(message)) {
+            throw new IllegalArgumentException("The message is a Dojo pairing, which Dojo Bay would read as a Dojo listing. "
+                    + "Listings are signed with the Dojo's own listing tool, so this is not signed here.");
+        }
+
         //An Auth47 login is a signature of its challenge, "auth47://\u2026" and nothing else, made with this very key. Someone who asks you to "sign a message"
         //that is such a challenge would be asking you to log in as yourself on their behalf, so these are not signed here.
         if(message.toLowerCase(Locale.ROOT).contains(AUTH47_SCHEME)) {
@@ -156,8 +176,9 @@ public final class Bip47Signing {
                     + "so it is not signed. If you mean to log in, use the login option of the service's own app or QR code.");
         }
 
-        //Never the bare text: see MESSAGE_PREFIX. A message that already starts with it (signed again) is not given a second one.
-        if(!message.startsWith(MESSAGE_PREFIX)) {
+        //Never the bare text when it is a single word, which could be a login token: see MESSAGE_PREFIX. A message that already starts with
+        //the line (signed again) is not given a second one.
+        if(addsPrefix(message)) {
             message = MESSAGE_PREFIX + message;
         }
 

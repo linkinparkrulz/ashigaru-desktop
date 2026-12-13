@@ -36,6 +36,10 @@ import java.util.Locale;
  * explain screens that are not in the main window yet, such as the steps of the New / Restore
  * wizard, whose dialogs a coach-mark cannot point into. A step may also carry an action, shown as
  * the primary button: it ends the tour and then runs, e.g. "Start now" opening that wizard.
+ *
+ * <p>A click in the main window outside the area the step is about closes the tour, as Skip does but without going back anywhere: the
+ * user has gone somewhere else, such as an account, Settings or another of the Tools, and the box stays behind no longer. See
+ * {@link #areaOf}.
  */
 public class TourManager {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TourManager.class);
@@ -50,6 +54,10 @@ public class TourManager {
      */
     private static final int MAX_ANCHOR_ATTEMPTS = 25;
     private static final Duration ANCHOR_RETRY_DELAY = Duration.millis(60);
+    /** The main window's content, right of the sidebar and under the status strip (ashigaru-main.fxml) */
+    static final String CONTENT_PANE_ID = "contentPane";
+    /** The page of one Settings section or one tool, under their row of tabs (preferences.fxml, tools.fxml) */
+    static final String PAGE_STYLE_CLASS = "preferences-content";
 
     /**
      * A single coach-mark: the fx:id of the node to point at, its copy, and an optional
@@ -83,11 +91,16 @@ public class TourManager {
     private final List<TourStep> steps;
     private final Runnable onComplete;
     private final Runnable onExit;
+    /** What the step on screen is about: a click outside it closes the tour. Null between steps, and for a card pointing at nothing */
+    private Node area;
+    private Scene clickAwayScene;
+    private final javafx.event.EventHandler<javafx.scene.input.MouseEvent> clickAway = this::onMousePressed;
     /** The topic's name, shown small above each step's title so the user knows which tour they are in */
     private String topic;
 
     private List<TourStep> active = List.of();
-    private int index = -1;
+    //Only written on the JavaFX thread; volatile so that what finished() and currentStep() read is the latest from any thread
+    private volatile int index = -1;
     /** Direction of travel, +1 forward / -1 back, so an unresolvable anchor is skipped the way the user is moving. */
     private int direction = 1;
     /** Layout attempts spent on the current step; reset by showStep, bounded by MAX_ANCHOR_ATTEMPTS. */
@@ -168,7 +181,8 @@ public class TourManager {
 
     /**
      * @param onComplete run when the user finishes the last step (Done); not on Skip.
-     * @param onExit     run on any termination (finish or Skip); use to restore the underlying view.
+     * @param onExit     run when the tour ends by Done or Skip, to restore the underlying view; not when a click elsewhere closes it, as
+     *                   the user has chosen where to go.
      */
     public TourManager(Stage stage, List<TourStep> steps, Runnable onComplete, Runnable onExit) {
         this.stage = stage;
@@ -201,10 +215,11 @@ public class TourManager {
         //One tour at a time: one still running (started before this one from the list of topics) ends, so two never fight over the screen
         TourManager running = current;
         if (running != null && running != this && !running.finished()) {
-            running.hideCurrent();
-            running.index = running.active.size();
+            running.finish(false, false);
         }
         current = this;
+        clickAwayScene = scene;
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, clickAway);
         watchPresence();
         showStep(0);
     }
@@ -239,6 +254,58 @@ public class TourManager {
         }));
         presence.setCycleCount(javafx.animation.Animation.INDEFINITE);
         presence.play();
+    }
+
+    /**
+     * The area a step pointing at {@code anchor} is about. In a Settings section or a tool, that page under the row of tabs, so another
+     * tab is outside it; elsewhere in the content, the whole screen (a wallet's account, or the tabs themselves when the step points at
+     * one). In the sidebar or the status strip, the control itself: the next account, Tools or Settings are somewhere else.
+     */
+    static Node areaOf(Node anchor) {
+        for (Node n = anchor; n != null; n = n.getParent()) {
+            if (n.getStyleClass().contains(PAGE_STYLE_CLASS)) {
+                return n;
+            }
+        }
+        for (Node n = anchor; n != null; n = n.getParent()) {
+            if (CONTENT_PANE_ID.equals(n.getId())) {
+                return n;
+            }
+        }
+        return anchor;
+    }
+
+    /** The area of the step on screen, or null; for tests */
+    Node currentArea() {
+        return area;
+    }
+
+    private void onMousePressed(javafx.scene.input.MouseEvent event) {
+        //Put away while Ashigaru was behind another app: this click may be the one bringing it back, and the step comes back with it
+        if (finished() || suspended || !(event.getTarget() instanceof Node target)) {
+            return;
+        }
+        TourStep step = active.get(index);
+        Node within = area;
+        if (within == null || within.getScene() == null) {
+            //No box up: the step is waiting for its screen to load, or the screen was rebuilt under it. The step's control as it is now
+            //says where the user is meant to be; with none, there is nothing on screen to stay for. Left alone, the step would come back
+            //where the user no longer is, or give up and take them to the next step's screen.
+            if (step.centred()) {
+                return;
+            }
+            //Not resolve: a control just rebuilt has no size until the next layout, and it is where it is, not whether it can be pointed at
+            Node anchor = stage.getScene().getRoot().lookupAll("#" + step.anchorId()).stream()
+                    .filter(node -> node.getScene() != null && isShowing(node)).findFirst().orElse(null);
+            within = anchor == null ? null : areaOf(anchor);
+        }
+        for (Node n = target; within != null && n != null; n = n.getParent()) {
+            if (n == within) {
+                return;
+            }
+        }
+        log.info("Guided tour: closed by a click outside \"" + step.title() + "\"");
+        finish(false, false);
     }
 
     /** Whether the step is put away because Ashigaru is behind another app; for tests */
@@ -369,6 +436,7 @@ public class TourManager {
         }
 
         highlight(node);
+        area = areaOf(node);
         popOver = buildPopOver(step, i);
         if (!pointsWithArrow(SplashWindow.canBeSeeThrough())) {
             popOver.setArrowSize(0);
@@ -474,8 +542,16 @@ public class TourManager {
     }
 
     private void finish(boolean completed) {
+        finish(completed, true);
+    }
+
+    private void finish(boolean completed, boolean restoreView) {
         hideCurrent();
         index = active.size();
+        if (clickAwayScene != null) {
+            clickAwayScene.removeEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, clickAway);
+            clickAwayScene = null;
+        }
         if (presence != null) {
             presence.stop();
             presence = null;
@@ -487,7 +563,7 @@ public class TourManager {
         if (completed && onComplete != null) {
             onComplete.run();
         }
-        if (onExit != null) {
+        if (onExit != null && restoreView) {
             onExit.run();
         }
     }
@@ -779,6 +855,7 @@ public class TourManager {
         }
         stopBeacon();
         clearHighlight();
+        area = null;
         if (popOver != null) {
             popOver.hide();
             popOver = null;

@@ -109,6 +109,19 @@ class DojoBayDirectoryTest {
     }
 
     @Test
+    void aPairingIsKnownWithOrWithoutItsCodeLine() {
+        String pairing = "{\"pairing\":{\"type\":\"dojo.api\",\"url\":\"" + PAIRING_URL + "\"}}";
+        assertTrue(DojoBayDirectory.isPairingPayload(pairing));
+        assertTrue(DojoBayDirectory.isPairingPayload("\n" + pairing + "  "));
+        assertTrue(DojoBayDirectory.isPairingPayload(pairing + "\n\nBIP47: PM8TJexample"));
+        assertFalse(DojoBayDirectory.isPairingPayload("{\"pairing\":\"text\"}"));
+        assertFalse(DojoBayDirectory.isPairingPayload("{\"release\":\"2.0.0\"}"));
+        assertFalse(DojoBayDirectory.isPairingPayload("pairing"));
+        assertFalse(DojoBayDirectory.isPairingPayload(""));
+        assertFalse(DojoBayDirectory.isPairingPayload(null));
+    }
+
+    @Test
     void aListingSignedAsListedIsVerified() throws Exception {
         Wallet op = operator();
         DojoBayDirectory.Listing listing = DojoBayDirectory.checkListing(node(op, payload("1.27.0", true), payload("1.27.0", true), null), TODAY);

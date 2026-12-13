@@ -151,15 +151,19 @@ public class Bip47MessageSignerController {
     private void updateNote() {
         Wallet wallet = walletCombo.getValue();
         String text = messageArea.getText();
-        String prefix = "The message will start with the line \"" + Bip47Signing.MESSAGE_PREFIX.strip() + "\", so it cannot be used as a login.";
+        //The first line only goes on a single word, which could otherwise be used as a login
+        boolean canSign = wallet != null && Bip47Signing.canSign(wallet);
+        String code = canSign ? wallet.getPaymentCode().toString() : "PM8T";
+        boolean addsPrefix = text != null && Bip47Signing.addsPrefix(Bip47Signing.prepare(text, code, canSign && addCodeCheck.isSelected()));
+        String prefix = addsPrefix ? "The message will start with the line \"" + Bip47Signing.MESSAGE_PREFIX.strip() + "\", so it cannot be used as a login." : null;
         String note = null;
-        if(wallet != null && Bip47Signing.canSign(wallet) && addCodeCheck.isSelected() && text != null && !text.isBlank()
-                && SignedMessageVerifier.extractPaymentCode(text) == null) {
-            note = prefix + " This line will be added to the end of the message: BIP47: " + wallet.getPaymentCode();
+        if(canSign && addCodeCheck.isSelected() && text != null && !text.isBlank() && SignedMessageVerifier.extractPaymentCode(text) == null) {
+            note = "This line will be added to the end of the message: BIP47: " + wallet.getPaymentCode();
         } else if(text != null && SignedMessageVerifier.extractPaymentCode(text) != null) {
-            note = prefix + " The message already names a payment code, so nothing is added at the end.";
-        } else if(text != null && !text.isBlank()) {
-            note = prefix;
+            note = "The message already names a payment code, so nothing is added at the end.";
+        }
+        if(prefix != null) {
+            note = note == null ? prefix : prefix + " " + note;
         }
         messageNote.setText(note == null ? "" : note);
         messageNote.setVisible(note != null);

@@ -1,10 +1,42 @@
-# Unreleased: swaps
+# Ashigaru Desktop 2.0.0
 
-The swap screens are reworked so that the important facts are easier to read and harder to
-misunderstand, and the interface typeface changes across the whole app.
+*Released 2026-12-16*
+
+Everything since 1.5.1, including the 1.5.2 fixes, which were never released on their own. Swaps
+from Bitcoin to Monero are built into the wallet, a first mainnet run connects to no server until
+you choose a BIP47-verified Dojo from Dojo Bay or your own, nothing goes around Tor, wallets reopen
+at launch so mixing resumes after a restart, and there is a guided tour by topic, Tools → Sign and
+Pair with Sentinel. The codebase went through a security audit, more than 150,000 lines the wallet
+never used are gone, and every release is signed, attested and built from pinned dependencies.
+
+## Upgrading from 1.5.1
+
+- **Your wallets carry over.** They stay in `~/.ashigaru` (or `%APPDATA%\Ashigaru`). 2.0 opens
+  wallets and settings files made by 1.5.1; this was tested against a wallet created with 1.5.1. Back
+  up your wallet and seed words before upgrading, as always.
+- **A retired unsigned server is cleared on first launch.** If your saved server was one of the four
+  unsigned mainnet presets, Ashigaru clears it, connects to nothing, and asks you to browse Dojo Bay
+  or enter your own Private Electrum server; the window says which default was removed. In offline
+  mode it does not ask.
+- **Wallets that were open when you last quit ask for their password and passphrase at launch**, one
+  at a time. Cancel leaves a wallet locked.
+- **The wallet's picture becomes its PayNym avatar** once the server connects (see below for what
+  that tells paynym.rs).
+- **"Swap to XMR" appears on a Badbank or Postmix change coin** once swaps are turned on in
+  Settings → Swaps. They are off until you turn them on.
+- **If you loaded a wallet from one of the removed hardware-wallet export files**, the wallet still
+  opens. To watch a wallet again, import it as watch-only with its xpub or output descriptor.
+- **If you ran a swap on a test build**, finish or refund it before you update. Ashigaru will not start
+  the swap engine if swap data exists and its seed cannot be recovered.
 
 ## Swaps
 
+- **Swap one coin for XMR, from inside the wallet.** Pick a Badbank coin, or a Postmix change coin (a
+  leftover from your own spend), and swap the whole coin. Mixed coins can't be swapped. Swaps run on the
+  eigenwallet engine (5.1.0), over Tor only, on mainnet only, and are off until you turn them on in
+  Settings → Swaps. The engine only runs while the Swaps screen is open, a swap is in progress, or one is
+  unfinished. A Postmix change swap refunds to a fresh Postmix change address kept for that swap. The
+  market price shown beside the offers comes from ChartXMR's onion service over Tor.
 - **A maker that refuses a swap is left out of the offers for that coin, and the stopped swap says
   why.** A maker can list a range that includes your coin and still turn it down: its real buy limit
   may be higher than it advertises (0.01 BTC for a coin of 0.00035 BTC), the anti-spam deposit on a
@@ -108,6 +140,38 @@ misunderstand, and the interface typeface changes across the whole app.
 - **Consistent wording.** The offer card, the approval, the progress text and the quit prompt used
   to describe refunds in different ways. They now share one account.
 
+## Wallets and mixing
+
+- **Wallets that were open when Ashigaru closed open again on launch, so mixing resumes after a
+  restart.** The "Load recent wallets" setting promised this but Ashigaru only listed the wallets as
+  locked, so mixing stopped after every restart, update or crash until each wallet was unlocked by
+  hand. Wallets without a password now open by themselves. Password-protected wallets ask for their
+  password at launch, one at a time; press Cancel to leave a wallet locked. A wallet you lock before
+  quitting stays locked, and turning "Load recent wallets" off stops wallets reopening.
+
+## Servers
+
+- **No unsigned default server.** The four unsigned mainnet presets are gone. On a first mainnet run
+  Ashigaru connects to no third-party server and asks you to choose a Dojo from Dojo Bay or your own
+  Private Electrum server. There is no silent failover between operators.
+- **Dojo Bay endpoints are verified before you connect.** Dojo Bay is browsed over Tor, and each
+  Dojo's Electrum endpoint is checked against its operator's BIP47 signature. A Dojo that cannot be
+  verified is dimmed and cannot be chosen.
+- **Electrum servers over SSL need a valid certificate that matches their name.** A server of your
+  own with a self-signed certificate shows its SHA-256 fingerprint once and asks whether to trust it.
+  Yes pins that exact certificate, and a later change is warned about; No remembers nothing.
+- **Pasting a full server address into the private Electrum server host field works.** An address
+  such as `tcp://example.onion:50001` used to fail with "Electrum server URL not specified". It is
+  now split into the host, port and SSL setting, as is Electrum's `host:port:s` form.
+
+## Watch-only wallets
+
+- **Importing a watch-only wallet from a bare zpub works.** It used to fail with "Could not save
+  wallet". Output descriptors without a key origin, such as `wpkh(zpub…)`, work too.
+- **A Postmix zpub is recorded as the Postmix account** rather than as account 0.
+- **Keys Ashigaru can't watch are refused with a reason** before you import them: other script
+  types such as a ypub or a Taproot descriptor, multisig descriptors and private keys.
+
 ## Tools
 
 - **Pair with Sentinel, in the wallet's three-dot menu.** It shows a QR that Sentinel (the Dojo Bay edition) scans to
@@ -134,6 +198,16 @@ misunderstand, and the interface typeface changes across the whole app.
   Before showing the block, Ashigaru reads it back the way the Verifier does and checks the signature against your
   payment code, so a block that would not verify is never handed out. A message that contains `-----BEGIN` or
   `-----END` signature markers is refused, as it would break the block.
+
+## Window and typography
+
+- **The interface typeface is Roboto**, at 14 pixels for anything you need to understand and 13 for
+  supporting detail. Nikkyou Sans is kept for titles and key headings, and Roboto Mono for
+  amounts, addresses and transaction ids. Labels smaller than 13 pixels were raised, apart from small
+  uppercase headings.
+- **The window opens at 1280 x 800 and cannot be made smaller than that**, both capped at
+  your screen (on a smaller screen the window fits the screen instead). Swaps sits beside two menus, and the offers table needs room to be read. On a
+  smaller screen the table folds the maker and rate under the amount.
 
 ## Security
 
@@ -196,8 +270,10 @@ misunderstand, and the interface typeface changes across the whole app.
   back in charge, and no fresh identity is taken while earlier ones have unfinished swaps. PayNym login tokens, Tools → Sign messages, Auth47 logins and
   Dojo listings can no longer be passed off as one another. On Windows, icacls is run from System32 by its full path. The release's own workflow check now
   runs (it failed every Linux release build), clippy denies warnings, and the engine build uses Rust 1.92.0 exactly with build paths kept out of the library.
-- **Tools → Sign marks what it signs; the XMR price checks its proxy is Tor.** Every message signed with a payment code now starts with the line
-  "Ashigaru BIP47 signed message:", so a signed message can never be the PayNym directory's login token or an Auth47 challenge, which the same key signs.
+- **Tools → Sign signs what Ashigaru Mobile signs; the XMR price checks its proxy is Tor.** A message of two or more words, or more than one line, is
+  signed exactly as written, so the same text and payment code give the same signed bytes in Desktop and Mobile. A single word, the only kind of
+  text that could pass as the PayNym directory's login token, which the same key signs, starts with the line "Ashigaru BIP47 signed message:". Sign
+  refuses Auth47 challenges and Dojo pairings, which are signed by their own tools.
   When Ashigaru's own Tor is not running, the XMR price is only fetched through the proxy in Settings once the Tor Project's check confirms the proxy is Tor.
   Release workflows use fixed macOS runners, a pinned `cargo-audit`, record their build package versions, and check themselves before a release is built.
 - **Pair with Sentinel clears the clipboard.** Words or pairing text copied from the window are removed from the clipboard after a minute, if the clipboard still holds them.
@@ -217,6 +293,8 @@ misunderstand, and the interface typeface changes across the whole app.
 
 ## Tester fixes
 
+- **A guided tour steps aside when you go somewhere else.** Clicking outside what the step is about, such as an account, Settings or
+  another tab in Tools, closes the tour and leaves you where you clicked. Clicks on the control or page the step is about leave it up.
 - **A wrong wallet password says so in plain words.** Starting a swap, viewing the seed and pairing with Sentinel used to
   show the cipher's own message ("Could not decrypt bytes") and, for a swap, then repeated it in a second banner. They now
   say "That is not the password for <wallet>. Nothing was unlocked, locked or sent. Try again." once, and cancelling the
@@ -297,15 +375,22 @@ misunderstand, and the interface typeface changes across the whole app.
 - **The amber note on Badbank (and the Whirlpool and syncing notes) no longer gets cut off** when it
   needs more than one line.
 
-## Window and typography
+## Removed
 
-- **The interface typeface is Roboto**, at 14 pixels for anything you need to understand and 13 for
-  supporting detail. Nikkyou Sans is kept for titles and key headings, and Roboto Mono for
-  amounts, addresses and transaction ids. Labels smaller than 13 pixels were raised, apart from small
-  uppercase headings.
-- **The window opens at 1280 x 800 and cannot be made smaller than that**, both capped at
-  your screen (on a smaller screen the window fits the screen instead). Swaps sits beside two menus, and the offers table needs room to be read. On a
-  smaller screen the table folds the maker and rate under the amount.
+- **The hardware-wallet file importers.** The 18 importers for Coldcard, Keystone, Passport, Jade,
+  Cobo Vault, BlueWallet, Specter Desktop, Specter DIY, SeedSigner, Krux, Gordian Seed Tool, AirGap
+  Vault and Caravan. Nothing in the app called them any more, and the wallet-creation flow did not use
+  them. Ashigaru Desktop is receive-only; spending happens on mobile.
+- **The terminal interface** (lanterna) and `javafx.swing`, with the libraries they needed.
+- **All webcam and camera code.**
+- **The unsigned mainnet server presets** (see Servers).
+- **Payjoin plumbing, historical exchange-rate lookups and the bitcoinfees fee source.** A saved
+  bitcoinfees setting now reads as mempool.space.
+- **Unused code.** 151,401 lines deleted and 80,109 added since 1.5.1, counted by git across 1,505
+  files: unused native binaries, assets and old Sparrow dependencies; Spring STOMP, replaced by a fixed
+  allowlist of Whirlpool message types; 56 unused event classes and 45 unused control classes; and 61
+  unreachable files in the bundled bitcoinj/Whirlpool library. The app's own jar went from 909 to 769
+  classes.
 
 ## Downloads
 
@@ -314,35 +399,34 @@ misunderstand, and the interface typeface changes across the whole app.
   updater offers each Linux computer the AppImage for its architecture. Ashigaru 1.5.1 and earlier
   may mark the Arm AppImage as the match on an x86_64 computer: pick the `-x86_64` one there.
 
-# Ashigaru Desktop 1.5.2
+| Platform | Package |
+|---|---|
+| Windows 10+ | `Ashigaru-2.0.0.exe` |
+| macOS Apple Silicon, 11.0+ | `Ashigaru-2.0.0-aarch64.dmg` |
+| macOS Intel, 11.0+ | `Ashigaru-2.0.0-x86_64.dmg` |
+| Linux x86_64 | `Ashigaru-2.0.0-x86_64.AppImage` |
+| Linux 64-bit Arm | `Ashigaru-2.0.0-aarch64.AppImage` |
 
-*Unreleased*
+Every package bundles the swap engine; its library files for all five targets are also release assets.
+macOS builds are ad-hoc signed and not notarized: the README explains how to open them.
 
-Wallets open again when Ashigaru starts, so mixing resumes after a restart, and fixes for watch-only
-imports and private Electrum server addresses.
+## Verifying this release
 
-## Wallets and mixing
+Every release carries `SHA256SUMS`, `MESSAGE.txt` and `RELEASE-BIP47-SIGNATURE.txt`, and every file
+has a GitHub build attestation.
 
-- **Wallets that were open when Ashigaru closed open again on launch, so mixing resumes after a
-  restart.** The "Load recent wallets" setting promised this but Ashigaru only listed the wallets as
-  locked, so mixing stopped after every restart, update or crash until each wallet was unlocked by
-  hand. Wallets without a password now open by themselves. Password-protected wallets ask for their
-  password at launch, one at a time; press Cancel to leave a wallet locked. A wallet you lock before
-  quitting stays locked, and turning "Load recent wallets" off stops wallets reopening.
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
 
-## Watch-only wallets
+```bash
+gh attestation verify <file> --repo linkinparkrulz/ashigaru-desktop
+```
 
-- **Importing a watch-only wallet from a bare zpub works.** It used to fail with "Could not save
-  wallet". Output descriptors without a key origin, such as `wpkh(zpub…)`, work too.
-- **A Postmix zpub is recorded as the Postmix account** rather than as account 0.
-- **Keys Ashigaru can't watch are refused with a reason** before you import them: other script
-  types such as a ypub or a Taproot descriptor, multisig descriptors and private keys.
-
-## Servers
-
-- **Pasting a full server address into the private Electrum server host field works.** An address
-  such as `tcp://example.onion:50001` used to fail with "Electrum server URL not specified". It is
-  now split into the host, port and SSL setting, as is Electrum's `host:port:s` form.
+Check `SHA256(SHA256SUMS)` in `MESSAGE.txt` against `sha256sum SHA256SUMS`, then in **Tools → Verifier**
+choose **Use Release Signing Code** and paste all of `RELEASE-BIP47-SIGNATURE.txt`: the signer must be
+`1K8CDoBYWBuaeAhejLAk5hiACAgbbPnDCJ`. **Settings → Update** does these checks for you and refuses
+anything that fails.
 
 # Ashigaru Desktop 1.5.1
 

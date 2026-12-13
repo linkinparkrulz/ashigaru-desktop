@@ -223,7 +223,7 @@ jobs:
       - name: Create draft GitHub release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          name: Ashigaru ${{ env.VERSION }}
+          name: Ashigaru Desktop ${{ env.VERSION }}
           draft: true
           prerelease: false
           generate_release_notes: true

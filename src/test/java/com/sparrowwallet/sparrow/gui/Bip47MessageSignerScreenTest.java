@@ -202,11 +202,16 @@ class Bip47MessageSignerScreenTest {
             assertTrue(s.note().isVisible());
             assertTrue(s.note().getText().contains("BIP47: " + wallet.getPaymentCode()));
 
-            assertTrue(s.note().getText().contains(com.sparrowwallet.sparrow.paynym.Bip47Signing.MESSAGE_PREFIX.strip()), "the first line is said too");
+            assertFalse(s.note().getText().contains(com.sparrowwallet.sparrow.paynym.Bip47Signing.MESSAGE_PREFIX.strip()),
+                    "the code line breaks the message over lines, so it is signed as written, as Ashigaru Mobile signs it");
 
             s.addCode().setSelected(false);
-            assertTrue(s.note().isVisible(), "the first line is still added");
+            assertTrue(s.note().isVisible(), "a single word gets the first line");
+            assertTrue(s.note().getText().contains(com.sparrowwallet.sparrow.paynym.Bip47Signing.MESSAGE_PREFIX.strip()));
             assertFalse(s.note().getText().contains("BIP47: " + wallet.getPaymentCode()));
+
+            s.message().setText("hello there");
+            assertFalse(s.note().isVisible(), "words are signed as typed, with nothing to add");
 
             s.addCode().setSelected(true);
             s.message().setText("hello\nBIP47: " + wallet.getPaymentCode());
@@ -215,13 +220,13 @@ class Bip47MessageSignerScreenTest {
     }
 
     @Test
-    void withTheBoxUntickedTheMessageIsSignedAsTypedAfterTheFirstLine() throws Exception {
+    void withTheBoxUntickedTheMessageIsSignedAsTyped() throws Exception {
         Wallet wallet = wallet("main");
         screen(List.of(wallet), s -> {
             s.addCode().setSelected(false);
             s.message().setText("exactly this");
             s.sign();
-            assertEquals(com.sparrowwallet.sparrow.paynym.Bip47Signing.MESSAGE_PREFIX + "exactly this", SignedMessageVerifier.parse(s.block().getText()).message());
+            assertEquals("exactly this", SignedMessageVerifier.parse(s.block().getText()).message());
         });
     }
 
