@@ -2,6 +2,7 @@ package com.sparrowwallet.sparrow.swap;
 
 import com.google.gson.JsonObject;
 import com.sparrowwallet.sparrow.testutil.JavaFXTestSupport;
+import javafx.application.Platform;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,8 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -135,14 +138,38 @@ class SwapServiceLogPinTest {
     @Test
     void notificationsQuietLinesOnlyGoToTheFileAndTheRestReachTheLogInOrder() throws Exception {
         JavaFXTestSupport.ensureStarted();
+        //The batch is one Platform.runLater. If that runs in the middle of the loop, its file lines land before the quiet
+        //line and the order assertion fails. Hold the JavaFX thread until the loop has finished, which is what "written at
+        //once, before the batch" means.
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Platform.runLater(() -> {
+            entered.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch(InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(entered.await(10, TimeUnit.SECONDS), "the JavaFX thread did not reach the hold");
         List<String> told = new ArrayList<>();
-        service.addLogListener(told::add);
-        for(int i = 0; i < 5; i++) {
-            JsonObject payload = new JsonObject();
-            payload.addProperty("message", "line " + i);
-            if(i == 2) payload.addProperty("quiet", true);
-            if(i == 3) payload.addProperty("level", "WARN");
-            service.onNotification("log", payload);
+        try {
+            service.addLogListener(told::add);
+            for(int i = 0; i < 5; i++) {
+                JsonObject payload = new JsonObject();
+                payload.addProperty("message", "line " + i);
+                if(i == 2) payload.addProperty("quiet", true);
+                if(i == 3) payload.addProperty("level", "WARN");
+                service.onNotification("log", payload);
+            }
+            List<String> early = fileLines();
+            String quiet = "INFO " + SwapService.forLogFile("line 2");
+            assertTrue(early.contains(quiet), early.toString());
+            assertEquals(-1, early.indexOf("INFO " + SwapService.forLogFile("line 0")),
+                    "the batch waits for the JavaFX thread; the quiet line does not: " + early);
+            assertFalse(service.getLog().contains("line 0"));
+        } finally {
+            release.countDown();
         }
         //The batch reaches the JavaFX thread; wait for it
         for(int i = 0; i < 100 && !service.getLog().contains("line 4"); i++) {
@@ -159,6 +186,6 @@ class SwapServiceLogPinTest {
         List<String> file = fileLines();
         assertTrue(file.contains("INFO " + SwapService.forLogFile("line 2")), file.toString());
         assertTrue(file.indexOf("INFO " + SwapService.forLogFile("line 2")) < file.indexOf("INFO " + SwapService.forLogFile("line 0")),
-                "the quiet line is written at once, on the calling thread, before the batch");
+                "the quiet line is written at once, on the calling thread, before the batch: " + file);
     }
 }
