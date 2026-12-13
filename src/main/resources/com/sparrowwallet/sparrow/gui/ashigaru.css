@@ -2132,6 +2132,11 @@
 .swaps-node-add { -fx-padding: 10 14 10 14; -fx-border-color: -ag-border transparent transparent transparent; }
 .swaps-lock-note { -fx-font-family: "Roboto Medium", "Roboto", sans-serif; -fx-text-fill: -ag-text; }
 .swaps-lock-icon .ag-icon { -fx-text-fill: -ag-text-faint; }
+/* Edit nodes has turned the Enable swaps switch off. The card the user is looking at says so in the warning colour, because the switch itself is easy to miss. */
+.swaps-node-card.editing { -fx-border-color: -ag-warn; }
+.swaps-node-card.editing .swaps-lock-note { -fx-text-fill: -ag-warn-ink; }
+.swaps-node-card.editing .swaps-lock-icon .ag-icon { -fx-text-fill: -ag-warn-ink; }
+.label.ag-read.faint.swaps-off-reminder { -fx-text-fill: -ag-warn-ink; }
 /* Locked, the nodes read as a record of what swaps use, not as greyed-out controls: full strength, with a quiet tick */
 .swaps-node-card.locked .check-box:disabled { -fx-opacity: 1; }
 .swaps-node-card.locked .check-box:selected > .box { -fx-background-color: -ag-text-faint; -fx-border-color: -ag-text-faint; }

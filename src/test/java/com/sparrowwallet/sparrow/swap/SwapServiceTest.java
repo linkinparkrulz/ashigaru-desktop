@@ -386,7 +386,12 @@ class SwapServiceTest {
 
         String monero = SwapService.notStartedMessage(java.util.List.of("abc.onion:18081: No answer"));
         assertTrue(monero.startsWith("Not started: a Monero node did not answer"), monero);
-        assertTrue(SwapService.notStartedMessage(java.util.List.of("a: x", "b: y")).startsWith("Not started: 2 Monero nodes"));
+        assertTrue(monero.contains("Untick it"), monero);
+        assertTrue(monero.contains(SwapCopy.editNodesTurnsSwapsOff()), monero);
+        String several = SwapService.notStartedMessage(java.util.List.of("a: x", "b: y"));
+        assertTrue(several.startsWith("Not started: 2 Monero nodes"));
+        assertTrue(several.contains("Untick them"), several);
+        assertTrue(several.contains(SwapCopy.editNodesTurnsSwapsOff()), several);
     }
 
     @Test

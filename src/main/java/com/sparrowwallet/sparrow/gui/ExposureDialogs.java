@@ -66,7 +66,7 @@ public final class ExposureDialogs {
                             "Whether a maker's XMR is locked: only your own node is asked", "Anyone else. Public nodes ticked in Settings are not used")
                     : addParty(grid, row, "Monero nodes", "the ones ticked in Settings",
                             "That someone is checking whether a maker's XMR is locked", "Your IP address");
-            row = addParty(grid, row, "Price source", "CoinGecko, or Kraken",
+            row = addParty(grid, row, "Price source", "ChartXMR",
                     "That someone asked the BTC to XMR price", "Your IP address");
         }
         addParty(grid, row, "Explorer links", "open in your browser",

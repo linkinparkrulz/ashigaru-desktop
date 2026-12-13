@@ -168,7 +168,7 @@ seed the swap's keys are made from: without that seed, locked BTC cannot be refu
 home folder therefore holds that seed; keep it as private as a wallet backup, and restore the whole folder if you ever have to. If swaps are off or the engine is not running while a swap is unfinished, the **Swaps** light in the top bar turns red and says so.
 
 What leaves your computer: the swap engine talks to makers, your Bitcoin server and the Monero nodes you tick, all through Tor (a Bitcoin server on your own network is reached directly).
-The market price comes from Kraken over Tor.
+The market price comes from ChartXMR's onion page over Tor. There is no clearnet price source.
 
 ## Tools
 
@@ -216,7 +216,7 @@ connection status in the top bar offers a new Tor identity or a Tor restart too.
 ![Settings, Swaps](images/settings-swaps.png)
 
 **Swaps** switches swaps on, sets the maximum swap size, and chooses the Monero nodes the swap needs to agree. Public nodes are used together (tick at least two); your own node, if ticked, is used alone.
-The Monero node settings are greyed out while swaps are on, like the Bitcoin server.
+The Monero node settings are greyed out while swaps are on, like the Bitcoin server. Edit nodes turns swaps off so they can be changed; turn swaps back on when you are done.
 
 ## What leaves your computer
 
@@ -227,7 +227,7 @@ The Monero node settings are greyed out while swaps are on, like the Bitcoin ser
 | Fee rates | Your server, or mempool.space if chosen | Through Tor |
 | PayNym robot, +handle lookup | paynym.rs | Through Tor. Tells paynym.rs the wallet's payment code |
 | Pool statistics | whirlpoolstats.xyz | Through Tor |
-| Swaps | Makers, your Bitcoin server, the Monero nodes you tick, Kraken for the market price | Through Tor only |
+| Swaps | Makers, your Bitcoin server, the Monero nodes you tick, ChartXMR for the market price | Through Tor only |
 | Block explorer and AmIExposed links | Your browser | Outside Tor, after the *Leaving Tor* window |
 | Pair with Sentinel, Sign, seed words | Nowhere | Nothing is sent |
 | Update checks | GitHub | Only when you have allowed them |

@@ -274,7 +274,8 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
         String slow = null;
         if(in.status().isSlow(in.now())) {
             slow = step == SwapProgress.Step.NODES
-                    ? "This is taking longer than usual: a Monero node may be unreachable through Tor. Tools → Logs → Swap engine says which; if one keeps failing, untick it in Settings → Swaps. Nothing is locked yet."
+                    ? "This is taking longer than usual: a Monero node may be unreachable through Tor. Tools → Logs → Swap engine says which; if one keeps failing, untick it in Settings → Swaps. "
+                            + SwapCopy.editNodesTurnsSwapsOff() + " Nothing is locked yet."
                     : "This is taking longer than usual (normally under " + step.getUsual().toMinutes() + " minutes). Tools → Logs → Swap engine shows what it is waiting for.";
         }
         return new Now(forSource(in, step.getTitle()), forSource(in, step.getDoing()), facts(step, in.status().detail(), in.status().lockTxid()), network ? waitingOn(step) : null, waited,
