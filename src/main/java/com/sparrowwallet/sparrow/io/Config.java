@@ -75,7 +75,8 @@ public class Config {
     //Badbank to XMR swaps through the embedded swap engine, only in builds that include it
     private boolean swapsEnabled = false;
     //Edit nodes turns swaps off. Kept until they are turned back on, so Settings still says so after the page is closed.
-    private boolean swapNodesEditing = false;
+    //Volatile: the settings screen writes it and the config flush thread reads it when it writes the file.
+    private volatile boolean swapNodesEditing = false;
     //The Tools list shows icons only, leaving the tool the room; null until the user chooses
     private Boolean toolsMenuCollapsed;
     //Developer override: a swap engine library to load instead of the bundled one
@@ -302,9 +303,6 @@ public class Config {
     }
 
     public void setSwapNodesEditing(boolean swapNodesEditing) {
-        if(this.swapNodesEditing == swapNodesEditing) {
-            return;
-        }
         this.swapNodesEditing = swapNodesEditing;
         flush();
     }
