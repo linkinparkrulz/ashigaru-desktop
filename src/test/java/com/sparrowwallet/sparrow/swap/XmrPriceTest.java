@@ -2,6 +2,8 @@ package com.sparrowwallet.sparrow.swap;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class XmrPriceTest {
@@ -57,6 +59,32 @@ class XmrPriceTest {
     void aNonBreakingSpaceBeforeBtcStillReads() {
         String html = "<div class=\"top-price\"><span class=\"sub-p\">0.004100&nbsp;BTC</span></div><div class=\"bar-nav\"></div>";
         assertEquals(0.004100, XmrPrice.parseLite(html).btcPerXmr(), 1e-12);
+    }
+
+    @Test
+    void aMarketMoreThanTwentyPercentFromTheMakersIsUnavailable() {
+        //400,000 sats is 0.004 BTC per XMR. Exactly 20% either way still stands; further is refused.
+        long quote = 400_000L;
+        double median = quote / 100_000_000d;
+        assertEquals(median * 1.2, XmrPrice.trusted(median * 1.2, List.of(quote)));
+        assertEquals(median * 0.8, XmrPrice.trusted(median * 0.8, List.of(quote)));
+        assertNull(XmrPrice.trusted(median * 1.2 * 1.001, List.of(quote)));
+        assertNull(XmrPrice.trusted(median * 0.8 * 0.999, List.of(quote)));
+        //A dollar figure mis-read as BTC (the /lite headline's other number) is nowhere near the makers
+        assertNull(XmrPrice.trusted(346.33, List.of(quote, 410_000L, 390_000L)));
+    }
+
+    @Test
+    void theMedianOfTheMakerQuotesIsWhatTheMarketIsCheckedAgainst() {
+        //300,000 and 500,000 sats: the median is 0.004, not either quote. 0.0048 is 20% over that median.
+        double median = 0.004;
+        assertEquals(median, XmrPrice.trusted(median, List.of(500_000L, 300_000L)));
+        assertNull(XmrPrice.trusted(median * 1.25, List.of(500_000L, 300_000L)));
+        //No positive maker price, so there is nothing to disagree with
+        assertEquals(0.007206, XmrPrice.trusted(0.007206, List.of()));
+        assertEquals(0.007206, XmrPrice.trusted(0.007206, List.of(0L, -1L)));
+        assertNull(XmrPrice.trusted(0, List.of(400_000L)));
+        assertNull(XmrPrice.trusted(Double.NaN, List.of(400_000L)));
     }
 
     @Test

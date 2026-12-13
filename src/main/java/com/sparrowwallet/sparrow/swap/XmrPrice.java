@@ -7,6 +7,9 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.Proxy;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -29,6 +32,10 @@ public final class XmrPrice {
     /** ChartXMR's no-JS page. HTTP to the onion only: Tor authenticates the address, and nothing else is asked */
     static final String LITE_URL = "http://q4mjodfg6bbq4rvm4n6qcxttpqbgyrrbretqaezgn75in55uztqidgad.onion/lite";
     static final String SOURCE = "ChartXMR";
+    /** Further than this from the median maker quote, the reading is not used to label or hide offers */
+    public static final double MAX_OFF_MAKERS = 0.20;
+    /** Shown in place of the market line when {@link #trusted} refuses the reading */
+    public static final String TOO_FAR_FROM_MAKERS = "Market price unavailable: it is more than 20% from the makers' prices.";
 
     private static final Map<String, String> HEADERS = Map.of(
             "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -133,6 +140,48 @@ public final class XmrPrice {
         if(clientTorProxy == null) {
             throw new IllegalStateException("The XMR price is only fetched through Tor");
         }
+    }
+
+    /**
+     * The market price to compare offers with, or null when it should be shown as unavailable. With no positive maker
+     * price there is nothing to check, so the reading stands. Otherwise a reading more than {@link #MAX_OFF_MAKERS} from
+     * the median of the makers' prices (sats per XMR, the same unit as an offer) is refused: a shifted page or a bad
+     * reading must not hide honest offers or leave a fake one looking fair.
+     */
+    public static Double trusted(double marketBtcPerXmr, Collection<Long> makerPriceSats) {
+        if(!(marketBtcPerXmr > 0) || Double.isInfinite(marketBtcPerXmr)) {
+            return null;
+        }
+        List<Double> makers = new ArrayList<>();
+        if(makerPriceSats != null) {
+            for(Long sats : makerPriceSats) {
+                if(sats != null && sats > 0) {
+                    makers.add(sats / 100_000_000d);
+                }
+            }
+        }
+        if(makers.isEmpty()) {
+            return marketBtcPerXmr;
+        }
+        Collections.sort(makers);
+        double median = median(makers);
+        if(!(median > 0) || Double.isInfinite(median)) {
+            return null;
+        }
+        //A hair past the bound from rounding still counts as 20%. Anything clearly further is refused.
+        double ratio = marketBtcPerXmr / median;
+        if(ratio < 1 - MAX_OFF_MAKERS - 1e-9 || ratio > 1 + MAX_OFF_MAKERS + 1e-9) {
+            return null;
+        }
+        return marketBtcPerXmr;
+    }
+
+    private static double median(List<Double> sorted) {
+        int mid = sorted.size() / 2;
+        if(sorted.size() % 2 == 1) {
+            return sorted.get(mid);
+        }
+        return (sorted.get(mid - 1) + sorted.get(mid)) / 2d;
     }
 
     /**

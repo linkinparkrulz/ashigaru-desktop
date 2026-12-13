@@ -235,7 +235,7 @@ public class SwapsToolController implements Initializable {
 
     /** Draws the offers screen: only offers that can take this coin, compared by what they would give */
     private void renderOffers() {
-        Double market = price == null ? null : price.btcPerXmr();
+        Double market = marketBtcPerXmr();
         Offers offers = Offers.of(quotes, swapSats, market, SwapService.get().getRefusals());
         SwapService.Coin coin = SwapService.get().coinProperty().get();
         boolean running = SwapService.get().runningProperty().get();
@@ -252,7 +252,7 @@ public class SwapsToolController implements Initializable {
                         + "Ashigaru needs an update before it can swap with those makers."
                 : swapSats > 0 ? "No maker can take this coin right now." : "No usable offers right now.";
         offersPane.show(new SwapOffersPane.State(attention, coin != null, coin == null ? 0 : coin.outpoint().getValue(), coin == null ? "" : coin.walletName(),
-                swapSats, lockFee, coinProblem, offers.shown(), offers.footer(market != null, swapSats > 0 ? btc(swapSats) : null), marketText, market, running,
+                swapSats, lockFee, coinProblem, offers.shown(), offers.footer(price != null, swapSats > 0 ? btc(swapSats) : null), marketLine(market), market, running,
                 empty, this::offerProblem, working, requesting, quotesUpdated,
                 coin == null ? com.sparrowwallet.sparrow.swap.SwapSource.BADBANK : coin.source()));
     }
@@ -479,6 +479,29 @@ public class SwapsToolController implements Initializable {
         thread.start();
     }
 
+    /** The fetched price, or null when it is too far from the makers to use for hiding or labelling offers */
+    private Double marketBtcPerXmr() {
+        if(price == null) {
+            return null;
+        }
+        List<Long> makerPrices = new ArrayList<>();
+        for(Quote quote : quotes) {
+            makerPrices.add(quote.priceSats());
+        }
+        return XmrPrice.trusted(price.btcPerXmr(), makerPrices);
+    }
+
+    /** The market line for this reading: the price, or unavailable when {@link #marketBtcPerXmr()} refused it */
+    private String marketLine(Double market) {
+        if(price == null) {
+            return marketText;
+        }
+        if(market == null) {
+            return XmrPrice.TOO_FAR_FROM_MAKERS;
+        }
+        return String.format(Locale.ROOT, "Market price: 1 BTC ≈ %.2f XMR (%s, over Tor). For comparison only.", 1 / market, price.source());
+    }
+
     private static boolean fits(Quote quote, long sats) {
         return sats >= quote.minSats() && sats <= quote.maxSats();
     }
@@ -587,7 +610,7 @@ public class SwapsToolController implements Initializable {
     private void updateDiscovery() {
         SwapService service = SwapService.get();
         //The offers the list shows, not every quote: outdated makers and ones that cannot take this coin are not offers to the user
-        Double market = price == null ? null : price.btcPerXmr();
+        Double market = marketBtcPerXmr();
         OfferDiscovery discovery = service.offerDiscovery(Offers.of(quotes, swapSats, market, service.getRefusals()).shown().size());
         offersPane.setDiscovery(discovery);
         if(discovery.showing() && service.runningProperty().get() && Instant.now().isAfter(lastDiscoveryPoll.plusSeconds(3))) {

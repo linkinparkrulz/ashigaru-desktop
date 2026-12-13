@@ -59,11 +59,17 @@ public class SwapsPreferencesController extends PreferencesDetailController {
         SwapService service = SwapService.get();
         swapsEnabled.setDisable(!service.isAvailable());
         swapsEnabled.setSelected(config.isSwapsEnabled() && service.isAvailable());
+        //Swaps already on means the reminder is stale: the switch was turned back on, or the flag was left behind
+        if(config.isSwapNodesEditing() && swapsEnabled.isSelected()) {
+            config.setSwapNodesEditing(false);
+        }
+        editingNodes = config.isSwapNodesEditing();
         swapsEnabled.selectedProperty().addListener((observable, oldValue, enabled) -> {
             config.setSwapsEnabled(enabled);
             if(enabled) {
                 //The reminder was for the switch Edit nodes turned off; turning it back on ends that
                 editingNodes = false;
+                config.setSwapNodesEditing(false);
                 service.startIfEnabled();
             } else {
                 service.stop();
@@ -227,6 +233,7 @@ public class SwapsPreferencesController extends PreferencesDetailController {
         //The switch's own listener turns the engine off and unlocks the nodes. Set the flag first, so that listener
         //draws the "swaps are off" state instead of the ordinary unlocked one.
         editingNodes = true;
+        Config.get().setSwapNodesEditing(true);
         swapsEnabled.setSelected(false);
         showNodeMessage("Swaps are off while you change the nodes. " + SwapCopy.editNodesTurnsSwapsOff());
     }
