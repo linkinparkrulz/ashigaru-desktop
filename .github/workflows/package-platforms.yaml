@@ -164,9 +164,12 @@ jobs:
       - name: Check the engine is in the app
         if: ${{ inputs.swap_engine }}
         shell: bash
+        # The JDK's own jar tool (on the PATH from setup-java), not unzip: the Windows runner image no longer ships unzip (windows-2022
+        # 20261207). tr drops the carriage returns jar prints on Windows, so that the whole-line match works there too.
         run: |
+          set -euo pipefail
           jar=$(find build/libs -name '*.jar' | head -1)
-          unzip -l "$jar" | grep "${{ matrix.prefix }}/${{ matrix.lib }}"
+          jar tf "$jar" | tr -d '\r' | grep -Fx "${{ matrix.prefix }}/${{ matrix.lib }}"
 
       # The engine files are also release assets, named by platform so that no two share a name, so that they get the checksum manifest and the
       # build attestation like the packages do, and anyone can compare the library inside a package with the one the release names.
