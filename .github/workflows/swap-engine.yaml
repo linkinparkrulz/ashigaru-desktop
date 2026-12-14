@@ -24,6 +24,11 @@ env:
   # The Arm Linux runner builds only its own target, so it leaves out the Windows cross-compiler and installer tools of the list above
   DEPS_BUILD_LINUX_ARM: autoconf build-essential pkg-config libtool ccache make cmake gcc g++ git curl lbzip2 gperf
   DEPS_BUILD_MACOS: autoconf automake pkg-config libtool ccache make cmake gcc git curl gperf
+  # Homebrew has built no bottles for Intel Macs since September 2026, so on the Intel runner the list above was compiled from source: 33
+  # formulae with their dependencies (gcc, Rust, Python, Ruby...), still going after three hours. There the image's own autoconf, pkg-config,
+  # libtool, cmake, git and curl are kept, and only what it lacks is added: small formulae that build in about a minute. gcc and ccache are
+  # left out: on macOS the Monero build compiles with Apple's clang (its depends toolchain file), and ccache only speeds up a rebuild.
+  DEPS_BUILD_MACOS_INTEL: automake make gperf
 
 jobs:
   build:
@@ -131,13 +136,20 @@ jobs:
           # The formulae of the runner image, not whatever Homebrew has published since
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_UPGRADE: 1
+          INTEL: ${{ matrix.host == 'macos-15-intel' }}
         run: |
-          brew uninstall --force --ignore-dependencies $DEPS_BUILD_MACOS
-          brew install --force $DEPS_BUILD_MACOS
+          if [ "$INTEL" = true ]; then
+            brew install $DEPS_BUILD_MACOS_INTEL
+            listed="autoconf pkgconf libtool cmake git curl $DEPS_BUILD_MACOS_INTEL"
+          else
+            brew uninstall --force --ignore-dependencies $DEPS_BUILD_MACOS
+            brew install --force $DEPS_BUILD_MACOS
+            listed=$DEPS_BUILD_MACOS
+          fi
           {
             echo "### Build packages (${{ matrix.target }})"
             echo '```'
-            brew list --versions $DEPS_BUILD_MACOS || true
+            brew list --versions $listed || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
