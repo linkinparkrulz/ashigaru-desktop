@@ -19,6 +19,22 @@ class SplashWindowTest {
     }
 
     @Test
+    void theShapeComesOffOnlyWhenTheWindowManagerChangesTheWidth() {
+        assertFalse(SplashWindow.resizedByWindowManager(500, 500));
+        assertFalse(SplashWindow.resizedByWindowManager(500, 500.5), "rounding at a fractional scale");
+        assertTrue(SplashWindow.resizedByWindowManager(500, 1420), "tiled: Hyprland gave it the whole screen");
+        assertTrue(SplashWindow.resizedByWindowManager(500, 300), "tiled into a narrower column");
+    }
+
+    @Test
+    void theEagleCrossesTheScreenOnlyInWindowsLeftWhereTheyWerePut() {
+        assertFalse(AshigaruSplashController.moved(710, 350, 1210, 850, 710, 350, 1210, 850));
+        assertFalse(AshigaruSplashController.moved(710.5, 350, 1210, 849.5, 710, 350, 1210, 850), "rounding");
+        assertTrue(AshigaruSplashController.moved(960, 0, 960, 1200, 710, 350, 1210, 850), "tiled beside the splash");
+        assertTrue(AshigaruSplashController.moved(710, 350, 1210, 800, 710, 350, 1210, 850), "kept its place but not its size");
+    }
+
+    @Test
     void nativeShapeExcludesCornersButKeepsTheRingAndTorRecoveryControls() {
         for(double scale : new double[]{1, 1.25, 1.5, 2}) {
             short[] rows = LinuxSplashShape.rectangles(scale);

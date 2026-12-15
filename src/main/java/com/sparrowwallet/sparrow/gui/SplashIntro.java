@@ -166,6 +166,11 @@ public final class SplashIntro extends Transition {
         rest();
     }
 
+    /** Takes this intro's wing transform off the eagle, so that another intro can fly the same eagle */
+    void release() {
+        eagle.getTransforms().remove(wings);
+    }
+
     private void apply(Pose pose) {
         circle.setOpacity(pose.circleOpacity());
         circle.setScaleX(pose.circleScale());

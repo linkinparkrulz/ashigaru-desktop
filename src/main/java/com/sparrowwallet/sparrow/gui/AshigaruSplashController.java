@@ -114,17 +114,52 @@ public class AshigaruSplashController implements Initializable {
             intro = null;
         }
         if(intro == null) {
-            Node eagle = logoEagle;
-            if(beatingEagle != null) {
-                eagle = flier();
-                orb.getChildren().add(eagle);
-                inOrb = eagle;
-            }
-            intro = intro(eagle, LOGO * 0.29, LOGO * 0.22);
+            playInOrb(0);
+            return;
         }
         intro.setOnLanded(this::land);
         intro.prepare();
         intro.play();
+    }
+
+    /** The eagle swoops in within the ring, from {@code from} of the way through the intro (0 to 1) */
+    private void playInOrb(double from) {
+        Node eagle = logoEagle;
+        if(beatingEagle != null) {
+            eagle = flier();
+            orb.getChildren().add(eagle);
+            inOrb = eagle;
+        }
+        intro = intro(eagle, LOGO * 0.29, LOGO * 0.22);
+        intro.setOnLanded(this::land);
+        intro.prepare();
+        if(from > 0) {
+            intro.jumpTo(SplashIntro.DURATION.multiply(from));
+        }
+        intro.play();
+    }
+
+    /**
+     * The window the eagle crosses the screen in did not stay where it was put, or the splash moved from under it: a tiling window
+     * manager (Hyprland, sway, i3) gave one of them a place and size of its own. The eagle would fly in a tile beside the logo, so it
+     * carries on within the ring instead, from as far as it had got.
+     */
+    private void abandonCrossing() {
+        if(flight == null || intro == null || stopped) {
+            return;
+        }
+        double from = Math.min(1, Math.max(0, intro.getCurrentTime().toMillis() / SplashIntro.DURATION.toMillis()));
+        log.debug("The window manager placed the splash's windows itself: the eagle flies in within the ring");
+        intro.setOnLanded(() -> {});
+        intro.stop();
+        intro.release();
+        closeFlight();
+        playInOrb(from);
+    }
+
+    /** Whether a window is not where it was put, or not the size it was given; a pixel either way is rounding */
+    static boolean moved(double x, double y, double width, double height, double wantedX, double wantedY, double wantedWidth, double wantedHeight) {
+        return Math.abs(x - wantedX) > 1 || Math.abs(y - wantedY) > 1 || Math.abs(width - wantedWidth) > 1 || Math.abs(height - wantedHeight) > 1;
     }
 
     private SplashIntro flyAcrossScreen(Stage splash) {
@@ -157,7 +192,36 @@ public class AshigaruSplashController implements Initializable {
         SplashIntro crossing = intro(eagle, screen.getMaxX() + OFF_SCREEN - centreX, screen.getMaxY() + OFF_SCREEN - centreY);
         crossing.prepare();
         flight.show();
+        watchPlacement(flight, left, top, width, height);
+        watchPlacement(splash, splash.getX(), splash.getY(), splash.getWidth(), splash.getHeight());
         return crossing;
+    }
+
+    /** Until the eagle lands, the crossing is given up if the window does not keep the place and size it has now */
+    private void watchPlacement(Stage window, double x, double y, double width, double height) {
+        Stage crossing = flight;
+        javafx.beans.InvalidationListener check = new javafx.beans.InvalidationListener() {
+            @Override
+            public void invalidated(javafx.beans.Observable observable) {
+                if(flight != crossing) {
+                    unwatch(window, this);
+                } else if(moved(window.getX(), window.getY(), window.getWidth(), window.getHeight(), x, y, width, height)) {
+                    unwatch(window, this);
+                    abandonCrossing();
+                }
+            }
+        };
+        window.xProperty().addListener(check);
+        window.yProperty().addListener(check);
+        window.widthProperty().addListener(check);
+        window.heightProperty().addListener(check);
+    }
+
+    private static void unwatch(Stage window, javafx.beans.InvalidationListener check) {
+        window.xProperty().removeListener(check);
+        window.yProperty().removeListener(check);
+        window.widthProperty().removeListener(check);
+        window.heightProperty().removeListener(check);
     }
 
     /**
