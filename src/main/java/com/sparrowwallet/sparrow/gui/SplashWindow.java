@@ -37,7 +37,10 @@ final class SplashWindow {
             stage.setOpacity(0);
             stage.show();
             try {
-                LinuxSplashShape.apply(stage);
+                long shaped = LinuxSplashShape.apply(stage);
+                if(shaped != 0) {
+                    unshapeWhenResized(stage, shaped);
+                }
             } catch(RuntimeException | LinkageError e) {
                 log.debug("Window shaping unavailable for the Linux splash", e);
             } finally {
@@ -47,6 +50,38 @@ final class SplashWindow {
             stage.show();
         }
         return stage;
+    }
+
+    /**
+     * The shape fits the splash at its own width. A window manager that sizes windows itself (a tiling one) makes it wider, with the logo
+     * centred in it and outside the shape, so the shape comes off and the whole window shows. Growing taller is the splash's own doing:
+     * the Tor recovery controls, below the logo, which the shape leaves room for.
+     */
+    private static void unshapeWhenResized(Stage stage, long nativeWindow) {
+        double width = stage.getWidth();
+        javafx.beans.value.ChangeListener<Number> listener = new javafx.beans.value.ChangeListener<>() {
+            @Override
+            public void changed(javafx.beans.value.ObservableValue<? extends Number> observable, Number before, Number now) {
+                if(!resizedByWindowManager(width, now.doubleValue())) {
+                    return;
+                }
+                stage.widthProperty().removeListener(this);
+                try {
+                    LinuxSplashShape.clear(nativeWindow);
+                    log.debug("The window manager resized the splash to " + now + " wide: shape removed");
+                } catch(RuntimeException | LinkageError e) {
+                    log.debug("Could not remove the Linux splash's shape", e);
+                }
+            }
+        };
+        stage.widthProperty().addListener(listener);
+        //It may have been resized already, before the listener was added
+        listener.changed(stage.widthProperty(), width, stage.getWidth());
+    }
+
+    /** Whether the window is no longer the width it was shaped at; a pixel either way is rounding */
+    static boolean resizedByWindowManager(double shapedWidth, double width) {
+        return Math.abs(width - shapedWidth) > 1;
     }
 
     static boolean canBeSeeThrough() {

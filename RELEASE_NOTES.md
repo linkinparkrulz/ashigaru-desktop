@@ -1,3 +1,29 @@
+# Ashigaru Desktop 2.0.1
+
+*Released 2026-12-16*
+
+2.0.0 with one fix, for Linux. Coming from 1.5.1, read the 2.0.0 notes below, starting with
+Upgrading from 1.5.1: everything there is in 2.0.1.
+
+## Fixes
+
+- **The splash shows whole on tiling window managers.** On Hyprland (Omarchy) and sway, the splash
+  was black for several seconds and then showed the logo with the eagle already landed: the window
+  manager stretched the splash to fill the screen, and the round cut-out made for the splash stayed
+  in its top left corner. The splash now shows whole there, with the eagle flying in within the ring.
+
+## Downloads
+
+| Platform | Package |
+|---|---|
+| Windows 10+ | `Ashigaru-2.0.1.exe` |
+| macOS Apple Silicon, 11.0+ | `Ashigaru-2.0.1-aarch64.dmg` |
+| macOS Intel, 11.0+ | `Ashigaru-2.0.1-x86_64.dmg` |
+| Linux x86_64 | `Ashigaru-2.0.1-x86_64.AppImage` |
+| Linux 64-bit Arm | `Ashigaru-2.0.1-aarch64.AppImage` |
+
+Verify it as described for 2.0.0 below: the signer must be `1K8CDoBYWBuaeAhejLAk5hiACAgbbPnDCJ`.
+
 # Ashigaru Desktop 2.0.0
 
 *Released 2026-12-16*
