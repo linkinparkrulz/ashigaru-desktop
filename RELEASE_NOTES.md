@@ -374,6 +374,10 @@ never used are gone, and every release is signed, attested and built from pinned
 - **A coin waiting for Whirlpool says "awaiting a round"**, not "in a round", on the Whirlpool view.
 - **The amber note on Badbank (and the Whirlpool and syncing notes) no longer gets cut off** when it
   needs more than one line.
+- **The splash shows whole on tiling window managers.** On Hyprland (Omarchy) and sway, the splash
+  was black for several seconds and then showed the logo with the eagle already landed: the window
+  manager stretched the splash to fill the screen, and the round cut-out made for the splash stayed
+  in its top left corner. The splash now shows whole there, with the eagle flying in within the ring.
 
 ## Removed
 
