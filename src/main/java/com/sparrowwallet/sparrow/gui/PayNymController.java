@@ -20,7 +20,7 @@ import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
-import javafx.scene.control.TextField;
+import javafx.scene.control.TextArea;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.StackPane;
@@ -68,7 +68,7 @@ public class PayNymController {
     @FXML private ComboBox<Wallet> walletCombo;
     @FXML private Label noWalletLabel;
     @FXML private VBox identityBox;
-    @FXML private TextField paymentCodeField;
+    @FXML private TextArea paymentCodeField;
     @FXML private Button copyCodeBtn;
     @FXML private Button claimBtn;
     @FXML private VBox resultBox;
@@ -277,7 +277,7 @@ public class PayNymController {
             claimBtn.setDisable(false);
             claimBtn.setText("Create PayNym");
             setResult(IDLE, FontAwesome5.Glyph.USER_PLUS, "No PayNym yet",
-                    "paynym.rs has no PayNym for this payment code. Create one to see the name and picture it gets, then claim it as this wallet's.");
+                    "Create a PayNym to get a public name and picture, then claim it for this wallet.");
             show(refreshBtn, true);
             return;
         }
@@ -288,7 +288,7 @@ public class PayNymController {
             claimBtn.setText("Claim PayNym");
             handle = status.handle();
             setResult(IDLE, FontAwesome5.Glyph.USER_PLUS, handle == null ? "PayNym not claimed yet" : handle,
-                    "This payment code's PayNym, not claimed yet. Claim it to prove it is this wallet's: Ashigaru signs for it with the payment code's key.");
+                    "This PayNym is unclaimed. To claim it, Ashigaru signs with your payment code’s key.");
             show(copyHandleBtn, handle != null);
             showAvatar(status.avatar());
             show(refreshBtn, true);
@@ -299,7 +299,7 @@ public class PayNymController {
         show(claimBtn, false);
         handle = status.handle();
         setResult(SUCCESS, FontAwesome5.Glyph.CHECK_CIRCLE, handle == null ? "PayNym claimed" : handle,
-                "This wallet's PayNym. Share the name so others can find your payment code."
+                (handle == null ? "This wallet has claimed its PayNym." : "Share this name so others can find your payment code.")
                         + (status.segwitAdded() ? "" : " Senders will pay it at legacy addresses: it has no segwit payment code yet."));
         show(copyHandleBtn, handle != null);
         showAvatar(status.avatar());

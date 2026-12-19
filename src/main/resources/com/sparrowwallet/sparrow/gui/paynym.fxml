@@ -2,78 +2,77 @@
 
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.*?>
-<?import javafx.scene.layout.*?>
 <?import javafx.scene.image.ImageView?>
+<?import javafx.scene.layout.*?>
 
-<!-- styleClass lists are comma separated in FXML: "a b" adds ONE class named "a b", which no selector matches -->
-<!-- Like Sign, the root is not a ScrollPane: ToolsController already scrolls every tool -->
-<VBox xmlns="http://javafx.com/javafx"
-      xmlns:fx="http://javafx.com/fxml"
-      fx:id="root"
-      fx:controller="com.sparrowwallet.sparrow.gui.PayNymController"
+<!-- ToolsController provides the scrolling container. -->
+<VBox xmlns="http://javafx.com/javafx" xmlns:fx="http://javafx.com/fxml"
+      fx:id="root" fx:controller="com.sparrowwallet.sparrow.gui.PayNymController"
       stylesheets="@ashigaru.css, @../darktheme.css"
-      spacing="16" styleClass="verifier-panel, verifier-tool">
+      spacing="16" styleClass="verifier-panel, verifier-tool, paynym-panel">
     <padding><Insets top="22" right="22" bottom="22" left="22"/></padding>
+    <VBox spacing="4" styleClass="verifier-hero">
+        <Label text="PayNym" styleClass="verifier-hero-title"/>
+        <Label wrapText="true" minHeight="-Infinity" styleClass="verifier-hero-sub"
+               text="Share one name to receive bitcoin at a fresh address every time."/>
+    </VBox>
 
-    <HBox spacing="16" alignment="CENTER_LEFT" styleClass="verifier-hero">
-        <padding><Insets top="18" right="20" bottom="18" left="20"/></padding>
-        <VBox spacing="3" HBox.hgrow="ALWAYS">
-            <Label text="PayNym" styleClass="verifier-hero-title"/>
-            <Label minHeight="-Infinity" text="A PayNym is a public name and picture for a wallet's BIP47 payment code. Someone who knows the name can pay you at a new address every time, without asking you for one."
-                   wrapText="true" styleClass="verifier-hero-sub"/>
-        </VBox>
-    </HBox>
-
-    <HBox spacing="16" VBox.vgrow="ALWAYS" alignment="TOP_LEFT">
-        <!-- Which wallet, and what claiming does -->
-        <VBox spacing="16" HBox.hgrow="ALWAYS" minWidth="420">
-            <VBox spacing="10" styleClass="ag-card, verifier-step">
-                <padding><Insets top="16" right="16" bottom="16" left="16"/></padding>
-                <Label text="Wallet" styleClass="step-title"/>
+    <HBox spacing="16" minHeight="-Infinity">
+        <VBox spacing="16" HBox.hgrow="ALWAYS" minWidth="340" styleClass="ag-card, paynym-card">
+            <VBox spacing="8">
+                <Label text="Wallet" labelFor="${walletCombo}" styleClass="paynym-heading"/>
                 <ComboBox fx:id="walletCombo" maxWidth="Infinity" promptText="Choose a wallet"/>
                 <Label fx:id="noWalletLabel" minHeight="-Infinity" wrapText="true" styleClass="field-label, verifier-status-warn"
                        visible="false" managed="false"/>
-                <VBox fx:id="identityBox" spacing="6">
-                    <Label text="Payment code" styleClass="field-label"/>
-                    <HBox alignment="CENTER_LEFT" spacing="8">
-                        <TextField fx:id="paymentCodeField" editable="false" HBox.hgrow="ALWAYS" styleClass="address-field"/>
-                        <Button fx:id="copyCodeBtn" minWidth="-Infinity" text="Copy" onAction="#onCopyCode" styleClass="secondary-btn"/>
-                    </HBox>
-                </VBox>
             </VBox>
-
-            <VBox spacing="10" styleClass="ag-card, verifier-step">
-                <padding><Insets top="16" right="16" bottom="16" left="16"/></padding>
-                <Label text="What a PayNym shares" styleClass="step-title"/>
-                <Label minHeight="-Infinity" wrapText="true" styleClass="field-label"
-                       text="Creating a PayNym registers this wallet's payment code at the PayNym directory, paynym.rs, which gives it a name and a picture. Anyone can then look the name up and see the payment code, which PayNyms it follows and which follow it. Claiming it then proves it is this wallet's."/>
-                <Label minHeight="-Infinity" wrapText="true" styleClass="field-label"
-                       text="Your balance, addresses and transactions are not shared, and payments to a payment code go to addresses only you and the sender can work out. The request goes through Tor. It is the same PayNym Ashigaru Mobile shows for the same seed and passphrase, so a PayNym claimed there already belongs to this wallet."/>
+            <VBox fx:id="identityBox" spacing="8">
+                <HBox alignment="CENTER_LEFT" spacing="8">
+                    <Label text="BIP47 payment code" styleClass="paynym-heading"/>
+                    <Region HBox.hgrow="ALWAYS"/>
+                    <Button fx:id="copyCodeBtn" text="Copy code" onAction="#onCopyCode" styleClass="secondary-btn"/>
+                </HBox>
+                <TextArea fx:id="paymentCodeField" accessibleText="BIP47 payment code" editable="false"
+                          wrapText="true" prefRowCount="4" minHeight="-Infinity" styleClass="address-field"/>
             </VBox>
-
-            <Button minWidth="-Infinity" fx:id="claimBtn" text="Create PayNym" onAction="#onClaim"
-                    styleClass="primary-btn, verify-btn" maxWidth="Infinity"/>
+            <VBox spacing="5" styleClass="paynym-note">
+                <Label text="Using Ashigaru Mobile?" styleClass="paynym-heading"/>
+                <Label wrapText="true" minHeight="-Infinity" styleClass="field-label"
+                       text="The same seed and passphrase give you the same PayNym on both devices. If you claimed it on mobile, it’s already yours here."/>
+            </VBox>
         </VBox>
 
-        <!-- The wallet's PayNym, as the directory has it -->
-        <VBox fx:id="resultBox" spacing="10" minWidth="320" prefWidth="360" maxWidth="360"
-              styleClass="ag-card, verifier-result-box, verifier-result-idle">
-            <padding><Insets top="16" right="16" bottom="16" left="16"/></padding>
-            <HBox alignment="CENTER_LEFT" spacing="10">
-                <Label fx:id="resultIcon" styleClass="verifier-result-icon" minWidth="-Infinity"/>
-                <Label fx:id="resultTitleLabel" wrapText="true" minHeight="-Infinity" styleClass="verifier-result-title"
-                       HBox.hgrow="ALWAYS" maxWidth="Infinity"/>
-            </HBox>
-            <!-- The PayNym's picture, as paynym.rs draws it for the code: only there once the directory has the code -->
-            <StackPane fx:id="avatarBox" alignment="CENTER" visible="false" managed="false">
-                <padding><Insets top="6" bottom="6"/></padding>
+        <VBox fx:id="resultBox" alignment="CENTER" spacing="12" minWidth="280" prefWidth="340" maxWidth="340"
+              styleClass="ag-card, verifier-result-box, verifier-result-idle, paynym-card">
+            <StackPane fx:id="avatarBox" visible="false" managed="false">
                 <ImageView fx:id="avatarView" fitWidth="160" fitHeight="160" preserveRatio="true" smooth="true"/>
             </StackPane>
-            <Label fx:id="resultDetailLabel" wrapText="true" minHeight="-Infinity" styleClass="field-label"/>
-            <Button minWidth="-Infinity" fx:id="copyHandleBtn" text="Copy PayNym name" onAction="#onCopyHandle"
+            <HBox alignment="CENTER" spacing="8">
+                <Label fx:id="resultIcon" styleClass="verifier-result-icon" minWidth="-Infinity"/>
+                <Label fx:id="resultTitleLabel" wrapText="true" minHeight="-Infinity" textAlignment="CENTER" styleClass="verifier-result-title"/>
+            </HBox>
+            <Label fx:id="resultDetailLabel" wrapText="true" minHeight="-Infinity" textAlignment="CENTER" styleClass="field-label"/>
+            <Button fx:id="claimBtn" text="Create PayNym" onAction="#onClaim" styleClass="primary-btn, verify-btn" maxWidth="Infinity"/>
+            <Button fx:id="copyHandleBtn" text="Copy PayNym name" onAction="#onCopyHandle"
                     styleClass="secondary-btn" maxWidth="Infinity" visible="false" managed="false"/>
-            <Button minWidth="-Infinity" fx:id="refreshBtn" text="Check again" onAction="#onRefresh"
+            <Button fx:id="refreshBtn" text="Check again" onAction="#onRefresh"
                     styleClass="secondary-btn" maxWidth="Infinity" visible="false" managed="false"/>
         </VBox>
     </HBox>
+
+    <GridPane hgap="32" minHeight="-Infinity" styleClass="ag-card, paynym-card">
+        <columnConstraints>
+            <ColumnConstraints percentWidth="50"/>
+            <ColumnConstraints percentWidth="50"/>
+        </columnConstraints>
+        <VBox spacing="6">
+            <Label text="What’s public" styleClass="paynym-heading"/>
+            <Label wrapText="true" minHeight="-Infinity" styleClass="field-label"
+                   text="Creating a PayNym lists your name, picture and payment code on paynym.rs. Anyone can see who you follow and who follows you. Claiming proves you control the payment code."/>
+        </VBox>
+        <VBox spacing="6" GridPane.columnIndex="1">
+            <Label text="What stays private" styleClass="paynym-heading"/>
+            <Label wrapText="true" minHeight="-Infinity" styleClass="field-label"
+                   text="The directory doesn’t receive your balance, addresses or transactions. Only you and the sender can derive each payment address. Ashigaru contacts the directory through Tor."/>
+        </VBox>
+    </GridPane>
 </VBox>

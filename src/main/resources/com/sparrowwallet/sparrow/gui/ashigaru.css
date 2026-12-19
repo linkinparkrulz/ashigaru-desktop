@@ -2082,6 +2082,14 @@
 .verifier-panel .check-box { -fx-font-family: "Roboto", sans-serif; -fx-text-fill: -ag-text-dim; }
 .verifier-panel .field-label { -fx-font-family: "Roboto", sans-serif; }
 
+/* Tools > PayNym: keep the status colour on the icon, not the whole profile. */
+.paynym-panel .paynym-card { -fx-padding: 20; -fx-border-color: -ag-border; }
+.paynym-panel .paynym-heading { -fx-font-family: "Roboto Medium"; -fx-font-size: 14px; -fx-text-fill: -ag-text; }
+.paynym-panel .paynym-note { -fx-border-color: -ag-border transparent transparent transparent; -fx-padding: 14 0 0 0; }
+.paynym-panel .field-label { -fx-line-spacing: 2px; }
+.paynym-panel .paynym-card .verifier-result-title { -fx-font-family: "Roboto Medium"; -fx-font-size: 18px; }
+.paynym-panel .verifier-result-success .verifier-result-title { -fx-text-fill: -ag-text; }
+
 /* Verifier: the answer card beside the inputs, and the typed-input section. Scoped to .verifier-tool so Stats, Logs,
    Swaps and the update dialog, which share the generic verifier-* classes, are not moved. */
 .verifier-tool .verifier-result-box { -fx-padding: 16; -fx-background-color: -ag-bg-light; -fx-border-width: 1; }
