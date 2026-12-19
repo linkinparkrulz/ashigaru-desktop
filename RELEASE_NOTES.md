@@ -5,6 +5,11 @@
 2.0.0 with one fix, for Linux. Coming from 1.5.1, read the 2.0.0 notes below, starting with
 Upgrading from 1.5.1: everything there is in 2.0.1.
 
+**Updating from 1.5.x on Linux: choose the x86_64 AppImage.** The 1.5.x updater preselects
+`Ashigaru-2.0.1-aarch64.AppImage`, the 64-bit Arm build, which will not start on an Intel or AMD PC.
+In Preferences → Update, open the Package list and choose `Ashigaru-2.0.1-x86_64.AppImage`. From 2.0.0
+the updater picks the AppImage for your processor.
+
 ## Fixes
 
 - **The splash shows whole on tiling window managers.** On Hyprland (Omarchy) and sway, the splash
@@ -37,6 +42,9 @@ never used are gone, and every release is signed, attested and built from pinned
 
 ## Upgrading from 1.5.1
 
+- **On Linux, choose the x86_64 AppImage in the updater.** 1.5.1 preselects the first AppImage in the
+  release, which is now the 64-bit Arm build (`-aarch64`) and will not start on an Intel or AMD PC.
+  Open the Package list and choose the `-x86_64.AppImage`. 2.0 picks the one for your processor.
 - **Your wallets carry over.** They stay in `~/.ashigaru` (or `%APPDATA%\Ashigaru`). 2.0 opens
   wallets and settings files made by 1.5.1; this was tested against a wallet created with 1.5.1. Back
   up your wallet and seed words before upgrading, as always.
