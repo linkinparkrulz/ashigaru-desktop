@@ -110,6 +110,40 @@ class PayNymScreenTest {
         return screen.get();
     }
 
+    /** A small PNG, standing in for the picture paynym.rs draws */
+    static byte[] png() {
+        try {
+            java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(60, 60, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(image, "png", out);
+            return out.toByteArray();
+        } catch(IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** A directory whose answers come from post, and which has a picture for every code it is asked about */
+    private static PayNymClaim.Directory withPicture(PayNymClaim.Directory post, List<String> asked) {
+        return new PayNymClaim.Directory() {
+            @Override
+            public Map<String, Object> post(String path, Map<String, String> headers, Map<String, Object> body) throws IOException {
+                return post.post(path, headers, body);
+            }
+
+            @Override
+            public byte[] avatar(String code) {
+                asked.add(code);
+                return png();
+            }
+        };
+    }
+
+    private static boolean pictureShown(Screen s) {
+        javafx.scene.Node box = s.get("avatarBox");
+        javafx.scene.image.ImageView view = s.get("avatarView");
+        return box.isVisible() && box.isManaged() && view.getImage() != null && !view.getImage().isError();
+    }
+
     private static Map<String, Object> listed(Wallet wallet, boolean claimed) {
         return Map.of("nymID", "nymid123", "nymName", "frosty-river-42",
                 "codes", List.of(Map.of("code", wallet.getPaymentCode().toString(), "claimed", claimed, "segwit", true)));
@@ -162,11 +196,14 @@ class PayNymScreenTest {
                 default -> throw new IOException("unexpected " + path);
             };
         };
-        Screen s = load(List.of(wallet), directory, null);
+        List<String> pictures = new ArrayList<>();
+        Screen s = load(List.of(wallet), withPicture(directory, pictures), null);
         onFx(() -> {
             assertEquals("No PayNym claimed yet", s.title().getText());
             assertFalse(s.claim().isDisabled());
+            assertFalse(pictureShown(s), "a code the directory does not have has no picture");
         });
+        assertTrue(pictures.isEmpty(), "no picture is asked for a code the directory does not list");
 
         //Cancelled: nothing is sent
         PayNymController.confirmClaim = () -> false;
@@ -179,22 +216,44 @@ class PayNymScreenTest {
             assertEquals("+frosty-river-42", s.title().getText());
             assertFalse(s.claim().isVisible(), "nothing left to claim");
             assertTrue(s.copyHandle().isVisible());
+            assertTrue(pictureShown(s), "the claimed PayNym's picture is shown");
         });
+        assertEquals(List.of(wallet.getPaymentCode().toString()), pictures);
         assertEquals(List.of("/api/v1/nym", "/api/v1/create", "/api/v1/claim", "/api/v1/nym/add", "/api/v1/nym"), paths);
     }
 
     @Test
     void aPayNymClaimedElsewhereIsShownAndNotClaimedAgain() throws Exception {
         Wallet wallet = wallet();
-        Screen s = load(List.of(wallet), (path, headers, body) -> {
+        Screen s = load(List.of(wallet), withPicture((path, headers, body) -> {
             assertEquals("/api/v1/nym", path);
             return listed(wallet, true);
-        }, null);
+        }, new ArrayList<>()), null);
         onFx(() -> {
             assertEquals("+frosty-river-42", s.title().getText());
             assertFalse(s.claim().isVisible());
             assertTrue(s.copyHandle().isVisible());
-            assertFalse(((javafx.scene.Node)s.get("avatarBox")).isManaged(), "no gap where a picture that has not arrived would go");
+            assertTrue(pictureShown(s));
+        });
+    }
+
+    @Test
+    void aPictureThatCannotBeFetchedLeavesNoGap() throws Exception {
+        Wallet wallet = wallet();
+        Screen s = load(List.of(wallet), new PayNymClaim.Directory() {
+            @Override
+            public Map<String, Object> post(String path, Map<String, String> headers, Map<String, Object> body) {
+                return listed(wallet, true);
+            }
+
+            @Override
+            public byte[] avatar(String code) throws IOException {
+                throw new IOException("connection reset");
+            }
+        }, null);
+        onFx(() -> {
+            assertEquals("+frosty-river-42", s.title().getText(), "the PayNym is shown without its picture");
+            assertFalse(((javafx.scene.Node)s.get("avatarBox")).isManaged(), "no gap where the picture would go");
         });
     }
 

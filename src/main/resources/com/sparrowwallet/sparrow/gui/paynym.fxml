@@ -3,7 +3,7 @@
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<?import com.sparrowwallet.sparrow.control.PayNymAvatar?>
+<?import javafx.scene.image.ImageView?>
 
 <!-- styleClass lists are comma separated in FXML: "a b" adds ONE class named "a b", which no selector matches -->
 <!-- Like Sign, the root is not a ScrollPane: ToolsController already scrolls every tool -->
@@ -64,8 +64,10 @@
                 <Label fx:id="resultTitleLabel" wrapText="true" minHeight="-Infinity" styleClass="verifier-result-title"
                        HBox.hgrow="ALWAYS" maxWidth="Infinity"/>
             </HBox>
+            <!-- The PayNym's picture, as paynym.rs draws it for the code: only there once the directory has the code -->
             <StackPane fx:id="avatarBox" alignment="CENTER" visible="false" managed="false">
-                <PayNymAvatar fx:id="avatar" prefWidth="120" prefHeight="120" maxWidth="120" maxHeight="120"/>
+                <padding><Insets top="6" bottom="6"/></padding>
+                <ImageView fx:id="avatarView" fitWidth="160" fitHeight="160" preserveRatio="true" smooth="true"/>
             </StackPane>
             <Label fx:id="resultDetailLabel" wrapText="true" minHeight="-Infinity" styleClass="field-label"/>
             <Button minWidth="-Infinity" fx:id="copyHandleBtn" text="Copy PayNym name" onAction="#onCopyHandle"

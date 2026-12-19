@@ -31,10 +31,21 @@ public class PayNymClaim {
     /** The directory's endpoints, as JSON in and out. Replaced by tests, which have no Tor and no directory. */
     public interface Directory {
         Map<String, Object> post(String path, Map<String, String> headers, Map<String, Object> body) throws IOException;
+
+        /** The PayNym's picture, the PNG paynym.rs draws for a code it lists, or null when it has none */
+        default byte[] avatar(String code) throws IOException {
+            return null;
+        }
     }
 
-    /** What the directory holds for a payment code once it has been asked */
-    public record Status(boolean claimed, String nymId, String nymName, boolean segwitAdded) {
+    /** The most a picture may weigh: paynym.rs sends 600 by 600 PNGs of well under this */
+    static final int AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+
+    /**
+     * What the directory holds for a payment code once it has been asked: whether it is claimed, its name, and its picture.
+     * The picture is null when it could not be fetched; the rest stands without it.
+     */
+    public record Status(boolean claimed, String nymId, String nymName, boolean segwitAdded, byte[] avatar) {
         public String handle() {
             return nymName == null || nymName.isBlank() ? null : "+" + nymName;
         }
@@ -43,7 +54,7 @@ public class PayNymClaim {
     private final Directory directory;
 
     public PayNymClaim() {
-        this(PayNymClaim::torDirectory);
+        this(new TorDirectory());
     }
 
     public PayNymClaim(Directory directory) {
@@ -69,7 +80,15 @@ public class PayNymClaim {
             }
             throw e;
         }
-        return status(nym, code);
+        Status status = status(nym, code);
+        //paynym.rs only draws a picture for a code it lists, so it is asked for once the code is known to be there
+        byte[] avatar = null;
+        try {
+            avatar = directory.avatar(code.toString());
+        } catch(IOException e) {
+            log.info("Could not fetch the PayNym's picture", e);
+        }
+        return new Status(status.claimed(), status.nymId(), status.nymName(), status.segwitAdded(), avatar);
     }
 
     /**
@@ -181,25 +200,50 @@ public class PayNymClaim {
                 }
             }
         }
-        return new Status(claimed, (String)nym.get("nymID"), (String)nym.get("nymName"), segwit);
+        return new Status(claimed, (String)nym.get("nymID"), (String)nym.get("nymName"), segwit, null);
     }
 
     /** The directory at its onion address through Tor, refused when offline or without Tor, as every PayNym request is */
-    private static Map<String, Object> torDirectory(String path, Map<String, String> headers, Map<String, Object> body) throws IOException {
-        String refusal = TorOnly.refusal();
-        com.google.common.net.HostAndPort tor = refusal == null ? AppServices.getHttpClientService().getTorProxy() : null;
-        if(tor == null) {
-            throw new IOException("PayNym directory not contacted: " + (refusal != null ? refusal : "Tor is not running") + ".");
-        }
-        try {
-            return PayNymService.postDirect(ProxiedHttp.socks(tor), PayNymService.HOST_URL + path, headers, new Gson().toJson(body),
-                    PayNymService.LOOKUP_TIMEOUT_MILLIS).blockingFirst();
-        } catch(RuntimeException e) {
-            //blockingFirst wraps a checked failure
-            if(e.getCause() instanceof IOException io) {
-                throw io;
+    private static class TorDirectory implements Directory {
+        @Override
+        public Map<String, Object> post(String path, Map<String, String> headers, Map<String, Object> body) throws IOException {
+            try {
+                return PayNymService.postDirect(ProxiedHttp.socks(tor()), PayNymService.HOST_URL + path, headers, new Gson().toJson(body),
+                        PayNymService.LOOKUP_TIMEOUT_MILLIS).blockingFirst();
+            } catch(RuntimeException e) {
+                //blockingFirst wraps a checked failure
+                if(e.getCause() instanceof IOException io) {
+                    throw io;
+                }
+                throw e;
             }
-            throw e;
+        }
+
+        @Override
+        public byte[] avatar(String code) throws IOException {
+            if(!code.matches("PM8T[1-9A-HJ-NP-Za-km-z]{1,200}")) {
+                throw new IOException("Not a payment code");
+            }
+            java.net.URL url = new java.net.URL(PayNymService.HOST_URL + "/" + code + "/avatar");
+            try(ProxiedHttp.Response response = ProxiedHttp.request("GET", url, Map.of(), null, ProxiedHttp.socks(tor()), null,
+                    PayNymService.LOOKUP_TIMEOUT_MILLIS, PayNymService.LOOKUP_TIMEOUT_MILLIS, AVATAR_MAX_BYTES, socket -> {})) {
+                if(response.status() == 404) {
+                    return null;
+                }
+                if(response.status() < 200 || response.status() >= 300) {
+                    throw new PayNymService.DirectoryException(response.status(), null);
+                }
+                return response.body().readAllBytes();
+            }
+        }
+
+        private static com.google.common.net.HostAndPort tor() throws IOException {
+            String refusal = TorOnly.refusal();
+            com.google.common.net.HostAndPort tor = refusal == null ? AppServices.getHttpClientService().getTorProxy() : null;
+            if(tor == null) {
+                throw new IOException("PayNym directory not contacted: " + (refusal != null ? refusal : "Tor is not running") + ".");
+            }
+            return tor;
         }
     }
 }

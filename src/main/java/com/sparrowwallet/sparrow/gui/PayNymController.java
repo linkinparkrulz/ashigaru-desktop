@@ -1,10 +1,13 @@
 package com.sparrowwallet.sparrow.gui;
 
-import com.sparrowwallet.drongo.bip47.PaymentCode;
 import com.sparrowwallet.drongo.wallet.Wallet;
 import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.EventManager;
 import com.sparrowwallet.sparrow.control.PayNymAvatar;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.shape.Rectangle;
+import java.io.ByteArrayInputStream;
 import com.sparrowwallet.sparrow.event.PayNymClaimedEvent;
 import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
 import com.sparrowwallet.sparrow.net.TorOnly;
@@ -43,6 +46,7 @@ public class PayNymController {
     private static final String IDLE = "verifier-result-idle";
     private static final String SUCCESS = "verifier-result-success";
     private static final String ERROR = "verifier-result-error";
+    private static final double AVATAR_SIZE = 160;
 
     /** Where the wallets with a payment code come from. Replaced by tests, which have no running Ashigaru. */
     static Supplier<List<Wallet>> walletSource = PayNymController::openWallets;
@@ -71,7 +75,7 @@ public class PayNymController {
     @FXML private Label resultTitleLabel;
     @FXML private Label resultDetailLabel;
     @FXML private StackPane avatarBox;
-    @FXML private PayNymAvatar avatar;
+    @FXML private ImageView avatarView;
     @FXML private Button copyHandleBtn;
     @FXML private Button refreshBtn;
 
@@ -104,9 +108,11 @@ public class PayNymController {
                 return null;
             }
         });
-        avatar.setForceLoad(true);
-        //The picture only takes room once it has arrived: without a server connection, or for a code with none, there is nothing to show
-        avatar.getChildren().addListener((javafx.collections.ListChangeListener<Node>) change -> show(avatarBox, !avatar.getChildren().isEmpty()));
+        //Rounded corners rather than a circle: a circle cuts off the top of the picture
+        Rectangle corners = new Rectangle(AVATAR_SIZE, AVATAR_SIZE);
+        corners.setArcWidth(28);
+        corners.setArcHeight(28);
+        avatarView.setClip(corners);
 
         List<Wallet> wallets = walletSource.get();
         walletCombo.getItems().setAll(wallets);
@@ -176,6 +182,8 @@ public class PayNymController {
         if(status == null || !status.claimed()) {
             show(claimBtn, true);
             claimBtn.setDisable(false);
+            //A code the directory has but nobody claimed already has its picture: this is the PayNym claiming would take
+            showAvatar(status == null ? null : status.avatar());
             String name = status == null ? null : status.handle();
             setResult(IDLE, FontAwesome5.Glyph.USER_PLUS, "No PayNym claimed yet",
                     (name == null ? "This payment code has no PayNym." : "The directory has the name " + name + " ready for this payment code, but it has not been claimed.")
@@ -191,7 +199,7 @@ public class PayNymController {
                 "This wallet's PayNym. Share the name so others can find your payment code."
                         + (status.segwitAdded() ? "" : " Senders will pay it at legacy addresses: it has no segwit payment code yet."));
         show(copyHandleBtn, handle != null);
-        showAvatar(wallet.getPaymentCode());
+        showAvatar(status.avatar());
     }
 
     private void showFailure(Wallet wallet, String title, Exception e) {
@@ -281,13 +289,19 @@ public class PayNymController {
         Clipboard.getSystemClipboard().setContent(content);
     }
 
-    private void showAvatar(PaymentCode code) {
-        avatar.clearPaymentCode();
-        avatar.setPaymentCode(code);
+    /** The picture paynym.rs drew for the code, or nothing when there is none or it does not decode */
+    private void showAvatar(byte[] png) {
+        Image image = png == null ? null : new Image(new ByteArrayInputStream(png), AVATAR_SIZE * 2, AVATAR_SIZE * 2, true, true);
+        if(image == null || image.isError()) {
+            hideAvatar();
+            return;
+        }
+        avatarView.setImage(image);
+        show(avatarBox, true);
     }
 
     private void hideAvatar() {
-        avatar.clearPaymentCode();
+        avatarView.setImage(null);
         show(avatarBox, false);
     }
 
