@@ -94,6 +94,8 @@ Each release also includes `SHA256SUMS`, `MESSAGE.txt`, and `RELEASE-BIP47-SIGNA
 
 **Upgrading from 1.4.x.** Until 1.4.5, Linux releases also shipped `.deb`, `.rpm` and `.tar.gz` packages, and Windows releases shipped an `.msi`. From 1.5.0 there is one package per platform. The in-app updater offers the AppImage on Linux and the `.exe` on Windows. Once the new version is running you can uninstall the old package; your wallets live in `~/.ashigaru` (or `%APPDATA%\Ashigaru`) and are not touched.
 
+**Updating from 1.5.x on Linux.** The 1.5.x updater preselects the first AppImage in a release, and since 2.0.0 that is the 64-bit Arm one (`-aarch64`), which will not start on an Intel or AMD PC. In Preferences → Update, open the Package list and choose `Ashigaru-X.Y.Z-x86_64.AppImage` instead. From 2.0.0 the updater picks the AppImage for your processor itself.
+
 **macOS installation**
 
 Requires macOS 11.0 (Big Sur) or later. macOS builds are ad-hoc signed but not Developer ID signed or notarized. On macOS Ventura and later, Gatekeeper is stricter for quarantined, non-notarized apps downloaded from the internet — ad-hoc signing alone does not satisfy trust requirements, and you may see "damaged and can't be opened" or a blocked launch. This can also indicate a bad signature or packaging issue, so verify the file hash first (see *Verifying a release* below).
