@@ -2063,6 +2063,7 @@
 .mix-badge.change .mix-badge-text { -fx-text-fill: -ag-warn-ink; }
 .wallet-avatar { -fx-background-color: -ag-bg; -fx-background-radius: 5; -fx-border-color: -ag-border; -fx-border-radius: 5; }
 .wallet-fingerprint { -fx-text-fill: -ag-text-faint; -fx-font-size: 11px; -fx-font-family: 'Roboto Mono', "Monospaced", monospace; -fx-padding: 0 0 0 2; }
+.claim-paynym-link { -fx-font-size: 11px; -fx-padding: 0 0 0 2; }
 .menu-item .label.ag-icon { -fx-font-family: "Font Awesome 5 Free Solid"; -fx-font-size: 12px; }
 
 /* ── Tools pages: a page header, not a red banner ───────────────────────────

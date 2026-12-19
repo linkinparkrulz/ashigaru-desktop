@@ -189,6 +189,10 @@ its name becomes the PayNym. Creating signs nothing and does not claim. If Tor o
 sent on the next connection; a code still waiting when Ashigaru quits is not kept, and Tools → PayNym can create it later. Restored
 wallets are not sent anywhere.
 
+While the open wallet's PayNym exists but is not claimed, a **Claim your PayNym** link shows under the wallet's name in the sidebar
+and opens Tools → PayNym on that wallet. Finding out asks paynym.rs about the payment code through Tor, as the picture does; without
+Tor the link stays hidden. A claimed PayNym is not asked about again.
+
 **Tools → PayNym** shows an open wallet's PayNym: its +name and picture, and whether it is claimed. **Claim PayNym** signs the
 directory's token with the code's notification key, claims the entry, and adds the segwit form of the code, as Ashigaru Mobile does.
 A wallet with no PayNym yet (one made before this release, or restored) shows **Create PayNym** first, then **Claim PayNym**. A

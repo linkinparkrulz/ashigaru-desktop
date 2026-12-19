@@ -59,6 +59,11 @@ public class PayNymController {
         thread.start();
     };
 
+    /** The wallet to choose when the screen next lists wallets, as asked by the sidebar's "Claim your PayNym" link */
+    private static Wallet requested;
+    /** The screen on show, if any, so a request made while it is showing reaches it */
+    private static java.lang.ref.WeakReference<PayNymController> onScreen = new java.lang.ref.WeakReference<>(null);
+
     @FXML private VBox root;
     @FXML private ComboBox<Wallet> walletCombo;
     @FXML private Label noWalletLabel;
@@ -124,12 +129,51 @@ public class PayNymController {
         root.sceneProperty().addListener((observable, old, scene) -> {
             if(scene != null && old == null) {
                 EventManager.get().register(this);
+                onScreen = new java.lang.ref.WeakReference<>(this);
                 showWallets();
+                chooseRequested();
             } else if(scene == null && old != null) {
                 EventManager.get().unregister(this);
+                if(onScreen.get() == this) {
+                    onScreen.clear();
+                }
             }
         });
         showWallets();
+    }
+
+    /**
+     * Chooses the wallet whose PayNym is to be claimed, on the screen now showing or the next one to load. Matched by payment
+     * code, so any account of a wallet chooses the wallet. Called on the FX thread.
+     */
+    static void choose(Wallet wallet) {
+        requested = wallet == null ? null : (wallet.isMasterWallet() ? wallet : wallet.getMasterWallet());
+        PayNymController screen = onScreen.get();
+        if(screen != null) {
+            screen.chooseRequested();
+        }
+    }
+
+    /** Chooses the requested wallet if it is listed. On screen the request is used up either way, so it cannot surprise a later visit. */
+    private boolean chooseRequested() {
+        Wallet wanted = requested;
+        if(onScreen.get() == this) {
+            requested = null;
+        }
+        if(wanted == null || !wanted.hasPaymentCode()) {
+            return false;
+        }
+        String code = wanted.getPaymentCode().toString();
+        for(Wallet wallet : walletCombo.getItems()) {
+            if(wallet.getPaymentCode().toString().equals(code)) {
+                requested = null;
+                if(walletCombo.getValue() != wallet) {
+                    walletCombo.setValue(wallet);
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /** A wallet was opened, closed, locked or deleted: the list is read again */
@@ -174,7 +218,7 @@ public class PayNymController {
             setResult(IDLE, FontAwesome5.Glyph.USER, "No wallet to show", null);
             return;
         }
-        if(walletCombo.getValue() == null) {
+        if(walletCombo.getValue() == null && !chooseRequested()) {
             walletCombo.getSelectionModel().selectFirst();
         }
     }

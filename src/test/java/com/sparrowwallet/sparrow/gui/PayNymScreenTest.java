@@ -50,6 +50,7 @@ class PayNymScreenTest {
             }
         }));
         shown.clear();
+        PayNymController.choose(null);
         PayNymController.walletSource = () -> List.of();
         PayNymController.claimSource = PayNymClaim::new;
         PayNymController.torRefusal = com.sparrowwallet.sparrow.net.TorOnly::refusal;
@@ -231,6 +232,47 @@ class PayNymScreenTest {
         walletsChanged(List.of(second, first));
         onFx(() -> assertSame(first, ((ComboBox<?>)s.get("walletCombo")).getValue()));
         assertEquals(1, paths.size(), "the chosen wallet is not looked up again");
+    }
+
+    @Test
+    void theClaimLinkChoosesItsWalletWhenTheScreenOpens() throws Exception {
+        Wallet first = wallet();
+        first.setName("first");
+        Wallet second = wallet();
+        second.setName("second");
+        //Another wallet of the same seed would share its code, so the second gets one of its own
+        second.getKeystores().clear();
+        second.getKeystores().add(Keystore.fromSeed(new DeterministicSeed("legal winner thank year wave sausage worth useful legal winner thank yellow", "", 0, DeterministicSeed.Type.BIP39),
+                ScriptType.P2WPKH.getDefaultDerivation()));
+        second.setDefaultPolicy(Policy.getPolicy(PolicyType.SINGLE, ScriptType.P2WPKH, second.getKeystores(), 1));
+        List<String> codes = new ArrayList<>();
+        PayNymController.choose(second);
+        Screen s = load(List.of(first, second), withPicture((path, headers, body) -> {
+            codes.add((String)body.get("nym"));
+            return listed(second, false);
+        }, new ArrayList<>()), null);
+        onScreen(s);
+        onFx(() -> assertSame(second, ((ComboBox<?>)s.get("walletCombo")).getValue()));
+        assertEquals(List.of(second.getPaymentCode().toString()), codes, "only the chosen wallet is looked up");
+
+        //Used up: the next visit starts on the first wallet again
+        Screen again = load(List.of(first, second), withPicture((path, headers, body) -> listed(first, true), new ArrayList<>()), null);
+        onFx(() -> assertSame(first, ((ComboBox<?>)again.get("walletCombo")).getValue()));
+    }
+
+    @Test
+    void theClaimLinkSwitchesAScreenAlreadyShowing() throws Exception {
+        Wallet first = wallet();
+        Wallet second = wallet();
+        second.getKeystores().clear();
+        second.getKeystores().add(Keystore.fromSeed(new DeterministicSeed("legal winner thank year wave sausage worth useful legal winner thank yellow", "", 0, DeterministicSeed.Type.BIP39),
+                ScriptType.P2WPKH.getDefaultDerivation()));
+        second.setDefaultPolicy(Policy.getPolicy(PolicyType.SINGLE, ScriptType.P2WPKH, second.getKeystores(), 1));
+        Screen s = load(List.of(first, second), withPicture((path, headers, body) -> listed(first, true), new ArrayList<>()), null);
+        onScreen(s);
+        onFx(() -> assertSame(first, ((ComboBox<?>)s.get("walletCombo")).getValue()));
+        onFx(() -> PayNymController.choose(second));
+        onFx(() -> assertSame(second, ((ComboBox<?>)s.get("walletCombo")).getValue()));
     }
 
     @Test
