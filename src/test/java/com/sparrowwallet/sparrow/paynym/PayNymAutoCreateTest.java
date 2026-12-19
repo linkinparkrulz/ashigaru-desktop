@@ -28,6 +28,10 @@ class PayNymAutoCreateTest {
     private final List<PaymentCode> told = new ArrayList<>();
     private final AtomicBoolean reachable = new AtomicBoolean(true);
     private final List<Runnable> queued = new ArrayList<>();
+    private static final java.util.function.BiConsumer<Long, Runnable> REAL_TIMER = PayNymAutoCreate.later;
+    /** Timed retries the code set, with their delays */
+    private final List<Long> delays = new ArrayList<>();
+    private final List<Runnable> timed = new ArrayList<>();
     private String refusal;
 
     private static PaymentCode code() throws Exception {
@@ -46,6 +50,10 @@ class PayNymAutoCreateTest {
         PayNymAutoCreate.torRefusal = () -> refusal;
         PayNymAutoCreate.background = queued::add;
         PayNymAutoCreate.created = told::add;
+        PayNymAutoCreate.later = (delay, runnable) -> {
+            delays.add(delay);
+            timed.add(runnable);
+        };
         PayNymAutoCreate.claimSource = () -> new PayNymClaim((path, headers, body) -> {
             paths.add(path);
             if(!reachable.get()) {
@@ -65,6 +73,14 @@ class PayNymAutoCreateTest {
         PayNymAutoCreate.clear();
         PayNymAutoCreate.claimSource = PayNymClaim::new;
         PayNymAutoCreate.torRefusal = TorOnly::refusal;
+        PayNymAutoCreate.later = REAL_TIMER;
+    }
+
+    /** The timer fires: every timed retry set so far runs */
+    private void timerFires() {
+        List<Runnable> now = new ArrayList<>(timed);
+        timed.clear();
+        now.forEach(Runnable::run);
     }
 
     private void runQueued() {
@@ -116,6 +132,60 @@ class PayNymAutoCreateTest {
         runQueued();
         assertEquals(List.of(code), told);
         assertTrue(PayNymAutoCreate.waiting().isEmpty());
+    }
+
+    @Test
+    void aFailedCreateIsTriedAgainOnATimerWithoutWaitingForAConnection() throws Exception {
+        reachable.set(false);
+        PaymentCode code = code();
+        PayNymAutoCreate.newWallet(code);
+        runQueued();
+        assertEquals(List.of(PayNymAutoCreate.FIRST_RETRY_MILLIS), delays, "tried again after 30 seconds");
+
+        //Still unreachable: the wait doubles
+        timerFires();
+        runQueued();
+        assertEquals(List.of(30_000L, 60_000L), delays);
+
+        reachable.set(true);
+        timerFires();
+        runQueued();
+        assertEquals(List.of(code), told);
+        assertTrue(PayNymAutoCreate.waiting().isEmpty());
+        assertTrue(timed.isEmpty(), "nothing more is set once it is created");
+    }
+
+    @Test
+    void theTimedRetryWaitsNoLongerThanTenMinutes() throws Exception {
+        reachable.set(false);
+        PayNymAutoCreate.newWallet(code());
+        runQueued();
+        for(int i = 0; i < 8; i++) {
+            timerFires();
+            runQueued();
+        }
+        assertEquals(PayNymAutoCreate.MAX_RETRY_MILLIS, delays.get(delays.size() - 1));
+        assertEquals(1, timed.size(), "one timed retry at a time");
+    }
+
+    @Test
+    void aTimedRetryWithoutTorWaitsForTheConnection() throws Exception {
+        reachable.set(false);
+        PaymentCode code = code();
+        PayNymAutoCreate.newWallet(code);
+        runQueued();
+        int asked = paths.size();
+        refusal = "Tor is not running";
+        timerFires();
+        runQueued();
+        assertEquals(asked, paths.size(), "nothing is sent without Tor");
+        assertTrue(timed.isEmpty(), "no timer keeps running while Tor is down");
+
+        refusal = null;
+        reachable.set(true);
+        PayNymAutoCreate.attempt();
+        runQueued();
+        assertEquals(List.of(code), told);
     }
 
     @Test

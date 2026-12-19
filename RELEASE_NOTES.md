@@ -4,7 +4,7 @@
 
 - **New wallets get a PayNym, as in Ashigaru Mobile.** When you create a wallet with a new seed, Ashigaru
   creates its PayNym at paynym.rs through Tor, so the wallet shows its +name and PayNym picture straight
-  away. If Tor is not up yet, it is created on the next connection. Restored wallets are left as they were.
+  away. If Tor is not up yet, it is created on the next connection, and if paynym.rs cannot be reached it is tried again every few minutes. Restored wallets are left as they were.
   While a wallet's PayNym is not claimed, a **Claim your PayNym** link under its name opens the claim.
 - **Claim the PayNym in Tools → PayNym.** Choose an open wallet to see its PayNym's +name and picture.
   **Claim PayNym** proves it is this wallet's by signing with the payment code's key, the same way
