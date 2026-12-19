@@ -124,7 +124,7 @@ if [ -f "$engine/Cargo.lock.overlay" ]; then
 fi
 
 toolchain="$(git -C "$work" show "$rev:rust-toolchain.toml" | sed -n 's/^channel *= *"\(.*\)"/\1/p')"
-installed="$(sed -n 's/.*rustup toolchain install \([0-9.]*\) .*/\1/p' "$root/.github/workflows/swap-engine.yaml" | head -n 1)"
+installed="$(sed -n 's/.*rustup toolchain install \([0-9.]*\) .*/\1/p' "$root/.github/workflows/swap-engine.yaml" | sed -n 1p)"
 out toolchain "$toolchain"
 if [ "$toolchain" != "$installed" ]; then
   out toolchain_changed true
@@ -156,11 +156,13 @@ elif [ "$patches" != ok ]; then
 fi
 out lock "$lock"
 
-# Upstream's changelog from the pinned release up to the new one
+# Upstream's changelog from the pinned release up to the new one. awk reads to the end rather
+# than exit at the pinned release: under pipefail, an early exit kills git show with SIGPIPE (141)
+# once the file outgrows the pipe buffer, as eigenwallet 5.2.0's 94 KB CHANGELOG.md did.
 changelog="$(git -C "$work" show "$rev:CHANGELOG.md" | awk -v stop="## [${current#v}]" '
   index($0, "## [") == 1 && index($0, "## [Unreleased]") != 1 { started = 1 }
-  index($0, stop) == 1 { exit }
-  started { print }' | sed 's/^## /### /')"
+  index($0, stop) == 1 { done = 1 }
+  started && !done { print }' | sed 's/^## /### /')"
 
 mkdir -p "$(dirname "$notes")"
 {
