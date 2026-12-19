@@ -7,7 +7,9 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.shape.Rectangle;
 import java.io.ByteArrayInputStream;
+import com.sparrowwallet.sparrow.event.OpenWalletsEvent;
 import com.sparrowwallet.sparrow.event.PayNymChangedEvent;
+import com.google.common.eventbus.Subscribe;
 import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
 import com.sparrowwallet.sparrow.net.TorOnly;
 import com.sparrowwallet.sparrow.paynym.Bip47Signing;
@@ -34,7 +36,7 @@ import java.util.function.Supplier;
 /**
  * Tools > PayNym: shows whether an open wallet's payment code has a PayNym, and claims one for it (see {@link PayNymClaim}).
  * Looking a code up tells the directory the code, as the wallet's picture already does once the server connects, so it is
- * only done through Tor; claiming publishes the code under a name, so it is asked for and confirmed first.
+ * only done through Tor. The wallet list follows wallets as they open and close while the screen is showing.
  */
 public class PayNymController {
     private static final Logger log = LoggerFactory.getLogger(PayNymController.class);
@@ -77,6 +79,9 @@ public class PayNymController {
     private Wallet asked;
     /** Whether the directory has this wallet's PayNym yet: the button creates it until it does, then claims it */
     private boolean listed;
+    /** Set while the wallet list is replaced, so keeping the chosen wallet does not look it up again */
+    private boolean reloading;
+    private boolean loaded;
     private String handle;
 
     private static List<Wallet> openWallets() {
@@ -110,9 +115,51 @@ public class PayNymController {
         corners.setArcHeight(28);
         avatarView.setClip(corners);
 
+        walletCombo.valueProperty().addListener((observable, old, wallet) -> {
+            if(!reloading) {
+                showWallet(wallet);
+            }
+        });
+        //Registered only while on screen, so a screen that was left is not kept alive by the event bus
+        root.sceneProperty().addListener((observable, old, scene) -> {
+            if(scene != null && old == null) {
+                EventManager.get().register(this);
+                showWallets();
+            } else if(scene == null && old != null) {
+                EventManager.get().unregister(this);
+            }
+        });
+        showWallets();
+    }
+
+    /** A wallet was opened, closed, locked or deleted: the list is read again */
+    @Subscribe
+    public void openWallets(OpenWalletsEvent event) {
+        Platform.runLater(this::showWallets);
+    }
+
+    /**
+     * Lists the open wallets with a payment code. The chosen wallet stays chosen, and is not looked up again, if it is still
+     * open; otherwise the first is chosen.
+     */
+    private void showWallets() {
         List<Wallet> wallets = walletSource.get();
-        walletCombo.getItems().setAll(wallets);
-        walletCombo.valueProperty().addListener((observable, old, wallet) -> showWallet(wallet));
+        if(loaded && wallets.equals(walletCombo.getItems())) {
+            return;
+        }
+        loaded = true;
+        Wallet chosen = walletCombo.getValue();
+        reloading = true;
+        try {
+            walletCombo.getItems().setAll(wallets);
+            if(chosen != null && wallets.contains(chosen)) {
+                walletCombo.setValue(chosen);
+            } else {
+                walletCombo.setValue(null);
+            }
+        } finally {
+            reloading = false;
+        }
 
         boolean any = !wallets.isEmpty();
         show(identityBox, any);
@@ -122,10 +169,14 @@ public class PayNymController {
             noWalletLabel.setText("No open wallet has a payment code. A PayNym belongs to a wallet that has its seed and is open; "
                     + "watch-only wallets and hardware wallets do not hold one. Open or create a wallet first.");
             claimBtn.setDisable(true);
+            asked = null;
+            showWallet(null);
             setResult(IDLE, FontAwesome5.Glyph.USER, "No wallet to show", null);
             return;
         }
-        walletCombo.getSelectionModel().selectFirst();
+        if(walletCombo.getValue() == null) {
+            walletCombo.getSelectionModel().selectFirst();
+        }
     }
 
     private static void show(Node node, boolean visible) {

@@ -39,8 +39,17 @@ class PayNymScreenTest {
         onFx(() -> org.controlsfx.glyphfont.GlyphFontRegistry.register(new com.sparrowwallet.sparrow.glyphfont.FontAwesome5()));
     }
 
+    /** Screens put in a scene by a test: taken out after it, so they stop hearing wallets open in later tests */
+    private static final List<Screen> shown = new ArrayList<>();
+
     @AfterEach
-    void restore() {
+    void restore() throws Exception {
+        onFx(() -> shown.forEach(screen -> {
+            if(screen.root().getScene() != null) {
+                screen.root().getScene().setRoot(new javafx.scene.layout.Pane());
+            }
+        }));
+        shown.clear();
         PayNymController.walletSource = () -> List.of();
         PayNymController.claimSource = PayNymClaim::new;
         PayNymController.torRefusal = com.sparrowwallet.sparrow.net.TorOnly::refusal;
@@ -158,6 +167,79 @@ class PayNymScreenTest {
             assertTrue(why.getText().contains("seed"));
             assertFalse(((ComboBox<?>)s.get("walletCombo")).isVisible());
         });
+    }
+
+    /** Puts the screen in a window's scene, as Tools does, so it hears wallets open and close */
+    private static void onScreen(Screen s) throws Exception {
+        shown.add(s);
+        onFx(() -> new javafx.scene.Scene(s.root()));
+    }
+
+    /** What Ashigaru posts when a wallet opens or closes; the screen reads the list from walletSource */
+    private static void walletsChanged(List<Wallet> now) throws Exception {
+        PayNymController.walletSource = () -> now;
+        com.sparrowwallet.sparrow.EventManager.get().post(new com.sparrowwallet.sparrow.event.OpenWalletsEvent(null, List.of()));
+        onFx(() -> {});
+    }
+
+    @Test
+    void aWalletOpenedWhileTheScreenShowsAppearsInIt() throws Exception {
+        Wallet wallet = wallet();
+        List<String> paths = new ArrayList<>();
+        Screen s = load(List.of(), withPicture((path, headers, body) -> {
+            paths.add(path);
+            return listed(wallet, true);
+        }, new ArrayList<>()), null);
+        onScreen(s);
+        onFx(() -> assertEquals("No wallet to show", s.title().getText()));
+
+        walletsChanged(List.of(wallet));
+        onFx(() -> {
+            assertFalse(((Label)s.get("noWalletLabel")).isVisible());
+            assertTrue(((ComboBox<?>)s.get("walletCombo")).isVisible());
+            assertEquals(wallet, ((ComboBox<?>)s.get("walletCombo")).getValue());
+            assertEquals(wallet.getPaymentCode().toString(), s.code().getText());
+            assertEquals("+frosty-river-42", s.title().getText());
+            assertTrue(pictureShown(s));
+        });
+        assertEquals(List.of("/api/v1/nym"), paths);
+
+        //Closed again: back to saying why there is nothing to show
+        walletsChanged(List.of());
+        onFx(() -> {
+            assertEquals("No wallet to show", s.title().getText());
+            assertTrue(((Label)s.get("noWalletLabel")).isVisible());
+            assertTrue(s.claim().isDisabled());
+            assertFalse(pictureShown(s));
+            assertTrue(s.code().getText().isEmpty());
+        });
+    }
+
+    @Test
+    void anotherWalletOpeningKeepsTheChosenOneWithoutAskingAgain() throws Exception {
+        Wallet first = wallet();
+        Wallet second = wallet();
+        second.setName("second");
+        List<String> paths = new ArrayList<>();
+        Screen s = load(List.of(first), withPicture((path, headers, body) -> {
+            paths.add(path);
+            return listed(first, true);
+        }, new ArrayList<>()), null);
+        onScreen(s);
+        assertEquals(1, paths.size());
+
+        walletsChanged(List.of(second, first));
+        onFx(() -> assertSame(first, ((ComboBox<?>)s.get("walletCombo")).getValue()));
+        assertEquals(1, paths.size(), "the chosen wallet is not looked up again");
+    }
+
+    @Test
+    void aScreenThatWasLeftStopsListening() throws Exception {
+        Screen s = load(List.of(), (path, headers, body) -> fail("nothing is asked"), null);
+        onScreen(s);
+        onFx(() -> ((javafx.scene.Scene)s.root().getScene()).setRoot(new javafx.scene.layout.Pane()));
+        walletsChanged(List.of(wallet()));
+        onFx(() -> assertEquals("No wallet to show", s.title().getText(), "a screen no longer shown is left alone"));
     }
 
     @Test
