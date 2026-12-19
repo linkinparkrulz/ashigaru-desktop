@@ -1694,6 +1694,21 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         });
     }
 
+    /** A PayNym just claimed in Tools: the open wallet's picture is fetched again if it is that wallet's */
+    @Subscribe
+    public void payNymClaimed(PayNymClaimedEvent event) {
+        Platform.runLater(() -> {
+            if(currentWalletForm == null || walletIdentity == null) {
+                return;
+            }
+            Wallet wallet = currentWalletForm.getWallet();
+            Wallet master = wallet.isMasterWallet() ? wallet : wallet.getMasterWallet();
+            if(master.hasPaymentCode() && master.getPaymentCode().toString().equals(event.getPaymentCode().toString())) {
+                showWalletIdentity(wallet);
+            }
+        });
+    }
+
     @Subscribe
     public void disconnectionEvent(DisconnectionEvent event) {
         Platform.runLater(() -> {

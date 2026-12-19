@@ -1,3 +1,19 @@
+# Unreleased
+
+## New
+
+- **Claim a PayNym in Tools → PayNym.** Choose an open wallet and Ashigaru shows whether its payment
+  code has a PayNym. If it has none, **Claim PayNym** registers it at paynym.rs, the same way Ashigaru
+  Mobile does, and shows the new +name. The wallet's picture then becomes its PayNym. Claiming makes the
+  payment code public under that name, so Ashigaru says what is shared and asks first. Every request goes
+  through Tor. A PayNym claimed in Ashigaru Mobile with the same seed and passphrase is the same one and
+  shows here without claiming again. Until now Desktop could show a PayNym but not make one.
+
+## Swaps
+
+- **The swap engine is eigenwallet 5.2.0.** Makers now keep a quote for 30 seconds instead of two
+  minutes, so the prices you see are fresher. Nothing changes in how a swap runs.
+
 # Ashigaru Desktop 2.0.1
 
 *Released 2026-12-16*

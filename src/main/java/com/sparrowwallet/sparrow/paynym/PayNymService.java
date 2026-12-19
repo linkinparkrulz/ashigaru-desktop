@@ -235,6 +235,13 @@ public class PayNymService {
 
     /** One JSON POST through the proxy; disposing it closes the connection, so nothing keeps running after the caller gives up */
     static Observable<Map<String, Object>> postDirect(java.net.Proxy proxy, String url, String json, int timeoutMillis) {
+        return postDirect(proxy, url, Map.of(), json, timeoutMillis);
+    }
+
+    /** {@link #postDirect(java.net.Proxy, String, String, int)} with headers of its own, such as the directory's auth-token */
+    static Observable<Map<String, Object>> postDirect(java.net.Proxy proxy, String url, Map<String, String> extraHeaders, String json, int timeoutMillis) {
+        Map<String, String> headers = new HashMap<>(extraHeaders);
+        headers.put("Content-Type", "application/json");
         return Observable.create(emitter -> {
             java.util.concurrent.atomic.AtomicReference<java.net.Socket> socket = new java.util.concurrent.atomic.AtomicReference<>();
             emitter.setCancellable(() -> {
@@ -244,10 +251,10 @@ public class PayNymService {
                 }
             });
             try(com.sparrowwallet.sparrow.net.ProxiedHttp.Response response = com.sparrowwallet.sparrow.net.ProxiedHttp.request("POST", new java.net.URL(url),
-                    Map.of("Content-Type", "application/json"), json.getBytes(java.nio.charset.StandardCharsets.UTF_8), proxy, null, timeoutMillis,
+                    headers, json.getBytes(java.nio.charset.StandardCharsets.UTF_8), proxy, null, timeoutMillis,
                     timeoutMillis, LOOKUP_MAX_BYTES, socket::set)) {
                 if(response.status() < 200 || response.status() >= 300) {
-                    throw new java.io.IOException("PayNym directory answered HTTP " + response.status());
+                    throw new DirectoryException(response.status(), directoryMessage(response));
                 }
                 Map<String, Object> map = new com.google.gson.Gson().fromJson(response.bodyText(), Map.class);
                 if(map == null) {
@@ -260,6 +267,35 @@ public class PayNymService {
                 emitter.tryOnError(e);
             }
         });
+    }
+
+    /** The directory refused a request: its HTTP status, and its own explanation when it sent one */
+    public static class DirectoryException extends java.io.IOException {
+        private final int status;
+
+        public DirectoryException(int status, String message) {
+            super("PayNym directory answered HTTP " + status + (message == null ? "" : ": " + message));
+            this.status = status;
+        }
+
+        public int getStatus() {
+            return status;
+        }
+    }
+
+    /** The "message" of a refusal's JSON body, cut short and kept to printable text, or null */
+    private static String directoryMessage(com.sparrowwallet.sparrow.net.ProxiedHttp.Response response) {
+        try {
+            Map<String, Object> map = new com.google.gson.Gson().fromJson(response.bodyText(), Map.class);
+            Object message = map == null ? null : map.get("message");
+            if(message instanceof String text && !text.isBlank()) {
+                String clean = text.replaceAll("[^\\p{Print}]", "").strip();
+                return clean.length() > 200 ? clean.substring(0, 200) + "..." : clean;
+            }
+        } catch(Exception e) {
+            //Not JSON: the status says enough
+        }
+        return null;
     }
 
     private static PayNym toPayNym(Map<String, Object> nymMap, boolean compact) throws InvalidPaymentCodeException {

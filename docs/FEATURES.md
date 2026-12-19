@@ -181,6 +181,16 @@ notification address are shown first. By default a line naming your payment code
 (an open wallet already holds this key) and sends nothing. Watch-only and hardware wallets have no payment code and are not listed. Before showing the block, Ashigaru reads it
 back the way the Verifier does, so a block that would not verify is never handed out.
 
+### PayNym
+
+**Tools → PayNym** shows whether an open wallet's BIP47 payment code has a PayNym at paynym.rs, and claims one for it. Claiming
+creates the directory entry, signs the directory's token with the code's notification key, claims it, and adds the segwit form of
+the code, as Ashigaru Mobile does, then shows the +name and picture. The wallet's picture beside its name changes to the PayNym.
+Claiming makes the payment code public under that name (anyone can look it up and see who it follows), so the screen says what is
+shared and asks before sending anything. A PayNym already claimed, from this app or from Ashigaru Mobile with the same seed and
+passphrase, is shown and not claimed again. Watch-only and hardware wallets have no payment code and are not listed. Without Tor,
+nothing is asked.
+
 ### Verifier
 
 ![Tools, Verifier: every check on a signed message passing](images/tools-verifier.png)
@@ -225,7 +235,7 @@ The Monero node settings are greyed out while swaps are on, like the Bitcoin ser
 | Wallet synchronisation | The Electrum or Dojo server you chose | Through Tor (a server on your own network directly) |
 | Whirlpool mixing | The Whirlpool coordinator | Through Tor |
 | Fee rates | Your server, or mempool.space if chosen | Through Tor |
-| PayNym robot, +handle lookup | paynym.rs | Through Tor. Tells paynym.rs the wallet's payment code |
+| PayNym picture, +handle lookup, Tools → PayNym | paynym.rs | Through Tor. Tells paynym.rs the wallet's payment code; claiming publishes it under a name |
 | Pool statistics | whirlpoolstats.xyz | Through Tor |
 | Swaps | Makers, your Bitcoin server, the Monero nodes you tick, ChartXMR for the market price | Through Tor only |
 | Block explorer and AmIExposed links | Your browser | Outside Tor, after the *Leaving Tor* window |

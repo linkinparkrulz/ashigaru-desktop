@@ -39,6 +39,18 @@ public class PayNymAvatar extends StackPane {
     /** The size the event carries, for the wallet's icon, which is made from it */
     private static final int EVENT_SIZE = 150;
 
+    /**
+     * Drops what was fetched for a payment code, so the next avatar for it asks paynym.rs again: after a claim the directory
+     * has a picture for a code it may have had none for.
+     */
+    public static void forget(PaymentCode paymentCode) {
+        String code = paymentCode.toString();
+        paymentCodeBytes.remove(code);
+        synchronized(paymentCodeCache) {
+            paymentCodeCache.keySet().removeIf(key -> key.startsWith(code + "@"));
+        }
+    }
+
     public PayNymAvatar() {
         super();
 

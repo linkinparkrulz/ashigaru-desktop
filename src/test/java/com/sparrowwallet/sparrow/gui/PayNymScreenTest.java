@@ -1,0 +1,213 @@
+package com.sparrowwallet.sparrow.gui;
+
+import com.sparrowwallet.drongo.policy.Policy;
+import com.sparrowwallet.drongo.policy.PolicyType;
+import com.sparrowwallet.drongo.protocol.ScriptType;
+import com.sparrowwallet.drongo.wallet.DeterministicSeed;
+import com.sparrowwallet.drongo.wallet.Keystore;
+import com.sparrowwallet.drongo.wallet.Wallet;
+import com.sparrowwallet.sparrow.paynym.PayNymClaim;
+import com.sparrowwallet.sparrow.paynym.PayNymService;
+import com.sparrowwallet.sparrow.testutil.JavaFXTestSupport;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Tools > PayNym through its real FXML and controller, with a stand-in directory and no Tor */
+class PayNymScreenTest {
+    private static final String MNEMONIC = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    @BeforeAll
+    static void startToolkit() throws Exception {
+        JavaFXTestSupport.ensureStarted();
+        javafx.application.Platform.setImplicitExit(false);
+        onFx(() -> org.controlsfx.glyphfont.GlyphFontRegistry.register(new com.sparrowwallet.sparrow.glyphfont.FontAwesome5()));
+    }
+
+    @AfterEach
+    void restore() {
+        PayNymController.walletSource = () -> List.of();
+        PayNymController.claimSource = PayNymClaim::new;
+        PayNymController.torRefusal = com.sparrowwallet.sparrow.net.TorOnly::refusal;
+        PayNymController.confirmClaim = () -> false;
+    }
+
+    private static void onFx(Runnable action) throws Exception {
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        JavaFXTestSupport.runAndWait(() -> {
+            try {
+                action.run();
+            } catch(Throwable t) {
+                failure.set(t);
+            }
+        });
+        if(failure.get() != null) {
+            if(failure.get() instanceof AssertionError error) {
+                throw error;
+            }
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    private static Wallet wallet() {
+        try {
+            Wallet wallet = new Wallet("main");
+            wallet.setPolicyType(PolicyType.SINGLE);
+            wallet.setScriptType(ScriptType.P2WPKH);
+            wallet.getKeystores().add(Keystore.fromSeed(new DeterministicSeed(MNEMONIC, "", 0, DeterministicSeed.Type.BIP39),
+                    ScriptType.P2WPKH.getDefaultDerivation()));
+            wallet.setDefaultPolicy(Policy.getPolicy(PolicyType.SINGLE, ScriptType.P2WPKH, wallet.getKeystores(), 1));
+            return wallet;
+        } catch(Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private record Screen(Parent root, Map<String, Object> ids) {
+        @SuppressWarnings("unchecked")
+        <T> T get(String id) {
+            return (T) ids.get(id);
+        }
+
+        Label title() { return get("resultTitleLabel"); }
+        Label detail() { return get("resultDetailLabel"); }
+        Button claim() { return get("claimBtn"); }
+        Button copyHandle() { return get("copyHandleBtn"); }
+        TextField code() { return get("paymentCodeField"); }
+    }
+
+    /** Loads the screen; requests run in place, and their answers land on the FX thread before the next onFx */
+    private static Screen load(List<Wallet> wallets, PayNymClaim.Directory directory, String torRefusal) throws Exception {
+        PayNymController.walletSource = () -> wallets;
+        PayNymController.claimSource = () -> new PayNymClaim(directory);
+        PayNymController.torRefusal = () -> torRefusal;
+        PayNymController.background = Runnable::run;
+        AtomicReference<Screen> screen = new AtomicReference<>();
+        onFx(() -> {
+            try {
+                FXMLLoader loader = new FXMLLoader(PayNymController.class.getResource("paynym.fxml"));
+                Parent root = loader.load();
+                screen.set(new Screen(root, loader.getNamespace()));
+            } catch(IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        return screen.get();
+    }
+
+    private static Map<String, Object> listed(Wallet wallet, boolean claimed) {
+        return Map.of("nymID", "nymid123", "nymName", "frosty-river-42",
+                "codes", List.of(Map.of("code", wallet.getPaymentCode().toString(), "claimed", claimed, "segwit", true)));
+    }
+
+    @Test
+    void withNoWalletItSaysWhyAndCannotClaim() throws Exception {
+        Screen s = load(List.of(), (path, headers, body) -> fail("nothing is asked"), null);
+        onFx(() -> {
+            assertTrue(s.claim().isDisabled());
+            Label why = s.get("noWalletLabel");
+            assertTrue(why.isVisible());
+            assertTrue(why.getText().contains("seed"));
+            assertFalse(((ComboBox<?>)s.get("walletCombo")).isVisible());
+        });
+    }
+
+    @Test
+    void withoutTorNothingIsAskedAndItSaysSo() throws Exception {
+        Wallet wallet = wallet();
+        Screen s = load(List.of(wallet), (path, headers, body) -> fail("nothing is asked without Tor"), "Tor is not running, and Ashigaru does not connect to this service directly");
+        onFx(() -> {
+            assertEquals(wallet.getPaymentCode().toString(), s.code().getText());
+            assertEquals("PayNyms need Tor", s.title().getText());
+            assertTrue(s.detail().getText().contains("Tor is not running"), s.detail().getText());
+            assertTrue(s.claim().isDisabled());
+        });
+    }
+
+    @Test
+    void aCodeWithNoPayNymCanBeClaimedOnceConfirmed() throws Exception {
+        Wallet wallet = wallet();
+        List<String> paths = new ArrayList<>();
+        AtomicBoolean claimed = new AtomicBoolean();
+        PayNymClaim.Directory directory = (path, headers, body) -> {
+            paths.add(path);
+            return switch(path) {
+                case "/api/v1/nym" -> {
+                    if(!claimed.get()) {
+                        throw new PayNymService.DirectoryException(404, "nym not found");
+                    }
+                    yield listed(wallet, true);
+                }
+                case "/api/v1/create" -> Map.of("claimed", false, "token", "tok1");
+                case "/api/v1/claim" -> {
+                    claimed.set(true);
+                    yield Map.of("claimed", wallet.getPaymentCode().toString());
+                }
+                case "/api/v1/nym/add" -> Map.of("segwit", true);
+                default -> throw new IOException("unexpected " + path);
+            };
+        };
+        Screen s = load(List.of(wallet), directory, null);
+        onFx(() -> {
+            assertEquals("No PayNym claimed yet", s.title().getText());
+            assertFalse(s.claim().isDisabled());
+        });
+
+        //Cancelled: nothing is sent
+        PayNymController.confirmClaim = () -> false;
+        onFx(() -> s.claim().fire());
+        assertEquals(List.of("/api/v1/nym"), paths);
+
+        PayNymController.confirmClaim = () -> true;
+        onFx(() -> s.claim().fire());
+        onFx(() -> {
+            assertEquals("+frosty-river-42", s.title().getText());
+            assertFalse(s.claim().isVisible(), "nothing left to claim");
+            assertTrue(s.copyHandle().isVisible());
+        });
+        assertEquals(List.of("/api/v1/nym", "/api/v1/create", "/api/v1/claim", "/api/v1/nym/add", "/api/v1/nym"), paths);
+    }
+
+    @Test
+    void aPayNymClaimedElsewhereIsShownAndNotClaimedAgain() throws Exception {
+        Wallet wallet = wallet();
+        Screen s = load(List.of(wallet), (path, headers, body) -> {
+            assertEquals("/api/v1/nym", path);
+            return listed(wallet, true);
+        }, null);
+        onFx(() -> {
+            assertEquals("+frosty-river-42", s.title().getText());
+            assertFalse(s.claim().isVisible());
+            assertTrue(s.copyHandle().isVisible());
+            assertFalse(((javafx.scene.Node)s.get("avatarBox")).isManaged(), "no gap where a picture that has not arrived would go");
+        });
+    }
+
+    @Test
+    void aDirectoryFailureIsReportedWithAWayToTryAgain() throws Exception {
+        Wallet wallet = wallet();
+        Screen s = load(List.of(wallet), (path, headers, body) -> {
+            throw new IOException("connection reset");
+        }, null);
+        onFx(() -> {
+            assertEquals("Could not check the PayNym directory", s.title().getText());
+            assertTrue(s.detail().getText().contains("connection reset"));
+            assertTrue(((Button)s.get("refreshBtn")).isVisible());
+        });
+    }
+}
