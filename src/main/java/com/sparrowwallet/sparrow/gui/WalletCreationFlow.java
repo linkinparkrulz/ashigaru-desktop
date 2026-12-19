@@ -60,6 +60,9 @@ public class WalletCreationFlow {
     private static final double WIZARD_DIALOG_WIDTH = 480;
     private static final Logger log = LoggerFactory.getLogger(WalletCreationFlow.class);
 
+    /** The payment code of a wallet made with a freshly generated seed, whose PayNym is created once it is saved; null otherwise */
+    private com.sparrowwallet.drongo.bip47.PaymentCode newSeedPaymentCode;
+
     private final Stage owner;
     private final AshigaruMainController mainController;
 
@@ -344,6 +347,8 @@ public class WalletCreationFlow {
             Keystore keystore = importer.getKeystore(ScriptType.P2WPKH.getDefaultDerivation(), words, passphrase);
             wallet.getKeystores().add(keystore);
             wallet.setDefaultPolicy(Policy.getPolicy(PolicyType.SINGLE, ScriptType.P2WPKH, wallet.getKeystores(), 1));
+            //A new seed gets its PayNym once the wallet is saved, as in Ashigaru Mobile; a restored one keeps whatever it had
+            newSeedPaymentCode = seedDialog.isGenerated() ? wallet.getPaymentCode() : null;
             discoverAndSave(walletName, List.of(wallet));
         } catch (ImportException e) {
             log.warn("Could not import the wallet from its seed words", e);
@@ -1094,6 +1099,11 @@ public class WalletCreationFlow {
         AshigaruGui.addWallet(storage, masterWallet);
         for (Wallet child : masterWallet.getChildWallets()) {
             AshigaruGui.addWallet(storage, child);
+        }
+        //Saved: the new seed's PayNym can be created now, or once Tor and the server are up
+        if (newSeedPaymentCode != null) {
+            com.sparrowwallet.sparrow.paynym.PayNymAutoCreate.newWallet(newSeedPaymentCode);
+            newSeedPaymentCode = null;
         }
     }
 

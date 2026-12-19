@@ -44,7 +44,6 @@ class PayNymScreenTest {
         PayNymController.walletSource = () -> List.of();
         PayNymController.claimSource = PayNymClaim::new;
         PayNymController.torRefusal = com.sparrowwallet.sparrow.net.TorOnly::refusal;
-        PayNymController.confirmClaim = () -> false;
     }
 
     private static void onFx(Runnable action) throws Exception {
@@ -174,20 +173,24 @@ class PayNymScreenTest {
     }
 
     @Test
-    void aCodeWithNoPayNymCanBeClaimedOnceConfirmed() throws Exception {
+    void aCodeWithNoPayNymIsCreatedThenClaimed() throws Exception {
         Wallet wallet = wallet();
         List<String> paths = new ArrayList<>();
+        AtomicBoolean created = new AtomicBoolean();
         AtomicBoolean claimed = new AtomicBoolean();
         PayNymClaim.Directory directory = (path, headers, body) -> {
             paths.add(path);
             return switch(path) {
                 case "/api/v1/nym" -> {
-                    if(!claimed.get()) {
+                    if(!created.get()) {
                         throw new PayNymService.DirectoryException(404, "nym not found");
                     }
-                    yield listed(wallet, true);
+                    yield listed(wallet, claimed.get());
                 }
-                case "/api/v1/create" -> Map.of("claimed", false, "token", "tok1");
+                case "/api/v1/create" -> {
+                    created.set(true);
+                    yield Map.of("claimed", claimed.get(), "token", "tok1");
+                }
                 case "/api/v1/claim" -> {
                     claimed.set(true);
                     yield Map.of("claimed", wallet.getPaymentCode().toString());
@@ -199,18 +202,27 @@ class PayNymScreenTest {
         List<String> pictures = new ArrayList<>();
         Screen s = load(List.of(wallet), withPicture(directory, pictures), null);
         onFx(() -> {
-            assertEquals("No PayNym claimed yet", s.title().getText());
+            assertEquals("No PayNym yet", s.title().getText());
+            assertEquals("Create PayNym", s.claim().getText());
             assertFalse(s.claim().isDisabled());
             assertFalse(pictureShown(s), "a code the directory does not have has no picture");
         });
         assertTrue(pictures.isEmpty(), "no picture is asked for a code the directory does not list");
-
-        //Cancelled: nothing is sent
-        PayNymController.confirmClaim = () -> false;
-        onFx(() -> s.claim().fire());
         assertEquals(List.of("/api/v1/nym"), paths);
 
-        PayNymController.confirmClaim = () -> true;
+        //Create: the name and picture exist from here on, before any claim
+        onFx(() -> s.claim().fire());
+        onFx(() -> {
+            assertEquals("+frosty-river-42", s.title().getText());
+            assertEquals("Claim PayNym", s.claim().getText());
+            assertTrue(s.claim().isVisible());
+            assertTrue(s.copyHandle().isVisible());
+            assertTrue(pictureShown(s), "a created PayNym shows its picture before it is claimed");
+        });
+        assertEquals(List.of("/api/v1/nym", "/api/v1/create", "/api/v1/nym"), paths);
+        assertFalse(claimed.get(), "creating does not claim");
+
+        //Claim
         onFx(() -> s.claim().fire());
         onFx(() -> {
             assertEquals("+frosty-river-42", s.title().getText());
@@ -218,8 +230,21 @@ class PayNymScreenTest {
             assertTrue(s.copyHandle().isVisible());
             assertTrue(pictureShown(s), "the claimed PayNym's picture is shown");
         });
-        assertEquals(List.of(wallet.getPaymentCode().toString()), pictures);
-        assertEquals(List.of("/api/v1/nym", "/api/v1/create", "/api/v1/claim", "/api/v1/nym/add", "/api/v1/nym"), paths);
+        assertEquals(List.of("/api/v1/nym", "/api/v1/create", "/api/v1/nym",
+                "/api/v1/create", "/api/v1/claim", "/api/v1/nym/add", "/api/v1/nym"), paths);
+        assertTrue(pictures.stream().allMatch(wallet.getPaymentCode().toString()::equals));
+    }
+
+    @Test
+    void aCreatedButUnclaimedPayNymOffersTheClaim() throws Exception {
+        Wallet wallet = wallet();
+        Screen s = load(List.of(wallet), withPicture((path, headers, body) -> listed(wallet, false), new ArrayList<>()), null);
+        onFx(() -> {
+            assertEquals("+frosty-river-42", s.title().getText());
+            assertEquals("Claim PayNym", s.claim().getText());
+            assertTrue(s.claim().isVisible());
+            assertTrue(pictureShown(s));
+        });
     }
 
     @Test

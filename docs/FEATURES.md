@@ -183,13 +183,18 @@ back the way the Verifier does, so a block that would not verify is never handed
 
 ### PayNym
 
-**Tools → PayNym** shows whether an open wallet's BIP47 payment code has a PayNym at paynym.rs, and claims one for it. Claiming
-creates the directory entry, signs the directory's token with the code's notification key, claims it, and adds the segwit form of
-the code, as Ashigaru Mobile does, then shows the +name and picture. The wallet's picture beside its name changes to the PayNym.
-Claiming makes the payment code public under that name (anyone can look it up and see who it follows), so the screen says what is
-shared and asks before sending anything. A PayNym already claimed, from this app or from Ashigaru Mobile with the same seed and
-passphrase, is shown and not claimed again. Watch-only and hardware wallets have no payment code and are not listed. Without Tor,
-nothing is asked.
+A wallet created with a new seed gets its PayNym automatically, as in Ashigaru Mobile: once the wallet is saved, Ashigaru sends its
+BIP47 payment code to paynym.rs's create call through Tor. That gives the code its +name and picture, and the wallet's picture beside
+its name becomes the PayNym. Creating signs nothing and does not claim. If Tor or the server is not up yet, the code waits and is
+sent on the next connection; a code still waiting when Ashigaru quits is not kept, and Tools → PayNym can create it later. Restored
+wallets are not sent anywhere.
+
+**Tools → PayNym** shows an open wallet's PayNym: its +name and picture, and whether it is claimed. **Claim PayNym** signs the
+directory's token with the code's notification key, claims the entry, and adds the segwit form of the code, as Ashigaru Mobile does.
+A wallet with no PayNym yet (one made before this release, or restored) shows **Create PayNym** first, then **Claim PayNym**. A
+PayNym already claimed, from this app or from Ashigaru Mobile with the same seed and passphrase, is shown and not claimed again. A
+PayNym's name and payment code are public: anyone can look the name up and see the code and who it follows. Watch-only and hardware
+wallets have no payment code and are not listed. Without Tor, nothing is asked.
 
 ### Verifier
 
@@ -235,7 +240,7 @@ The Monero node settings are greyed out while swaps are on, like the Bitcoin ser
 | Wallet synchronisation | The Electrum or Dojo server you chose | Through Tor (a server on your own network directly) |
 | Whirlpool mixing | The Whirlpool coordinator | Through Tor |
 | Fee rates | Your server, or mempool.space if chosen | Through Tor |
-| PayNym picture, +handle lookup, Tools → PayNym | paynym.rs | Through Tor. Tells paynym.rs the wallet's payment code; claiming publishes it under a name |
+| PayNym picture, +handle lookup, new-wallet PayNym, Tools → PayNym | paynym.rs | Through Tor. Tells paynym.rs the wallet's payment code; a new seed's code is listed under a public name automatically, and claiming signs for it |
 | Pool statistics | whirlpoolstats.xyz | Through Tor |
 | Swaps | Makers, your Bitcoin server, the Monero nodes you tick, ChartXMR for the market price | Through Tor only |
 | Block explorer and AmIExposed links | Your browser | Outside Tor, after the *Leaving Tor* window |

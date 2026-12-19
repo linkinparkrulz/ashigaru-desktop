@@ -92,6 +92,25 @@ public class PayNymClaim {
     }
 
     /**
+     * Creates the wallet's PayNym without claiming it: the directory lists the payment code under a name and draws its picture,
+     * so both can be shown before it is claimed, as Ashigaru Mobile does for a new wallet (see {@link PayNymAutoCreate}). An entry
+     * that is already there is left as it is. Nothing is signed.
+     */
+    public Status create(Wallet wallet) throws IOException {
+        Wallet master = wallet.isMasterWallet() ? wallet : wallet.getMasterWallet();
+        if(!Bip47Signing.canSign(master)) {
+            throw new IllegalArgumentException("This wallet has no payment code of its own. A PayNym needs a wallet with its seed, not watch-only or a hardware wallet.");
+        }
+        return create(paymentCode(master));
+    }
+
+    /** {@link #create(Wallet)} for a payment code alone: creating needs nothing more, as no key signs anything */
+    public Status create(PaymentCode code) throws IOException {
+        directory.post("/api/v1/create", Map.of(), Map.of("code", code.toString()));
+        return requireListed(code);
+    }
+
+    /**
      * Claims the wallet's PayNym and returns what the directory then holds. An entry already claimed is left as it is, because
      * only the holder of the code's key could have claimed it: that is this wallet, from this or another app. The segwit form
      * of the code is only added to an entry this claims, for a wallet whose BIP47 payments use segwit, as Ashigaru Mobile does.
@@ -143,7 +162,7 @@ public class PayNymClaim {
     private Status requireListed(PaymentCode code) throws IOException {
         Status status = lookup(code);
         if(status == null) {
-            throw new IOException("The PayNym directory accepted the claim but does not list the payment code yet. Try again in a minute.");
+            throw new IOException("The PayNym directory accepted the request but does not list the payment code yet. Try again in a minute.");
         }
         return status;
     }

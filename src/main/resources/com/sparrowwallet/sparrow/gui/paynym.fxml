@@ -44,14 +44,14 @@
 
             <VBox spacing="10" styleClass="ag-card, verifier-step">
                 <padding><Insets top="16" right="16" bottom="16" left="16"/></padding>
-                <Label text="What claiming shares" styleClass="step-title"/>
+                <Label text="What a PayNym shares" styleClass="step-title"/>
                 <Label minHeight="-Infinity" wrapText="true" styleClass="field-label"
-                       text="Claiming registers this wallet's payment code at the PayNym directory, paynym.rs, which gives it a name and a picture. Anyone can then look the name up and see the payment code, which PayNyms it follows and which follow it."/>
+                       text="Creating a PayNym registers this wallet's payment code at the PayNym directory, paynym.rs, which gives it a name and a picture. Anyone can then look the name up and see the payment code, which PayNyms it follows and which follow it. Claiming it then proves it is this wallet's."/>
                 <Label minHeight="-Infinity" wrapText="true" styleClass="field-label"
                        text="Your balance, addresses and transactions are not shared, and payments to a payment code go to addresses only you and the sender can work out. The request goes through Tor. It is the same PayNym Ashigaru Mobile shows for the same seed and passphrase, so a PayNym claimed there already belongs to this wallet."/>
             </VBox>
 
-            <Button minWidth="-Infinity" fx:id="claimBtn" text="Claim PayNym" onAction="#onClaim"
+            <Button minWidth="-Infinity" fx:id="claimBtn" text="Create PayNym" onAction="#onClaim"
                     styleClass="primary-btn, verify-btn" maxWidth="Infinity"/>
         </VBox>
 

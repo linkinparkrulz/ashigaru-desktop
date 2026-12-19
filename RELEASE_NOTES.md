@@ -2,12 +2,16 @@
 
 ## New
 
-- **Claim a PayNym in Tools → PayNym.** Choose an open wallet and Ashigaru shows whether its payment
-  code has a PayNym. If it has none, **Claim PayNym** registers it at paynym.rs, the same way Ashigaru
-  Mobile does, and shows the new +name with its PayNym picture, which also becomes the wallet's picture. Claiming makes the
-  payment code public under that name, so Ashigaru says what is shared and asks first. Every request goes
-  through Tor. A PayNym claimed in Ashigaru Mobile with the same seed and passphrase is the same one and
-  shows here without claiming again. Until now Desktop could show a PayNym but not make one.
+- **New wallets get a PayNym, as in Ashigaru Mobile.** When you create a wallet with a new seed, Ashigaru
+  creates its PayNym at paynym.rs through Tor, so the wallet shows its +name and PayNym picture straight
+  away. If Tor is not up yet, it is created on the next connection. Restored wallets are left as they were.
+- **Claim the PayNym in Tools → PayNym.** Choose an open wallet to see its PayNym's +name and picture.
+  **Claim PayNym** proves it is this wallet's by signing with the payment code's key, the same way
+  Ashigaru Mobile does. A wallet that has no PayNym yet, such as one made before this release, gets a
+  **Create PayNym** button first. A PayNym's name and payment code are public: anyone with the name can
+  look up the code and who it follows, but not your balance, addresses or transactions. A PayNym claimed
+  in Ashigaru Mobile with the same seed and passphrase is the same one and shows here as claimed. Until
+  now Desktop could show a PayNym but not make one.
 
 ## Swaps
 

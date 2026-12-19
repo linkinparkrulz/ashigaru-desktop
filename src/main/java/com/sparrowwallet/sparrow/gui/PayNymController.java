@@ -1,14 +1,13 @@
 package com.sparrowwallet.sparrow.gui;
 
 import com.sparrowwallet.drongo.wallet.Wallet;
-import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.EventManager;
 import com.sparrowwallet.sparrow.control.PayNymAvatar;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.shape.Rectangle;
 import java.io.ByteArrayInputStream;
-import com.sparrowwallet.sparrow.event.PayNymClaimedEvent;
+import com.sparrowwallet.sparrow.event.PayNymChangedEvent;
 import com.sparrowwallet.sparrow.glyphfont.FontAwesome5;
 import com.sparrowwallet.sparrow.net.TorOnly;
 import com.sparrowwallet.sparrow.paynym.Bip47Signing;
@@ -16,9 +15,7 @@ import com.sparrowwallet.sparrow.paynym.PayNymClaim;
 import javafx.application.Platform;
 import javafx.fxml.FXML;
 import javafx.scene.Node;
-import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
@@ -32,7 +29,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.concurrent.Executor;
-import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -60,8 +56,6 @@ public class PayNymController {
         thread.setDaemon(true);
         thread.start();
     };
-    /** Whether claiming goes ahead once the person has read what it shares. Replaced by tests, which cannot click a dialog. */
-    static BooleanSupplier confirmClaim = PayNymController::askToClaim;
 
     @FXML private VBox root;
     @FXML private ComboBox<Wallet> walletCombo;
@@ -81,6 +75,8 @@ public class PayNymController {
 
     /** The wallet a running request is for: an answer for any other wallet is dropped */
     private Wallet asked;
+    /** Whether the directory has this wallet's PayNym yet: the button creates it until it does, then claims it */
+    private boolean listed;
     private String handle;
 
     private static List<Wallet> openWallets() {
@@ -139,6 +135,7 @@ public class PayNymController {
 
     private void showWallet(Wallet wallet) {
         handle = null;
+        listed = false;
         show(claimBtn, true);
         hideAvatar();
         if(wallet == null) {
@@ -179,15 +176,26 @@ public class PayNymController {
         if(wallet != asked) {
             return;
         }
-        if(status == null || !status.claimed()) {
+        listed = status != null;
+        if(status == null) {
             show(claimBtn, true);
             claimBtn.setDisable(false);
-            //A code the directory has but nobody claimed already has its picture: this is the PayNym claiming would take
-            showAvatar(status == null ? null : status.avatar());
-            String name = status == null ? null : status.handle();
-            setResult(IDLE, FontAwesome5.Glyph.USER_PLUS, "No PayNym claimed yet",
-                    (name == null ? "This payment code has no PayNym." : "The directory has the name " + name + " ready for this payment code, but it has not been claimed.")
-                            + " Claim it to get a name and picture that others can pay.");
+            claimBtn.setText("Create PayNym");
+            setResult(IDLE, FontAwesome5.Glyph.USER_PLUS, "No PayNym yet",
+                    "paynym.rs has no PayNym for this payment code. Create one to see the name and picture it gets, then claim it as this wallet's.");
+            show(refreshBtn, true);
+            return;
+        }
+        if(!status.claimed()) {
+            //Created but not claimed: the name and picture are already there, and claiming takes them as they are
+            show(claimBtn, true);
+            claimBtn.setDisable(false);
+            claimBtn.setText("Claim PayNym");
+            handle = status.handle();
+            setResult(IDLE, FontAwesome5.Glyph.USER_PLUS, handle == null ? "PayNym not claimed yet" : handle,
+                    "This payment code's PayNym, not claimed yet. Claim it to prove it is this wallet's: Ashigaru signs for it with the payment code's key.");
+            show(copyHandleBtn, handle != null);
+            showAvatar(status.avatar());
             show(refreshBtn, true);
             return;
         }
@@ -231,43 +239,30 @@ public class PayNymController {
             lookUp(wallet);
             return;
         }
-        if(!confirmClaim.getAsBoolean()) {
-            return;
-        }
+        //A wallet made before PayNyms were created with new wallets has none yet: the button creates it, and then claims it
+        boolean creating = !listed;
 
         asked = wallet;
         claimBtn.setDisable(true);
-        setResult(IDLE, FontAwesome5.Glyph.HOURGLASS_HALF, "Claiming your PayNym…", "Registering this payment code with paynym.rs through Tor. This can take a minute.");
+        if(creating) {
+            setResult(IDLE, FontAwesome5.Glyph.HOURGLASS_HALF, "Creating your PayNym…", "Registering this payment code with paynym.rs through Tor.");
+        } else {
+            setResult(IDLE, FontAwesome5.Glyph.HOURGLASS_HALF, "Claiming your PayNym…", "Signing for this payment code and sending it to paynym.rs through Tor. This can take a minute.");
+        }
         PayNymClaim claim = claimSource.get();
         background.execute(() -> {
             try {
-                PayNymClaim.Status status = claim.claim(wallet);
+                PayNymClaim.Status status = creating ? claim.create(wallet) : claim.claim(wallet);
                 Platform.runLater(() -> {
                     PayNymAvatar.forget(wallet.getPaymentCode());
                     showStatus(wallet, status);
-                    EventManager.get().post(new PayNymClaimedEvent(wallet.getPaymentCode()));
+                    EventManager.get().post(new PayNymChangedEvent(wallet.getPaymentCode()));
                 });
             } catch(Exception e) {
-                log.warn("Could not claim the PayNym", e);
-                Platform.runLater(() -> showFailure(wallet, "Could not claim the PayNym", e));
+                log.warn("Could not " + (creating ? "create" : "claim") + " the PayNym", e);
+                Platform.runLater(() -> showFailure(wallet, "Could not " + (creating ? "create" : "claim") + " the PayNym", e));
             }
         });
-    }
-
-    private static boolean askToClaim() {
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION,
-                "This registers the wallet's payment code at paynym.rs under a public name. Anyone who knows the name can see the "
-                        + "payment code, and who it follows. Your balance, addresses and transactions are not shared.",
-                ButtonType.CANCEL, ButtonType.OK);
-        alert.setTitle("Claim PayNym");
-        alert.setHeaderText("Make this payment code public?");
-        AshigaruGui gui = AshigaruGui.get();
-        if(gui != null) {
-            alert.initOwner(gui.getMainStage());
-        }
-        AppServices.addAshigaruStylesheets(alert.getDialogPane().getStylesheets());
-        ((Button)alert.getDialogPane().lookupButton(ButtonType.OK)).setText("Claim PayNym");
-        return alert.showAndWait().filter(button -> button == ButtonType.OK).isPresent();
     }
 
     @FXML

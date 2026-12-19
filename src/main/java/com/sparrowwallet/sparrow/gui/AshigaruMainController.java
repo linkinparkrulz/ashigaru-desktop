@@ -1687,6 +1687,8 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
             if (height != null) {
                 blockHeightLabel.setText("Block " + height);
             }
+            //A new wallet's PayNym is created through Tor, so one made before the connection gets its turn now
+            com.sparrowwallet.sparrow.paynym.PayNymAutoCreate.attempt();
             //The PayNym robot is only asked for while connected, so a wallet opened before that gets its turn now
             if (currentWalletForm != null && walletIdentity != null && !walletIdentity.showsRobot()) {
                 showWalletIdentity(currentWalletForm.getWallet());
@@ -1694,9 +1696,9 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         });
     }
 
-    /** A PayNym just claimed in Tools: the open wallet's picture is fetched again if it is that wallet's */
+    /** A PayNym just created or claimed in Tools: the open wallet's picture is fetched again if it is that wallet's */
     @Subscribe
-    public void payNymClaimed(PayNymClaimedEvent event) {
+    public void payNymChanged(PayNymChangedEvent event) {
         Platform.runLater(() -> {
             if(currentWalletForm == null || walletIdentity == null) {
                 return;

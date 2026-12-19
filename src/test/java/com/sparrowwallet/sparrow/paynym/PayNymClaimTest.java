@@ -99,6 +99,39 @@ class PayNymClaimTest {
     }
 
     @Test
+    void creatingSendsOnlyTheCodeAndLeavesThePayNymUnclaimed() throws Exception {
+        Wallet wallet = wallet(ScriptType.P2WPKH);
+        String code = wallet.getPaymentCode().toString();
+        FakeDirectory directory = new FakeDirectory();
+        directory.answers.put("/api/v1/create", call -> Map.of("claimed", false, "token", "tok1", "nymID", "nymid123"));
+        directory.answers.put("/api/v1/nym", call -> listed(code, false));
+
+        PayNymClaim.Status status = new PayNymClaim(directory).create(wallet);
+
+        assertEquals(List.of("/api/v1/create", "/api/v1/nym"), directory.paths(), "nothing claimed or signed");
+        assertEquals(Map.of("code", code), directory.calls.get(0).body());
+        assertFalse(status.claimed());
+        assertEquals("+frosty-river-42", status.handle(), "the name exists before the claim");
+    }
+
+    @Test
+    void aCreateTheDirectoryDoesNotListIsAnError() throws Exception {
+        Wallet wallet = wallet(ScriptType.P2WPKH);
+        List<String> paths = new ArrayList<>();
+        PayNymClaim.Directory directory = (path, headers, body) -> {
+            paths.add(path);
+            if(path.equals("/api/v1/create")) {
+                return Map.of("claimed", false);
+            }
+            throw new PayNymService.DirectoryException(404, "nym not found");
+        };
+
+        IOException e = assertThrows(IOException.class, () -> new PayNymClaim(directory).create(wallet));
+        assertFalse(e instanceof PayNymService.DirectoryException, "said plainly, not as the lookup's 404");
+        assertEquals(List.of("/api/v1/create", "/api/v1/nym"), paths);
+    }
+
+    @Test
     void aStaleTokenIsReplacedOnce() throws Exception {
         Wallet wallet = wallet(ScriptType.P2WPKH);
         String code = wallet.getPaymentCode().toString();
