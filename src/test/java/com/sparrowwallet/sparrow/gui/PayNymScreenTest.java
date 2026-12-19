@@ -51,6 +51,7 @@ class PayNymScreenTest {
         }));
         shown.clear();
         PayNymController.choose(null);
+        PayNymController.viewedWallet = () -> null;
         PayNymController.walletSource = () -> List.of();
         PayNymController.claimSource = PayNymClaim::new;
         PayNymController.torRefusal = com.sparrowwallet.sparrow.net.TorOnly::refusal;
@@ -258,6 +259,44 @@ class PayNymScreenTest {
         //Used up: the next visit starts on the first wallet again
         Screen again = load(List.of(first, second), withPicture((path, headers, body) -> listed(first, true), new ArrayList<>()), null);
         onFx(() -> assertSame(first, ((ComboBox<?>)again.get("walletCombo")).getValue()));
+    }
+
+    @Test
+    void theScreenStartsOnTheWalletBeingViewed() throws Exception {
+        Wallet first = wallet();
+        Wallet second = otherWallet();
+        List<String> codes = new ArrayList<>();
+        PayNymController.viewedWallet = () -> second;
+        Screen s = load(List.of(first, second), withPicture((path, headers, body) -> {
+            codes.add((String)body.get("nym"));
+            return listed(second, true);
+        }, new ArrayList<>()), null);
+        onFx(() -> assertSame(second, ((ComboBox<?>)s.get("walletCombo")).getValue()));
+        assertEquals(List.of(second.getPaymentCode().toString()), codes, "only the viewed wallet is looked up");
+    }
+
+    @Test
+    void aViewedWalletThatIsNotListedFallsBackToTheFirst() throws Exception {
+        Wallet first = wallet();
+        Wallet notListed = otherWallet();
+        PayNymController.viewedWallet = () -> notListed;
+        Screen s = load(List.of(first), withPicture((path, headers, body) -> listed(first, true), new ArrayList<>()), null);
+        onFx(() -> assertSame(first, ((ComboBox<?>)s.get("walletCombo")).getValue()));
+    }
+
+    /** A wallet of another seed, so its payment code differs from wallet()'s */
+    private static Wallet otherWallet() {
+        try {
+            Wallet wallet = new Wallet("other");
+            wallet.setPolicyType(PolicyType.SINGLE);
+            wallet.setScriptType(ScriptType.P2WPKH);
+            wallet.getKeystores().add(Keystore.fromSeed(new DeterministicSeed("legal winner thank year wave sausage worth useful legal winner thank yellow", "", 0, DeterministicSeed.Type.BIP39),
+                    ScriptType.P2WPKH.getDefaultDerivation()));
+            wallet.setDefaultPolicy(Policy.getPolicy(PolicyType.SINGLE, ScriptType.P2WPKH, wallet.getKeystores(), 1));
+            return wallet;
+        } catch(Exception e) {
+            throw new AssertionError(e);
+        }
     }
 
     @Test

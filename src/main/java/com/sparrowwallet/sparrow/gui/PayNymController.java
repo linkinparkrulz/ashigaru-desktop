@@ -52,6 +52,8 @@ public class PayNymController {
     static Supplier<PayNymClaim> claimSource = PayNymClaim::new;
     /** Why the directory cannot be reached now, or null. Replaced by tests. */
     static Supplier<String> torRefusal = TorOnly::refusal;
+    /** The wallet being viewed when Tools was opened, which the screen starts on. Replaced by tests, which have no running Ashigaru. */
+    static Supplier<Wallet> viewedWallet = PayNymController::walletInView;
     /** Where requests run: off the FX thread. Replaced by tests, which run them in place. */
     static Executor background = runnable -> {
         Thread thread = new Thread(runnable, "paynym-directory");
@@ -88,6 +90,11 @@ public class PayNymController {
     private boolean reloading;
     private boolean loaded;
     private String handle;
+
+    private static Wallet walletInView() {
+        AshigaruGui gui = AshigaruGui.get();
+        return gui == null || gui.getMainController() == null ? null : gui.getMainController().getCurrentWallet();
+    }
 
     private static List<Wallet> openWallets() {
         AshigaruGui gui = AshigaruGui.get();
@@ -158,6 +165,26 @@ public class PayNymController {
     }
 
     /** Chooses the requested wallet if it is listed. On screen the request is used up either way, so it cannot surprise a later visit. */
+    /** Chooses the wallet being viewed, matched by payment code so any of its accounts counts, if it is listed */
+    private boolean chooseViewed() {
+        Wallet viewed = viewedWallet.get();
+        if(viewed == null) {
+            return false;
+        }
+        Wallet master = viewed.isMasterWallet() ? viewed : viewed.getMasterWallet();
+        if(master == null || !master.hasPaymentCode()) {
+            return false;
+        }
+        String code = master.getPaymentCode().toString();
+        for(Wallet wallet : walletCombo.getItems()) {
+            if(wallet.getPaymentCode().toString().equals(code)) {
+                walletCombo.setValue(wallet);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean chooseRequested() {
         Wallet wanted = requested;
         if(onScreen.get() == this) {
@@ -221,7 +248,7 @@ public class PayNymController {
             setResult(IDLE, FontAwesome5.Glyph.USER, "No wallet to show", null);
             return;
         }
-        if(walletCombo.getValue() == null && !chooseRequested()) {
+        if(walletCombo.getValue() == null && !chooseRequested() && !chooseViewed()) {
             walletCombo.getSelectionModel().selectFirst();
         }
     }

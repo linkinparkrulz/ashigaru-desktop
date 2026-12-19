@@ -212,6 +212,11 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         claimNudge().show(wallet);
     }
 
+    /** The wallet being viewed, or null on the welcome screen; Tools, PayNym starts on it */
+    public Wallet getCurrentWallet() {
+        return currentWalletForm == null ? null : currentWalletForm.getWallet();
+    }
+
     private PayNymClaimNudge claimNudge() {
         if(claimNudge == null) {
             claimNudge = new PayNymClaimNudge(claimPayNymLink, wallet -> {
