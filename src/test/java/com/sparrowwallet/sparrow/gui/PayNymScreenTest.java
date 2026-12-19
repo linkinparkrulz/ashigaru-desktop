@@ -14,7 +14,7 @@ import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
-import javafx.scene.control.TextField;
+import javafx.scene.control.TextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -96,7 +96,7 @@ class PayNymScreenTest {
         Label detail() { return get("resultDetailLabel"); }
         Button claim() { return get("claimBtn"); }
         Button copyHandle() { return get("copyHandleBtn"); }
-        TextField code() { return get("paymentCodeField"); }
+        TextArea code() { return get("paymentCodeField"); }
     }
 
     /** Loads the screen; requests run in place, and their answers land on the FX thread before the next onFx */
