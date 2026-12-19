@@ -256,6 +256,18 @@ Later releases are picked up by the `Eigenwallet update` workflow (`.github/work
 "Automatic engine updates" below.
 
 
+## Update: 5.1.0 to 5.2.0
+
+Pin `62a24c0e009d9671eafb3ab14c55c4d6c92c135b` (tag 5.2.0), proposed by the `Eigenwallet update` workflow. 20 upstream
+files. No protocol or wire change, so `MIN_MAKER_VERSION` stays 5.0.0. Timelocks (30 and 144) and the approval timeout are
+unchanged.
+
+- **Patches:** all apply. **Shim:** builds unchanged. `Swap engine check` and `Swap build` passed on the branch.
+- **Taken as is:** a maker keeps a computed quote for 30 seconds instead of 120 (`maker.quote_cache_ttl_secs`), so a quote
+  Ashigaru fetches is at most 30 seconds old. Ashigaru asks for a fresh quote each time and assumes no quote lifetime.
+- **Not applicable:** `swap-orchestrator`'s new maker site and compose options, and the maker documentation.
+- **Lock:** eigenwallet's own crate versions, and `serde_json` added to `swap-orchestrator`'s dependencies.
+
 ## Automatic engine updates
 
 `.github/workflows/eigenwallet-update.yaml` runs daily (and by hand from the Actions tab, optionally with a version). When

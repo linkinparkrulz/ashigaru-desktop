@@ -31,6 +31,7 @@ public class ToolsController implements Initializable {
     @FXML private ToggleGroup toolsMenu;
     @FXML private ToggleButton bip47VerifierButton;
     @FXML private ToggleButton bip47SignerButton;
+    @FXML private ToggleButton payNymButton;
     @FXML private ToggleButton statsButton;
     @FXML private ToggleButton logsButton;
     @FXML private ToggleButton tourButton;
@@ -51,6 +52,8 @@ public class ToolsController implements Initializable {
                 setToolPane("bip47-message-verifier.fxml");
             } else if(selectedToggle == bip47SignerButton) {
                 setToolPane("bip47-message-signer.fxml");
+            } else if(selectedToggle == payNymButton) {
+                setToolPane("paynym.fxml");
             } else if(selectedToggle == statsButton) {
                 setToolPane("stats.fxml");
             } else if(selectedToggle == logsButton) {
@@ -82,7 +85,7 @@ public class ToolsController implements Initializable {
 
     /** The tools, so a caller can name one without knowing its button */
     public enum Tool {
-        TOUR, VERIFIER, SIGNER, STATS, LOGS, SWAPS
+        TOUR, VERIFIER, SIGNER, PAYNYM, STATS, LOGS, SWAPS
     }
 
     /** Opens on Swaps instead of the first tool, e.g. after choosing a Badbank coin to swap */
@@ -96,6 +99,7 @@ public class ToolsController implements Initializable {
             case TOUR -> tourButton;
             case VERIFIER -> bip47VerifierButton;
             case SIGNER -> bip47SignerButton;
+            case PAYNYM -> payNymButton;
             case STATS -> statsButton;
             case LOGS -> logsButton;
             case SWAPS -> swapsButton;
@@ -116,6 +120,7 @@ public class ToolsController implements Initializable {
         if(toggle == tourButton) return Tool.TOUR;
         if(toggle == bip47VerifierButton) return Tool.VERIFIER;
         if(toggle == bip47SignerButton) return Tool.SIGNER;
+        if(toggle == payNymButton) return Tool.PAYNYM;
         if(toggle == statsButton) return Tool.STATS;
         if(toggle == logsButton) return Tool.LOGS;
         if(toggle == swapsButton) return Tool.SWAPS;

@@ -26,6 +26,11 @@
                     <Glyph fontFamily="Font Awesome 5 Free Solid" fontSize="13" icon="PEN_FANCY" />
                 </graphic>
             </ToggleButton>
+            <ToggleButton fx:id="payNymButton" text="PayNym" contentDisplay="LEFT" graphicTextGap="10" styleClass="preferences-nav-item" toggleGroup="$toolsMenu">
+                <graphic>
+                    <Glyph fontFamily="Font Awesome 5 Free Solid" fontSize="13" icon="USER_FRIENDS" />
+                </graphic>
+            </ToggleButton>
             <ToggleButton fx:id="statsButton" text="Statistics" contentDisplay="LEFT" graphicTextGap="10" styleClass="preferences-nav-item" toggleGroup="$toolsMenu">
                 <graphic>
                     <Glyph fontFamily="Font Awesome 5 Free Solid" fontSize="13" icon="CHART_BAR" />

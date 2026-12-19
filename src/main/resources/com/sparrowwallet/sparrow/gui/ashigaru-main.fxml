@@ -66,6 +66,9 @@
                     </MenuButton>
                 </HBox>
                 <Label fx:id="walletFingerprint" styleClass="wallet-fingerprint" visible="false" managed="false"/>
+                <!-- Shown while the open wallet's PayNym exists but is not claimed yet; opens Tools, PayNym on it -->
+                <Hyperlink fx:id="claimPayNymLink" text="Claim your PayNym" styleClass="card-link, claim-paynym-link"
+                           visible="false" managed="false"/>
                 <!-- Shown only while no wallet is selected -->
                 <VBox fx:id="noWalletBox" spacing="8">
                     <Button fx:id="openWalletBtn" text="Open Wallet…" onAction="#onOpenWallet"

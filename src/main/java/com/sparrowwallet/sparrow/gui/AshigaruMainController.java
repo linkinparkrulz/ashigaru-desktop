@@ -90,8 +90,10 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
     @FXML private Label swapLightLabel;
     @FXML private StackPane walletAvatar;
     @FXML private Label walletFingerprint;
+    @FXML private Hyperlink claimPayNymLink;
 
     private WalletIdentityAvatar walletIdentity;
+    private PayNymClaimNudge claimNudge;
 
     /** What the top bar says and when it returns to Ready */
     private final StatusLine statusLine = new StatusLine(text -> statusLabel.setText(text), (seconds, task) -> {
@@ -195,6 +197,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         }
         walletIdentity.clear();
         if(!show) {
+            claimNudge().show(null);
             return;
         }
         String fingerprint = wallet.getKeystores().get(0).getKeyDerivation().getMasterFingerprint();
@@ -206,6 +209,17 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         } catch(Exception e) {
             log.debug("Could not show the wallet's picture", e);
         }
+        claimNudge().show(wallet);
+    }
+
+    private PayNymClaimNudge claimNudge() {
+        if(claimNudge == null) {
+            claimNudge = new PayNymClaimNudge(claimPayNymLink, wallet -> {
+                PayNymController.choose(wallet);
+                openTool(ToolsController.Tool.PAYNYM);
+            });
+        }
+        return claimNudge;
     }
 
     @FXML private Label serverLabel;
@@ -1687,9 +1701,28 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
             if (height != null) {
                 blockHeightLabel.setText("Block " + height);
             }
+            //A new wallet's PayNym is created through Tor, so one made before the connection gets its turn now
+            com.sparrowwallet.sparrow.paynym.PayNymAutoCreate.attempt();
             //The PayNym robot is only asked for while connected, so a wallet opened before that gets its turn now
             if (currentWalletForm != null && walletIdentity != null && !walletIdentity.showsRobot()) {
                 showWalletIdentity(currentWalletForm.getWallet());
+            } else if (currentWalletForm != null && !claimNudge().isShowing()) {
+                claimNudge().show(currentWalletForm.getWallet());
+            }
+        });
+    }
+
+    /** A PayNym just created or claimed in Tools: the open wallet's picture is fetched again if it is that wallet's */
+    @Subscribe
+    public void payNymChanged(PayNymChangedEvent event) {
+        Platform.runLater(() -> {
+            if(currentWalletForm == null || walletIdentity == null) {
+                return;
+            }
+            Wallet wallet = currentWalletForm.getWallet();
+            Wallet master = wallet.isMasterWallet() ? wallet : wallet.getMasterWallet();
+            if(master.hasPaymentCode() && master.getPaymentCode().toString().equals(event.getPaymentCode().toString())) {
+                showWalletIdentity(wallet);
             }
         });
     }
