@@ -119,6 +119,9 @@ public class PayNymController {
         corners.setArcWidth(28);
         corners.setArcHeight(28);
         avatarView.setClip(corners);
+        //The code is shown whole: the box grows to the lines it wraps to, so a narrow window does not hide its end behind a scrollbar
+        paymentCodeField.widthProperty().addListener((observable, old, width) -> fitCodeRows());
+        paymentCodeField.textProperty().addListener((observable, old, text) -> fitCodeRows());
 
         walletCombo.valueProperty().addListener((observable, old, wallet) -> {
             if(!reloading) {
@@ -220,6 +223,23 @@ public class PayNymController {
         }
         if(walletCombo.getValue() == null && !chooseRequested()) {
             walletCombo.getSelectionModel().selectFirst();
+        }
+    }
+
+    /** Sets the payment code box's rows to the lines its text wraps to at the box's width, and never fewer than two */
+    private void fitCodeRows() {
+        String text = paymentCodeField.getText();
+        double width = paymentCodeField.getWidth();
+        int rows = 2;
+        if(text != null && !text.isEmpty() && width > 0) {
+            javafx.scene.text.Text measure = new javafx.scene.text.Text(text);
+            measure.setFont(paymentCodeField.getFont());
+            //Room for the box's padding and border, and the content's own inset
+            double usable = Math.max(1, width - paymentCodeField.snappedLeftInset() - paymentCodeField.snappedRightInset() - 24);
+            rows = Math.max(rows, (int)Math.ceil(measure.getLayoutBounds().getWidth() / usable));
+        }
+        if(paymentCodeField.getPrefRowCount() != rows) {
+            paymentCodeField.setPrefRowCount(rows);
         }
     }
 

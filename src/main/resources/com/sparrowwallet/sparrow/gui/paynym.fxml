@@ -32,7 +32,7 @@
                     <Button fx:id="copyCodeBtn" text="Copy code" onAction="#onCopyCode" styleClass="secondary-btn"/>
                 </HBox>
                 <TextArea fx:id="paymentCodeField" accessibleText="BIP47 payment code" editable="false"
-                          wrapText="true" prefRowCount="4" minHeight="-Infinity" styleClass="address-field"/>
+                          wrapText="true" prefRowCount="2" minHeight="-Infinity" styleClass="address-field"/>
             </VBox>
             <VBox spacing="5" styleClass="paynym-note">
                 <Label text="Using Ashigaru Mobile?" styleClass="paynym-heading"/>

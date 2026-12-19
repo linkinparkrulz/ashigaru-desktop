@@ -276,6 +276,35 @@ class PayNymScreenTest {
     }
 
     @Test
+    void thePaymentCodeBoxGrowsToShowTheWholeCode() throws Exception {
+        Wallet wallet = wallet();
+        Screen s = load(List.of(wallet), (path, headers, body) -> listed(wallet, true), null);
+        shown.add(s);
+        AtomicReference<javafx.scene.Scene> scene = new AtomicReference<>();
+        onFx(() -> {
+            scene.set(new javafx.scene.Scene(new javafx.scene.control.ScrollPane(s.root()), 1100, 640));
+            ((javafx.scene.control.ScrollPane)scene.get().getRoot()).setFitToWidth(true);
+            scene.get().getRoot().applyCss();
+            scene.get().getRoot().layout();
+        });
+        onFx(() -> assertEquals(2, s.code().getPrefRowCount(), "the code fits in two lines at the usual width"));
+
+        onFx(() -> {
+            ((javafx.scene.control.ScrollPane)scene.get().getRoot()).setPrefViewportWidth(700);
+            javafx.stage.Stage stage = new javafx.stage.Stage();
+            stage.setScene(scene.get());
+            stage.setWidth(700);
+            stage.show();
+            scene.get().getRoot().layout();
+            scene.get().getRoot().layout();
+        });
+        onFx(() -> {
+            assertTrue(s.code().getPrefRowCount() > 2, "a narrow window gives the code more lines, not a scrollbar");
+            ((javafx.stage.Stage)scene.get().getWindow()).close();
+        });
+    }
+
+    @Test
     void aScreenThatWasLeftStopsListening() throws Exception {
         Screen s = load(List.of(), (path, headers, body) -> fail("nothing is asked"), null);
         onScreen(s);
