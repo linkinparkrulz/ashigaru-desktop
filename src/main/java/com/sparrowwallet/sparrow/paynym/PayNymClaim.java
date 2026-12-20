@@ -47,7 +47,12 @@ public class PayNymClaim {
      */
     public record Status(boolean claimed, String nymId, String nymName, boolean segwitAdded, byte[] avatar) {
         public String handle() {
-            return nymName == null || nymName.isBlank() ? null : "+" + nymName;
+            if(nymName == null || nymName.isBlank()) {
+                return null;
+            }
+            //paynym.rs sends the name with its plus ("+linkinparkrulz"), though its docs show it bare: one plus either way
+            String name = nymName.strip();
+            return name.startsWith("+") ? name : "+" + name;
         }
     }
 

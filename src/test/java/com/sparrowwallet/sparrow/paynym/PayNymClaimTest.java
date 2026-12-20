@@ -132,6 +132,13 @@ class PayNymClaimTest {
     }
 
     @Test
+    void theNameHasOnePlusWhetherTheDirectorySendsOneOrNot() {
+        assertEquals("+linkinparkrulz", new PayNymClaim.Status(true, "id", "+linkinparkrulz", true, null).handle(), "as paynym.rs sends it");
+        assertEquals("+littlevoice", new PayNymClaim.Status(true, "id", "littlevoice", true, null).handle(), "as its docs show it");
+        assertNull(new PayNymClaim.Status(true, "id", " ", true, null).handle());
+    }
+
+    @Test
     void aStaleTokenIsReplacedOnce() throws Exception {
         Wallet wallet = wallet(ScriptType.P2WPKH);
         String code = wallet.getPaymentCode().toString();

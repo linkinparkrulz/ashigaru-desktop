@@ -186,7 +186,7 @@ back the way the Verifier does, so a block that would not verify is never handed
 A wallet created with a new seed gets its PayNym automatically, as in Ashigaru Mobile: once the wallet is saved, Ashigaru sends its
 BIP47 payment code to paynym.rs's create call through Tor. That gives the code its +name and picture, and the wallet's picture beside
 its name becomes the PayNym. Creating signs nothing and does not claim. If Tor or the server is not up yet, the code waits and is
-sent on the next connection; a code still waiting when Ashigaru quits is not kept, and Tools → PayNym can create it later. Restored
+sent on the next connection; if paynym.rs cannot be reached, it is tried again after 30 seconds, then less often, up to every 10 minutes; a code still waiting when Ashigaru quits is not kept, and Tools → PayNym can create it later. Restored
 wallets are not sent anywhere.
 
 While the open wallet's PayNym exists but is not claimed, a **Claim your PayNym** link shows under the wallet's name in the sidebar
