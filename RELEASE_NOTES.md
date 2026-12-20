@@ -1,23 +1,49 @@
-# Unreleased
+# Ashigaru Desktop 2.1.0
+
+*Released 2026-12-20*
+
+PayNyms come to Desktop: a new wallet gets one, as in Ashigaru Mobile, and you can claim it here.
+Coming from 1.5.1, read the 2.0.0 notes below as well, starting with Upgrading from 1.5.1.
+
+**Updating from 1.5.x on Linux: choose the x86_64 AppImage.** The 1.5.x updater preselects
+`Ashigaru-2.1.0-aarch64.AppImage`, the 64-bit Arm build, which will not start on an Intel or AMD PC.
+In Preferences → Update, open the Package list and choose `Ashigaru-2.1.0-x86_64.AppImage`. From
+2.0.0 on, the updater picks the right one itself.
 
 ## New
 
-- **New wallets get a PayNym, as in Ashigaru Mobile.** When you create a wallet with a new seed, Ashigaru
-  creates its PayNym at paynym.rs through Tor, so the wallet shows its +name and PayNym picture straight
-  away. If Tor is not up yet, it is created on the next connection, and if paynym.rs cannot be reached it is tried again every few minutes. Restored wallets are left as they were.
-  While a wallet's PayNym is not claimed, a **Claim your PayNym** link under its name opens the claim.
-- **Claim the PayNym in Tools → PayNym.** Choose an open wallet to see its PayNym's +name and picture.
-  **Claim PayNym** proves it is this wallet's by signing with the payment code's key, the same way
-  Ashigaru Mobile does. A wallet that has no PayNym yet, such as one made before this release, gets a
-  **Create PayNym** button first. A PayNym's name and payment code are public: anyone with the name can
-  look up the code and who it follows, but not your balance, addresses or transactions. A PayNym claimed
-  in Ashigaru Mobile with the same seed and passphrase is the same one and shows here as claimed. Until
-  now Desktop could show a PayNym but not make one.
+- **New wallets get a PayNym, as in Ashigaru Mobile.** When you create a wallet with a new seed,
+  Ashigaru creates its PayNym at paynym.rs through Tor, so the wallet shows its +name and PayNym
+  picture straight away. If Tor is not up yet, the PayNym is created once it is, and if paynym.rs
+  cannot be reached it is tried again every few minutes. Restored wallets are left as they were.
+- **Claim your PayNym.** While a wallet's PayNym is not claimed yet, a **Claim your PayNym** link
+  shows under the wallet's name and opens Tools → PayNym on it.
+- **Tools → PayNym.** A new tab showing the wallet's PayNym: its +name, its picture and whether it is
+  claimed. It opens on the wallet you are viewing. **Claim PayNym** proves the PayNym is this
+  wallet's by signing with the payment code's key, the same way Ashigaru Mobile does. A wallet that
+  has no PayNym yet, such as one made before this release, gets a **Create PayNym** button first. A
+  PayNym claimed in Ashigaru Mobile with the same seed and passphrase is the same one and shows here
+  as claimed. Until now Desktop could show a PayNym but not make one.
+- **What a PayNym makes public.** Its name, picture and payment code are listed at paynym.rs, and
+  anyone with the name can see the code and who it follows. Your balance, addresses and transactions
+  are not shared, and Ashigaru only reaches paynym.rs through Tor.
 
 ## Swaps
 
 - **The swap engine is eigenwallet 5.2.0.** Makers now keep a quote for 30 seconds instead of two
   minutes, so the prices you see are fresher. Nothing changes in how a swap runs.
+
+## Downloads
+
+| Platform | Package |
+|---|---|
+| Windows 10+ | `Ashigaru-2.1.0.exe` |
+| macOS Apple Silicon, 11.0+ | `Ashigaru-2.1.0-aarch64.dmg` |
+| macOS Intel, 11.0+ | `Ashigaru-2.1.0-x86_64.dmg` |
+| Linux x86_64 | `Ashigaru-2.1.0-x86_64.AppImage` |
+| Linux 64-bit Arm | `Ashigaru-2.1.0-aarch64.AppImage` |
+
+Verify it as described for 2.0.0 below: the signer must be `1K8CDoBYWBuaeAhejLAk5hiACAgbbPnDCJ`.
 
 # Ashigaru Desktop 2.0.1
 
