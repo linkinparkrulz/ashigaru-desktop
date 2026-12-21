@@ -37,9 +37,6 @@ public class ReleaseTrust {
     public static final String RELEASES_PAGE_URL =
             "https://github.com/" + GITHUB_OWNER + "/" + GITHUB_REPO + "/releases";
 
-    /** The website's page for the latest release, which redirects to its tag: asked when the API refuses */
-    public static final String LATEST_RELEASE_PAGE_URL = RELEASES_PAGE_URL + "/latest";
-
     /** Asset names published alongside the binaries that carry the attestation, not the payload. */
     public static final String SUMS_ASSET = "SHA256SUMS";
     public static final String MESSAGE_ASSET = "MESSAGE.txt";

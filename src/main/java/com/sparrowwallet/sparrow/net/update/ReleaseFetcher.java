@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.io.Config;
+import com.sparrowwallet.sparrow.net.TorUtils;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -27,6 +28,8 @@ import java.util.List;
  * update check does not announce this install over clearnet.
  */
 public class ReleaseFetcher {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ReleaseFetcher.class);
+
     private static final int CONNECT_TIMEOUT = 30000;
     private static final int READ_TIMEOUT = 60000;
     /** The most any one response may hold through the proxy: the release packages are a few hundred MB; each caller checks its own size too */
@@ -60,111 +63,49 @@ public class ReleaseFetcher {
         }
     }
 
-    /** The most SHA256SUMS that is read when the release is listed without the API */
-    static final int MAX_SUMS_BYTES = 64 * 1024;
+    /** How many times a refused check gets a new Tor identity and asks again */
+    static final int MAX_NEW_IDENTITIES = 2;
+    /** Tor acts on at most one NEWNYM every 10 seconds, so a second one sooner would not give a new exit */
+    static final long NEW_IDENTITY_WAIT_MILLIS = 10_000;
 
-    /** A tag or file name taken from GitHub's website: nothing that could change the path it is put into */
-    private static final java.util.regex.Pattern SAFE_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]*");
+    /** Gets a new Tor identity: new circuits, so most likely a new exit, for new connections. Replaced in tests */
+    static Runnable newIdentity = () -> TorUtils.changeIdentity(AppServices.getTorProxy());
+    /** Waits; replaced in tests */
+    static java.util.function.LongConsumer pause = millis -> {
+        try {
+            Thread.sleep(millis);
+        } catch(InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    };
+    /** Whether requests go through Tor, so a new identity can help; replaced in tests */
+    static java.util.function.BooleanSupplier overTor = AppServices::isUsingProxy;
+    /** The API's latest release as JSON; replaced in tests */
+    static Fetch latestJson = () -> get(ReleaseTrust.LATEST_RELEASE_URL);
+
+    interface Fetch {
+        String get() throws IOException;
+    }
 
     public static Release fetchLatestRelease() throws IOException {
-        try {
-            JsonObject json = JsonParser.parseString(get(ReleaseTrust.LATEST_RELEASE_URL)).getAsJsonObject();
-            return parseRelease(json);
-        } catch(HttpStatusException e) {
-            //The API allows 60 requests an hour from one address without an account, and a Tor exit is shared by many people,
-            //so it often answers 403 or 429. The website is not limited that way: ask it instead
-            if(e.status() != 403 && e.status() != 429) {
-                throw e;
-            }
+        for(int identities = 0; ; identities++) {
             try {
-                return fetchLatestReleaseFromWebsite();
-            } catch(IOException fallback) {
-                throw new IOException(e.getMessage() + " (GitHub's limit on requests without an account; try again later)", fallback);
+                return parseRelease(JsonParser.parseString(latestJson.get()).getAsJsonObject());
+            } catch(HttpStatusException e) {
+                //The API allows 60 requests an hour from one address without an account, and a Tor exit is shared by many people,
+                //so it often answers 403 or 429. Another exit has its own allowance: get a new Tor identity and ask again
+                if((e.status() != 403 && e.status() != 429) || !overTor.getAsBoolean()) {
+                    throw e;
+                }
+                if(identities >= MAX_NEW_IDENTITIES) {
+                    throw new IOException(e.getMessage() + " (GitHub's limit on requests without an account, from "
+                            + (MAX_NEW_IDENTITIES + 1) + " Tor exits; try again later)", e);
+                }
+                log.info("GitHub refused the update check (HTTP " + e.status() + "); asking again with a new Tor identity");
+                newIdentity.run();
+                pause.accept(identities == 0 ? 2_000 : NEW_IDENTITY_WAIT_MILLIS);
             }
         }
-    }
-
-    /**
-     * The latest release without the API: its tag from where github.com's releases/latest page sends you, and its files from its
-     * SHA256SUMS, which lists every package. Nothing here is trusted more than the API's answer would be: every file is still checked
-     * against SHA256SUMS, and SHA256SUMS against the signed MESSAGE.txt.
-     */
-    static Release fetchLatestReleaseFromWebsite() throws IOException {
-        String tag = tagFromLatestLocation(redirectLocation(ReleaseTrust.LATEST_RELEASE_PAGE_URL));
-        byte[] sums = fetchBytes(downloadUrl(tag, ReleaseTrust.SUMS_ASSET), MAX_SUMS_BYTES);
-        return releaseFromSums(tag, new String(sums, StandardCharsets.UTF_8));
-    }
-
-    /** The tag in the address github.com's releases/latest page redirects to, which must be this repository's release page */
-    static String tagFromLatestLocation(String location) throws IOException {
-        String prefix = ReleaseTrust.RELEASES_PAGE_URL + "/tag/";
-        if(location == null || !location.startsWith(prefix)) {
-            throw new IOException("GitHub did not say which release is the latest" + (location == null ? "" : ": " + location));
-        }
-        String tag = location.substring(prefix.length());
-        if(!SAFE_NAME.matcher(tag).matches()) {
-            throw new IOException("Unexpected release tag from GitHub: " + tag);
-        }
-        return tag;
-    }
-
-    /** The release's files as SHA256SUMS lists them, plus the files that attest to it */
-    static Release releaseFromSums(String tag, String sums) throws IOException {
-        List<ReleaseAsset> assets = new ArrayList<>();
-        java.util.Set<String> names = new java.util.LinkedHashSet<>();
-        for(String line : sums.split("\\r?\\n")) {
-            String[] parts = line.strip().split("\\s+\\*?", 2);
-            if(parts.length == 2 && SAFE_NAME.matcher(parts[1]).matches()) {
-                names.add(parts[1]);
-            }
-        }
-        if(names.isEmpty()) {
-            throw new IOException("The release " + tag + " lists no files in " + ReleaseTrust.SUMS_ASSET);
-        }
-        names.add(ReleaseTrust.SUMS_ASSET);
-        names.add(ReleaseTrust.MESSAGE_ASSET);
-        names.add(ReleaseTrust.SIGNATURE_ASSET);
-        for(String name : names) {
-            assets.add(new ReleaseAsset(name, downloadUrl(tag, name), 0L));
-        }
-        return new Release(tag, assets);
-    }
-
-    static String downloadUrl(String tag, String name) {
-        return ReleaseTrust.RELEASES_PAGE_URL + "/download/" + tag + "/" + name;
-    }
-
-    /** Where a GET to {@code url} redirects, without following it */
-    private static String redirectLocation(String url) throws IOException {
-        checkTor(url);
-        Proxy proxy = AppServices.getProxy();
-        java.util.Map<String, String> headers = java.util.Map.of("User-Agent", "Ashigaru-Desktop", "Accept", "text/html");
-        int status;
-        String location;
-        if(proxy != null) {
-            try(com.sparrowwallet.sparrow.net.ProxiedHttp.Response response = com.sparrowwallet.sparrow.net.ProxiedHttp.request("GET", new URL(url), headers, null,
-                    proxy, null, CONNECT_TIMEOUT, READ_TIMEOUT, MAX_METADATA_BYTES, null, false)) {
-                status = response.status();
-                location = response.headers().get("location");
-            }
-        } else {
-            HttpURLConnection connection = (HttpURLConnection)new URL(url).openConnection();
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestMethod("GET");
-            connection.setConnectTimeout(CONNECT_TIMEOUT);
-            connection.setReadTimeout(READ_TIMEOUT);
-            headers.forEach(connection::setRequestProperty);
-            try {
-                status = connection.getResponseCode();
-                location = connection.getHeaderField("Location");
-            } finally {
-                connection.disconnect();
-            }
-        }
-        if(status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
-            throw new HttpStatusException(status, url);
-        }
-        return location;
     }
 
     private static void checkTor(String url) throws IOException {
