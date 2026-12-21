@@ -46,9 +46,131 @@ public class ReleaseFetcher {
         boolean onProgress(long bytesRead, long total);
     }
 
+    /** A response that was not 200 OK, with its status, so a caller can tell a refusal from a failure */
+    public static class HttpStatusException extends IOException {
+        private final int status;
+
+        public HttpStatusException(int status, String url) {
+            super("HTTP " + status + " for " + url);
+            this.status = status;
+        }
+
+        public int status() {
+            return status;
+        }
+    }
+
+    /** The most SHA256SUMS that is read when the release is listed without the API */
+    static final int MAX_SUMS_BYTES = 64 * 1024;
+
+    /** A tag or file name taken from GitHub's website: nothing that could change the path it is put into */
+    private static final java.util.regex.Pattern SAFE_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]*");
+
     public static Release fetchLatestRelease() throws IOException {
-        JsonObject json = JsonParser.parseString(get(ReleaseTrust.LATEST_RELEASE_URL)).getAsJsonObject();
-        return parseRelease(json);
+        try {
+            JsonObject json = JsonParser.parseString(get(ReleaseTrust.LATEST_RELEASE_URL)).getAsJsonObject();
+            return parseRelease(json);
+        } catch(HttpStatusException e) {
+            //The API allows 60 requests an hour from one address without an account, and a Tor exit is shared by many people,
+            //so it often answers 403 or 429. The website is not limited that way: ask it instead
+            if(e.status() != 403 && e.status() != 429) {
+                throw e;
+            }
+            try {
+                return fetchLatestReleaseFromWebsite();
+            } catch(IOException fallback) {
+                throw new IOException(e.getMessage() + " (GitHub's limit on requests without an account; try again later)", fallback);
+            }
+        }
+    }
+
+    /**
+     * The latest release without the API: its tag from where github.com's releases/latest page sends you, and its files from its
+     * SHA256SUMS, which lists every package. Nothing here is trusted more than the API's answer would be: every file is still checked
+     * against SHA256SUMS, and SHA256SUMS against the signed MESSAGE.txt.
+     */
+    static Release fetchLatestReleaseFromWebsite() throws IOException {
+        String tag = tagFromLatestLocation(redirectLocation(ReleaseTrust.LATEST_RELEASE_PAGE_URL));
+        byte[] sums = fetchBytes(downloadUrl(tag, ReleaseTrust.SUMS_ASSET), MAX_SUMS_BYTES);
+        return releaseFromSums(tag, new String(sums, StandardCharsets.UTF_8));
+    }
+
+    /** The tag in the address github.com's releases/latest page redirects to, which must be this repository's release page */
+    static String tagFromLatestLocation(String location) throws IOException {
+        String prefix = ReleaseTrust.RELEASES_PAGE_URL + "/tag/";
+        if(location == null || !location.startsWith(prefix)) {
+            throw new IOException("GitHub did not say which release is the latest" + (location == null ? "" : ": " + location));
+        }
+        String tag = location.substring(prefix.length());
+        if(!SAFE_NAME.matcher(tag).matches()) {
+            throw new IOException("Unexpected release tag from GitHub: " + tag);
+        }
+        return tag;
+    }
+
+    /** The release's files as SHA256SUMS lists them, plus the files that attest to it */
+    static Release releaseFromSums(String tag, String sums) throws IOException {
+        List<ReleaseAsset> assets = new ArrayList<>();
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        for(String line : sums.split("\\r?\\n")) {
+            String[] parts = line.strip().split("\\s+\\*?", 2);
+            if(parts.length == 2 && SAFE_NAME.matcher(parts[1]).matches()) {
+                names.add(parts[1]);
+            }
+        }
+        if(names.isEmpty()) {
+            throw new IOException("The release " + tag + " lists no files in " + ReleaseTrust.SUMS_ASSET);
+        }
+        names.add(ReleaseTrust.SUMS_ASSET);
+        names.add(ReleaseTrust.MESSAGE_ASSET);
+        names.add(ReleaseTrust.SIGNATURE_ASSET);
+        for(String name : names) {
+            assets.add(new ReleaseAsset(name, downloadUrl(tag, name), 0L));
+        }
+        return new Release(tag, assets);
+    }
+
+    static String downloadUrl(String tag, String name) {
+        return ReleaseTrust.RELEASES_PAGE_URL + "/download/" + tag + "/" + name;
+    }
+
+    /** Where a GET to {@code url} redirects, without following it */
+    private static String redirectLocation(String url) throws IOException {
+        checkTor(url);
+        Proxy proxy = AppServices.getProxy();
+        java.util.Map<String, String> headers = java.util.Map.of("User-Agent", "Ashigaru-Desktop", "Accept", "text/html");
+        int status;
+        String location;
+        if(proxy != null) {
+            try(com.sparrowwallet.sparrow.net.ProxiedHttp.Response response = com.sparrowwallet.sparrow.net.ProxiedHttp.request("GET", new URL(url), headers, null,
+                    proxy, null, CONNECT_TIMEOUT, READ_TIMEOUT, MAX_METADATA_BYTES, null, false)) {
+                status = response.status();
+                location = response.headers().get("location");
+            }
+        } else {
+            HttpURLConnection connection = (HttpURLConnection)new URL(url).openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(CONNECT_TIMEOUT);
+            connection.setReadTimeout(READ_TIMEOUT);
+            headers.forEach(connection::setRequestProperty);
+            try {
+                status = connection.getResponseCode();
+                location = connection.getHeaderField("Location");
+            } finally {
+                connection.disconnect();
+            }
+        }
+        if(status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+            throw new HttpStatusException(status, url);
+        }
+        return location;
+    }
+
+    private static void checkTor(String url) throws IOException {
+        if(Config.get().requiresInternalTor() && !AppServices.isTorRunning()) {
+            throw new IOException("The bundled Tor is not running; refusing to connect to " + url + " over clearnet");
+        }
     }
 
     static Release parseRelease(JsonObject json) throws IOException {
@@ -183,9 +305,7 @@ public class ReleaseFetcher {
     }
 
     private static Opened open(String url, String accept) throws IOException {
-        if(Config.get().requiresInternalTor() && !AppServices.isTorRunning()) {
-            throw new IOException("The bundled Tor is not running; refusing to connect to " + url + " over clearnet");
-        }
+        checkTor(url);
 
         Proxy proxy = AppServices.getProxy();
         //GitHub rejects API requests without a User-Agent
@@ -196,7 +316,7 @@ public class ReleaseFetcher {
                     proxy, null, CONNECT_TIMEOUT, READ_TIMEOUT, MAX_DOWNLOAD_BYTES);
             if(response.status() != HttpURLConnection.HTTP_OK) {
                 response.close();
-                throw new IOException("HTTP " + response.status() + " for " + url);
+                throw new HttpStatusException(response.status(), url);
             }
             return new Opened(response.body(), response.contentLength(), response);
         }
@@ -210,7 +330,7 @@ public class ReleaseFetcher {
         int code = connection.getResponseCode();
         if(code != HttpURLConnection.HTTP_OK) {
             connection.disconnect();
-            throw new IOException("HTTP " + code + " for " + url);
+            throw new HttpStatusException(code, url);
         }
 
         //The same cap as through the proxy: a declared length over it is refused at once, and a body that runs past it fails when it does
