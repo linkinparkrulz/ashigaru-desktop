@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.io.Config;
+import com.sparrowwallet.sparrow.net.TorUtils;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -27,6 +28,8 @@ import java.util.List;
  * update check does not announce this install over clearnet.
  */
 public class ReleaseFetcher {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ReleaseFetcher.class);
+
     private static final int CONNECT_TIMEOUT = 30000;
     private static final int READ_TIMEOUT = 60000;
     /** The most any one response may hold through the proxy: the release packages are a few hundred MB; each caller checks its own size too */
@@ -46,9 +49,69 @@ public class ReleaseFetcher {
         boolean onProgress(long bytesRead, long total);
     }
 
+    /** A response that was not 200 OK, with its status, so a caller can tell a refusal from a failure */
+    public static class HttpStatusException extends IOException {
+        private final int status;
+
+        public HttpStatusException(int status, String url) {
+            super("HTTP " + status + " for " + url);
+            this.status = status;
+        }
+
+        public int status() {
+            return status;
+        }
+    }
+
+    /** How many times a refused check gets a new Tor identity and asks again */
+    static final int MAX_NEW_IDENTITIES = 2;
+    /** Tor acts on at most one NEWNYM every 10 seconds, so a second one sooner would not give a new exit */
+    static final long NEW_IDENTITY_WAIT_MILLIS = 10_000;
+
+    /** Gets a new Tor identity: new circuits, so most likely a new exit, for new connections. Replaced in tests */
+    static Runnable newIdentity = () -> TorUtils.changeIdentity(AppServices.getTorProxy());
+    /** Waits; replaced in tests */
+    static java.util.function.LongConsumer pause = millis -> {
+        try {
+            Thread.sleep(millis);
+        } catch(InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    };
+    /** Whether requests go through Tor, so a new identity can help; replaced in tests */
+    static java.util.function.BooleanSupplier overTor = AppServices::isUsingProxy;
+    /** The API's latest release as JSON; replaced in tests */
+    static Fetch latestJson = () -> get(ReleaseTrust.LATEST_RELEASE_URL);
+
+    interface Fetch {
+        String get() throws IOException;
+    }
+
     public static Release fetchLatestRelease() throws IOException {
-        JsonObject json = JsonParser.parseString(get(ReleaseTrust.LATEST_RELEASE_URL)).getAsJsonObject();
-        return parseRelease(json);
+        for(int identities = 0; ; identities++) {
+            try {
+                return parseRelease(JsonParser.parseString(latestJson.get()).getAsJsonObject());
+            } catch(HttpStatusException e) {
+                //The API allows 60 requests an hour from one address without an account, and a Tor exit is shared by many people,
+                //so it often answers 403 or 429. Another exit has its own allowance: get a new Tor identity and ask again
+                if((e.status() != 403 && e.status() != 429) || !overTor.getAsBoolean()) {
+                    throw e;
+                }
+                if(identities >= MAX_NEW_IDENTITIES) {
+                    throw new IOException(e.getMessage() + " (GitHub's limit on requests without an account, from "
+                            + (MAX_NEW_IDENTITIES + 1) + " Tor exits; try again later)", e);
+                }
+                log.info("GitHub refused the update check (HTTP " + e.status() + "); asking again with a new Tor identity");
+                newIdentity.run();
+                pause.accept(identities == 0 ? 2_000 : NEW_IDENTITY_WAIT_MILLIS);
+            }
+        }
+    }
+
+    private static void checkTor(String url) throws IOException {
+        if(Config.get().requiresInternalTor() && !AppServices.isTorRunning()) {
+            throw new IOException("The bundled Tor is not running; refusing to connect to " + url + " over clearnet");
+        }
     }
 
     static Release parseRelease(JsonObject json) throws IOException {
@@ -183,9 +246,7 @@ public class ReleaseFetcher {
     }
 
     private static Opened open(String url, String accept) throws IOException {
-        if(Config.get().requiresInternalTor() && !AppServices.isTorRunning()) {
-            throw new IOException("The bundled Tor is not running; refusing to connect to " + url + " over clearnet");
-        }
+        checkTor(url);
 
         Proxy proxy = AppServices.getProxy();
         //GitHub rejects API requests without a User-Agent
@@ -196,7 +257,7 @@ public class ReleaseFetcher {
                     proxy, null, CONNECT_TIMEOUT, READ_TIMEOUT, MAX_DOWNLOAD_BYTES);
             if(response.status() != HttpURLConnection.HTTP_OK) {
                 response.close();
-                throw new IOException("HTTP " + response.status() + " for " + url);
+                throw new HttpStatusException(response.status(), url);
             }
             return new Opened(response.body(), response.contentLength(), response);
         }
@@ -210,7 +271,7 @@ public class ReleaseFetcher {
         int code = connection.getResponseCode();
         if(code != HttpURLConnection.HTTP_OK) {
             connection.disconnect();
-            throw new IOException("HTTP " + code + " for " + url);
+            throw new HttpStatusException(code, url);
         }
 
         //The same cap as through the proxy: a declared length over it is refused at once, and a body that runs past it fails when it does

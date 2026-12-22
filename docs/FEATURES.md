@@ -230,7 +230,7 @@ connection status in the top bar offers a new Tor identity or a Tor restart too.
 
 ![Settings, Update](images/settings-update.png)
 
-**Update** controls update checks (off until you allow them), shows the current version and checks for the latest release.
+**Update** controls update checks (off until you allow them), shows the current version and checks for the latest release. GitHub's API answers only 60 requests an hour from one address without an account, and a Tor exit is shared by many people; when it refuses, the check gets a new Tor identity (new circuits, so most likely another exit, without restarting Tor) and asks again, up to twice.
 
 ![Settings, Swaps](images/settings-swaps.png)
 
