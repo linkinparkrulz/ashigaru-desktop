@@ -492,6 +492,23 @@ class ReleaseFormatTest {
                 assertTrue(step.contains("!inputs.require_lock"), "this cache step is used in releases: " + step.split("\n")[0]);
             }
         }
-        assertEquals(3, caches);
+        assertEquals(5, caches);
+    }
+
+    @Test
+    void anEngineIsReusedOnlyForTheSameInputsAndAfterItsTests() throws IOException {
+        String engine = text(".github/workflows/swap-engine.yaml");
+        String look = step(engine, "Look for this engine, already built");
+        assertTrue(look.contains("hashFiles('swap-engine/**', '.github/workflows/swap-engine.yaml', '.github/scripts/swap-engine-*', '.github/scripts/cargo-audit-gate.py')"), look);
+        assertFalse(look.contains("restore-keys"), "only an exact match: " + look);
+        //Saved after everything that checks it, and before the upload
+        assertTrue(engine.indexOf("- name: Clippy ashigaru-swap") < engine.indexOf("- name: Keep the built engine")
+                && engine.indexOf("- name: Build ashigaru-swap") < engine.indexOf("- name: Keep the built engine")
+                && engine.indexOf("- name: Keep the built engine") < engine.indexOf("- name: Upload library"));
+        //What a reused engine skips, and what it does not: the audit always runs
+        for(String name : new String[] {"Test ashigaru-swap", "Build ashigaru-swap", "Cache the Monero build", "Build MinGW gcc (Windows cross-build)"}) {
+            assertTrue(step(engine, name).contains("steps.built.outputs.cache-hit != 'true'"), name);
+        }
+        assertFalse(step(engine, "Audit the dependencies").contains("steps.built"), "advisories change while the engine does not");
     }
 }

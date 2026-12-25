@@ -69,6 +69,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The library itself, when the same inputs were built and tested before: every file of swap-engine/, this workflow and its scripts are in the
+      # key, there are no restore-keys, and it is saved only after the tests and Clippy pass. Then the steps up to the upload are skipped, and
+      # only the audit runs, since advisories change while the engine does not. It is how a run that changes only the wallet skips the engine's
+      # hours. Never in a release, which compiles everything. To build it again regardless, raise the "v1" in the key.
+      - name: Look for this engine, already built
+        id: built
+        if: ${{ !inputs.require_lock }}
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: out
+          key: engine-library-${{ matrix.target }}-v1-${{ hashFiles('swap-engine/**', '.github/workflows/swap-engine.yaml', '.github/scripts/swap-engine-*', '.github/scripts/cargo-audit-gate.py') }}
+
+      - name: Say that the engine is reused
+        if: steps.built.outputs.cache-hit == 'true'
+        run: |
+          ls -l out
+          test -f "out/${{ matrix.lib }}"
+          echo "### ${{ matrix.target }}: engine reused, built before from the same inputs" >> "$GITHUB_STEP_SUMMARY"
+
       # The dependencies are fixed by swap-engine/Cargo.lock.overlay, which fetch.sh puts over eigenwallet's own Cargo.lock; with it the build is
       # --locked, so no dependency can change between a review and a release. Without it the build still works, from eigenwallet's lock plus
       # whatever ashigaru-swap adds, and says so; a release does not accept that.
@@ -112,11 +131,12 @@ jobs:
 
       # No build machine paths in the library and a fixed build time; the settings, and why, are in the script (shared with the PR check)
       - name: Remove build paths and fix the build time
+        if: steps.built.outputs.cache-hit != 'true'
         shell: bash
         run: bash .github/scripts/swap-engine-build-env.sh "${{ matrix.target }}"
 
       - name: Install build dependencies (Ubuntu)
-        if: startsWith(matrix.host, 'ubuntu')
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (startsWith(matrix.host, 'ubuntu')) }}
         run: |
           if [ "$RUNNER_ARCH" = ARM64 ]; then deps="$DEPS_BUILD_LINUX_ARM"; else deps="$DEPS_BUILD_LINUX"; fi
           sudo apt-get update
@@ -131,7 +151,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install build dependencies (macOS)
-        if: startsWith(matrix.host, 'macos')
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (startsWith(matrix.host, 'macos')) }}
         env:
           # The formulae of the runner image, not whatever Homebrew has published since
           HOMEBREW_NO_AUTO_UPDATE: 1
@@ -154,7 +174,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prefer MinGW POSIX threading (Windows cross-build)
-        if: contains(matrix.target, 'windows')
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (contains(matrix.target, 'windows')) }}
         run: |
           sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
           sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
@@ -163,7 +183,7 @@ jobs:
       # keys fetched from keyservers. Any of those failing to answer failed the whole build, so the
       # built toolchain is kept and only rebuilt when the eigenwallet revision (and its script) changes.
       - name: Restore MinGW gcc (Windows cross-build)
-        if: ${{ !inputs.require_lock && (contains(matrix.target, 'windows')) }}
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (!inputs.require_lock && (contains(matrix.target, 'windows'))) }}
         id: mingw
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -171,13 +191,13 @@ jobs:
           key: mingw-gcc-14.3-${{ runner.os }}-${{ hashFiles('swap-engine/EIGENWALLET_REV') }}
 
       - name: Build MinGW gcc (Windows cross-build)
-        if: contains(matrix.target, 'windows') && steps.mingw.outputs.cache-hit != 'true'
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (contains(matrix.target, 'windows') && steps.mingw.outputs.cache-hit != 'true') }}
         working-directory: swap-engine/build/eigenwallet/dev-scripts
         run: ./ubuntu_build_x86_86-w64-mingw32-gcc.sh
 
       # Saved here rather than at the end of the job, so a later step failing does not lose it
       - name: Keep MinGW gcc (Windows cross-build)
-        if: ${{ !inputs.require_lock && (contains(matrix.target, 'windows') && steps.mingw.outputs.cache-hit != 'true') }}
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (!inputs.require_lock && (contains(matrix.target, 'windows') && steps.mingw.outputs.cache-hit != 'true')) }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/opt/gcc-mingw-14.3
@@ -185,7 +205,7 @@ jobs:
 
       # The build script sets this itself; a restored toolchain needs it set here
       - name: Point at the restored MinGW gcc (Windows cross-build)
-        if: contains(matrix.target, 'windows') && steps.mingw.outputs.cache-hit == 'true'
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (contains(matrix.target, 'windows') && steps.mingw.outputs.cache-hit == 'true') }}
         run: |
           test -x "$HOME/opt/gcc-mingw-14.3/bin/x86_64-w64-mingw32-g++"
           echo "MINGW_TOOLCHAIN_DIR=$HOME/opt/gcc-mingw-14.3/bin" >> "$GITHUB_ENV"
@@ -193,7 +213,7 @@ jobs:
       # The build script exports MINGW_TOOLCHAIN_DIR through GITHUB_ENV, so it is only visible from
       # the next step on
       - name: Use the MinGW gcc (Windows cross-build)
-        if: contains(matrix.target, 'windows')
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (contains(matrix.target, 'windows')) }}
         run: |
           if [ -z "${MINGW_TOOLCHAIN_DIR:-}" ]; then
             echo "MINGW_TOOLCHAIN_DIR was not set by the build script" >&2
@@ -214,7 +234,7 @@ jobs:
       # (swap-engine-ccache.sh says why not monero-sys's build folder). The whole target folder and the cargo registry were about 2 GB per
       # target, over GitHub's 10 GB for the repository, and evicted the MinGW cache. The Rust crates are rebuilt each time.
       - name: Cache the Monero build
-        if: ${{ !inputs.require_lock }}
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (!inputs.require_lock) }}
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
@@ -229,7 +249,7 @@ jobs:
 
       # With the vendored simple-request (swap-engine/vendor), whose fix keeps the Monero node connection usable
       - name: Test ashigaru-swap
-        if: matrix.test
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (matrix.test) }}
         working-directory: swap-engine/build/eigenwallet
         # Two commands: tested together, cargo adds simple-request's test features to the engine's copy of it, and the build step then compiles
         # that crate and everything above it (swap, the Monero wallet) again without them
@@ -240,7 +260,7 @@ jobs:
       # The Electrum TLS check (patch 0009 and the vendored electrum-client): onion servers unchecked, a pinned certificate for the user's own
       # server. Only these tests: the rest of electrum-client's and electrum-pool's suites dial public servers.
       - name: Test the Electrum certificate check
-        if: matrix.test
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (matrix.test) }}
         working-directory: swap-engine/build/eigenwallet
         run: |
           cargo test -p electrum-client@0.24.1 --lib danger --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
@@ -248,12 +268,13 @@ jobs:
 
       # Ashigaru's own crate only (--no-deps): eigenwallet's crates are linted upstream. Warnings fail the job too.
       - name: Clippy ashigaru-swap
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (matrix.target == 'x86_64-unknown-linux-gnu') }}
         working-directory: swap-engine/build/eigenwallet
         run: cargo clippy -p ashigaru-swap --no-deps --all-targets --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }} -- -D warnings
 
       # After the tests nearly nothing is left to compile: same profile (swap-engine-build-env.sh) and same features
       - name: Build ashigaru-swap
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: swap-engine/build/eigenwallet
         run: |
           start=$(date +%s)
@@ -267,7 +288,7 @@ jobs:
 
       # A library built on a new macOS runner can require that macOS or later, and then fails to load on an older Mac
       - name: Record the macOS version the library needs
-        if: contains(matrix.target, 'apple')
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (contains(matrix.target, 'apple')) }}
         run: |
           lib="out/${{ matrix.lib }}"
           build=$(otool -l "$lib" | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX')
@@ -280,7 +301,7 @@ jobs:
       # Windows does not have MinGW's runtime DLLs, so ship the ones the library imports beside it,
       # as eigenwallet's own Windows app does; Ashigaru loads them before the engine
       - name: Ship MinGW runtime DLLs (Windows cross-build)
-        if: contains(matrix.target, 'windows')
+        if: ${{ steps.built.outputs.cache-hit != 'true' && (contains(matrix.target, 'windows')) }}
         run: |
           # The engine imports libstdc++-6.dll, which in turn imports the other MinGW runtime DLLs,
           # so ship the whole chain: every MinGW DLL that anything shipped imports
@@ -311,6 +332,14 @@ jobs:
           done
           echo "- imports:$summary" >> "$GITHUB_STEP_SUMMARY"
           ls -l out
+
+      # Here, after the tests and the build: a later step (the audit) failing does not lose it, and a failed test keeps it from being saved
+      - name: Keep the built engine
+        if: ${{ !inputs.require_lock && steps.built.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: out
+          key: ${{ steps.built.outputs.cache-primary-key }}
 
       # A single ArtifactService timeout used to fail this platform's engine, and with it the packages. One more try after a pause before
       # giving up: the retry's own failure fails the job.
