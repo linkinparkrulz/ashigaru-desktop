@@ -57,6 +57,7 @@ public class AshigaruWalletController implements Initializable {
     @FXML private Label badbankInfoLabel;
     @FXML private HBox coordinatorWarningBar;
     @FXML private HBox syncingBar;
+    @FXML private Label syncingSpinner;
     @FXML private ToggleButton utxoViewBtn;
     @FXML private ToggleButton txnViewBtn;
     @FXML private ListView<UtxoRow> utxoTable;
@@ -163,6 +164,11 @@ public class AshigaruWalletController implements Initializable {
                 + " unused addresses past the last one used. Over Tor this can take a few minutes."));
         badbankIcon.setGraphic(Icons.of(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13));
         coordinatorIcon.setGraphic(Icons.of(FontAwesome5.Glyph.EXCLAMATION_TRIANGLE, 13));
+        syncingSpinner.setGraphic(Icons.of(FontAwesome5.Glyph.SYNC_ALT, 13));
+        //Turns only while the bar shows in a window's scene. Watching the scene as well stops it when this view is replaced
+        //mid-sync, and a late sync event to a replaced view cannot start it again
+        syncingBar.visibleProperty().addListener((observable, was, is) -> updateSyncingSpinner());
+        syncingBar.sceneProperty().addListener((observable, oldScene, scene) -> updateSyncingSpinner());
 
         EventManager.get().register(this);
     }
@@ -947,6 +953,15 @@ public class AshigaruWalletController implements Initializable {
         if (syncingBar == null) return;
         syncingBar.setVisible(visible);
         syncingBar.setManaged(visible);
+    }
+
+    //In steps, like the mixing badges: a spinner that moves every frame redraws the window for as long as a sync lasts
+    private void updateSyncingSpinner() {
+        if(syncingBar.isVisible() && syncingBar.getScene() != null) {
+            MixSpinner.start(syncingSpinner);
+        } else {
+            MixSpinner.stop(syncingSpinner);
+        }
     }
 
     @Subscribe
