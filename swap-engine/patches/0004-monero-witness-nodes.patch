@@ -168,7 +168,7 @@ index d7f0b2a..a2d52e7 100644
 +    monero_witnesses: Vec<Arc<monero::wallet::witness::DaemonWitness>>,
  ) -> Result<BobState> {
      if let Some(substate) = state.substate() {
-         tracing::debug!(%state, %substate, "Advancing state");
+         tracing::info!(%swap_id, %state, %substate, "Advancing state");
 @@ -713,6 +715,18 @@ async fn advance_state(
              select! {
                  // Wait until we have verified the Monero lock transaction candidate

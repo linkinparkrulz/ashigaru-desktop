@@ -268,6 +268,27 @@ unchanged.
 - **Not applicable:** `swap-orchestrator`'s new maker site and compose options, and the maker documentation.
 - **Lock:** eigenwallet's own crate versions, and `serde_json` added to `swap-orchestrator`'s dependencies.
 
+## Update: 5.2.0 to 5.3.1
+
+Pin `8ebc6a0f33f8932d4016df9d0d4fab433ac18d99` (tag 5.3.1, through 5.3.0), proposed by the `Eigenwallet update` workflow. 7
+upstream commits. No protocol or wire change for the taker, so `MIN_MAKER_VERSION` stays 5.0.0. `swap-env` and `swap-machine`
+are untouched, so the timelocks (30 and 144) and the approval timeout are unchanged.
+
+- **Patches:** 0004 (`advance_state`'s log lines) and 0008 (`libp2p_ext.rs`'s imports) no longer applied because upstream changed
+  the lines around them. Only their context lines were updated; what they add is the same. The other seven apply as they were.
+- **Shim:** no source change.
+- **Fewer offers may show:** the engine now leaves makers whose quote has no reserve proof out of the quote list.
+- **Not covered: checking the reserve proof.** 5.3.1 verifies the maker's reserve proof against the Monero node before a swap
+  starts, and refuses the swap if the proof is invalid or the unspent reserve is too small. That check is in upstream's `buy_xmr`
+  (`swap/src/cli/api/request.rs`), which Ashigaru does not use: the shim starts `bob::Swap` itself. Ashigaru therefore only
+  requires that a proof is present, not that it is valid. `Wallets::check_reserve_proof` is public, so the shim could call it.
+- **Logs:** each state change of a swap is now an INFO line, so it reaches the swap log. Failed dials are logged at WARN only for the
+  maker of a running swap, and at DEBUG otherwise, so failed dials to other makers no longer reach Ashigaru's log.
+- **Not applicable:** the Tor proof-of-work toggle (it configures arti, and Ashigaru dials through its own Tor), and the maker's
+  Kraken prices and `GET /quote`.
+- **Lock:** eigenwallet's own crate versions, `monero-address` and `monero-base58` as direct dependencies of its Monero crates, and a newer
+  commit of eigenwallet's arti fork.
+
 ## Automatic engine updates
 
 `.github/workflows/eigenwallet-update.yaml` runs daily (and by hand from the Actions tab, optionally with a version). When

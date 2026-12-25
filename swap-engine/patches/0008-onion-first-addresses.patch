@@ -2,9 +2,9 @@ diff --git a/swap-p2p/src/libp2p_ext.rs b/swap-p2p/src/libp2p_ext.rs
 index 94a8518..5d31caf 100644
 --- a/swap-p2p/src/libp2p_ext.rs
 +++ b/swap-p2p/src/libp2p_ext.rs
-@@ -2,6 +2,14 @@ use libp2p::multiaddr::Protocol;
- use libp2p::{Multiaddr, PeerId};
+@@ -4,6 +4,14 @@ use libp2p::swarm::DialError;
  use std::collections::HashMap;
+ use std::error::Error;
  
 +/// Ashigaru: a peer's addresses with its onion addresses first, otherwise in the order given. With one
 +/// dial at a time per peer, a clearnet address tried first could hold a Tor slot until it times out
