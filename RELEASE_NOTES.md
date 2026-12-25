@@ -1,3 +1,45 @@
+# Ashigaru Desktop 2.1.1
+
+*Not released yet*
+
+**If you use swaps, update to this version.** It fixes a bug in 2.0.0, 2.0.1 and 2.1.0 that could make
+a swap miss its refund and lose the BTC in it. Coming from 1.5.1, read the 2.0.0 notes below as well,
+starting with Upgrading from 1.5.1.
+
+**If a swap is stuck now** after the maker locked its Monero, don't wait for the update. About 5 hours
+after your BTC was locked, quit Ashigaru and open it again with swaps on, so that it can cancel the swap
+and refund you. Do this as soon as you can: about 24 hours after the maker cancels the swap, the maker
+can claim your BTC.
+
+**Updating from 1.5.x on Linux: choose the x86_64 AppImage.** The 1.5.x updater preselects
+`Ashigaru-2.1.1-aarch64.AppImage`, the 64-bit Arm build, which will not start on an Intel or AMD PC.
+In Preferences → Update, open the Package list and choose `Ashigaru-2.1.1-x86_64.AppImage`. From
+2.0.0 on, the updater picks the right one itself.
+
+## Fixes
+
+- **A Monero node that stops answering no longer makes a swap miss its refund.** With public Monero
+  nodes, every node you ticked has to confirm that the maker locked its Monero. If one of the extra
+  nodes did not answer, the swap waited for it without limit and stopped watching the refund deadline.
+  It now keeps watching while it waits, and cancels and refunds the swap when the deadline passes.
+  Every node must still agree before the swap goes on. Swaps that use only your own Monero node were
+  not affected.
+- **The update check copes with GitHub refusing it.** GitHub limits how often one address may ask, and
+  over Tor that address is shared, so the check often said "Could not reach GitHub". Ashigaru now
+  switches to a new Tor identity and asks again, up to twice.
+
+## Downloads
+
+| Platform | Package |
+|---|---|
+| Windows 10+ | `Ashigaru-2.1.1.exe` |
+| macOS Apple Silicon, 11.0+ | `Ashigaru-2.1.1-aarch64.dmg` |
+| macOS Intel, 11.0+ | `Ashigaru-2.1.1-x86_64.dmg` |
+| Linux x86_64 | `Ashigaru-2.1.1-x86_64.AppImage` |
+| Linux 64-bit Arm | `Ashigaru-2.1.1-aarch64.AppImage` |
+
+Verify it as described for 2.0.0 below: the signer must be `1K8CDoBYWBuaeAhejLAk5hiACAgbbPnDCJ`.
+
 # Ashigaru Desktop 2.1.0
 
 *Released 2026-12-20*
