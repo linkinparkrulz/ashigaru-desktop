@@ -118,6 +118,11 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
         return children;
     }
 
+    /** The children as they are now, safe to go through while another thread adds more */
+    synchronized List<WalletNode> copyChildren() {
+        return new ArrayList<>(children);
+    }
+
     public void setChildren(TreeSet<WalletNode> children) {
         this.children = children;
     }
@@ -128,6 +133,11 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
 
     public Set<BlockTransactionHashIndex> getTransactionOutputs() {
         return transactionOutputs;
+    }
+
+    /** The outputs as they are now, never half-way through an update by another thread */
+    synchronized List<BlockTransactionHashIndex> copyTransactionOutputs() {
+        return new ArrayList<>(transactionOutputs);
     }
 
     public void setTransactionOutputs(TreeSet<BlockTransactionHashIndex> transactionOutputs) {
@@ -250,7 +260,7 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
      */
     public Integer getHighestUsedIndex() {
         WalletNode highestNode = null;
-        for(WalletNode childNode : getChildren()) {
+        for(WalletNode childNode : copyChildren()) {
             if(!childNode.getTransactionOutputs().isEmpty()) {
                 highestNode = childNode;
             }
