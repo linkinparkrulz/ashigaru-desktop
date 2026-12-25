@@ -13,6 +13,7 @@ import com.sparrowwallet.sparrow.io.StorageException;
 import com.sparrowwallet.sparrow.net.AllHistoryChangedException;
 import com.sparrowwallet.sparrow.net.ElectrumServer;
 import com.sparrowwallet.sparrow.io.Storage;
+import io.reactivex.disposables.Disposable;
 import io.reactivex.rxjavafx.schedulers.JavaFxScheduler;
 import io.reactivex.subjects.PublishSubject;
 import javafx.application.Platform;
@@ -41,12 +42,15 @@ public class WalletForm {
     protected Wallet wallet;
 
     private final PublishSubject<WalletNode> refreshNodesSubject;
+    private final Disposable refreshNodesTimer;
 
     private WalletForm settingsWalletForm;
     private final List<WalletForm> nestedWalletForms = new ArrayList<>();
 
     private WalletTransactionsEntry walletTransactionsEntry;
     private WalletUtxosEntry walletUtxosEntry;
+    //Volatile as a label export reads the entries on its own thread
+    private volatile boolean disposed;
     private final List<NodeEntry> accountEntries = new ArrayList<>();
     private final List<Set<WalletNode>> walletTransactionNodes = new ArrayList<>();
     private final ObjectProperty<WalletTransaction> createdWalletTransactionProperty = new SimpleObjectProperty<>(null);
@@ -60,7 +64,7 @@ public class WalletForm {
         this.wallet = currentWallet;
 
         refreshNodesSubject = PublishSubject.create();
-        refreshNodesSubject.buffer(1, TimeUnit.SECONDS)
+        refreshNodesTimer = refreshNodesSubject.buffer(1, TimeUnit.SECONDS)
                 .filter(walletNodes -> !walletNodes.isEmpty())
                 .observeOn(JavaFxScheduler.platform())
                 .subscribe(walletNodes -> {
@@ -68,6 +72,18 @@ public class WalletForm {
                 }, exception -> {
                     log.error("Error refreshing nodes", exception);
                 });
+    }
+
+    /** Called once the wallet is closed. The timer runs on a global scheduler, which would otherwise keep this form and its wallet in memory until exit */
+    public void dispose() {
+        disposed = true;
+        refreshNodesTimer.dispose();
+        if(transactionMempoolService != null) {
+            transactionMempoolService.cancel();
+        }
+        if(walletTransactionsEntry != null) {
+            walletTransactionsEntry.dispose();
+        }
     }
 
     public Wallet getWallet() {
@@ -145,6 +161,11 @@ public class WalletForm {
 
     /** @param scanGapLimit searches this far past the last used address, for this fetch only; null for the wallet's own gap limit */
     public void refreshHistory(Integer blockHeight, List<Wallet> filterToWallets, Set<WalletNode> nodes, Integer scanGapLimit) {
+        if(disposed) {
+            //Queued before the wallet closed
+            return;
+        }
+
         Wallet previousWallet = wallet.copy();
         if(wallet.isValid() && AppServices.isConnected()) {
             if(log.isDebugEnabled()) {
@@ -370,6 +391,10 @@ public class WalletForm {
     public WalletTransactionsEntry getWalletTransactionsEntry() {
         if(walletTransactionsEntry == null) {
             walletTransactionsEntry = new WalletTransactionsEntry(wallet);
+            if(disposed) {
+                //A refresh queued before the wallet closed can still ask for this
+                walletTransactionsEntry.dispose();
+            }
         }
 
         return walletTransactionsEntry;
@@ -412,6 +437,9 @@ public class WalletForm {
             //Replacing the WalletForm's wallet here is only possible because we immediately clear all derived structures and do a full wallet refresh
             wallet = event.getWallet();
 
+            if(walletTransactionsEntry != null) {
+                walletTransactionsEntry.dispose();
+            }
             walletTransactionsEntry = null;
             walletUtxosEntry = null;
             accountEntries.clear();
@@ -674,8 +702,10 @@ public class WalletForm {
                     AppServices.clearTransactionHistoryCache(wallet);
                 }
                 EventManager.get().unregister(this);
+                dispose();
                 for(WalletForm nestedWalletForm : nestedWalletForms) {
                     EventManager.get().unregister(nestedWalletForm);
+                    nestedWalletForm.dispose();
                     //Clear the nested accounts' retrieved script hashes too, so a closed wallet leaves none behind
                     if(nestedWalletForm.getWallet().isValid()) {
                         AppServices.clearTransactionHistoryCache(nestedWalletForm.getWallet());
