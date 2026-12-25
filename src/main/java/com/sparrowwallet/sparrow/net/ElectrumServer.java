@@ -29,9 +29,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -1022,10 +1024,10 @@ public class ElectrumServer {
         private static final int FEE_RATES_PERIOD = 30 * 1000;
 
         private final boolean subscribe;
-        private boolean firstCall = true;
+        private volatile boolean firstCall = true;
         private Thread reader;
         private long feeRatesRetrievedAt;
-        private boolean shutdown;
+        private volatile boolean shutdown;
 
         public ConnectionService() {
             this(true);
@@ -1056,7 +1058,10 @@ public class ElectrumServer {
                     if(firstCall) {
                         electrumServer.connect();
 
-                        reader = new Thread(new ReadRunnable(), "ElectrumServerReadThread");
+                        reader = new Thread(() -> {
+                            new ReadRunnable().run();
+                            readerFinished();
+                        }, "ElectrumServerReadThread");
                         reader.setDaemon(true);
                         reader.setUncaughtExceptionHandler(ConnectionService.this);
                         reader.start();
@@ -1092,6 +1097,7 @@ public class ElectrumServer {
                             blockTargetFeeRates.computeIfPresent(blockTarget, (blocks, feeRate) -> feeRate < minimumRelayFeeRate ? minimumRelayFeeRate : feeRate);
                         }
 
+                        connectedAt = System.nanoTime();
                         return new ConnectionEvent(serverVersion, banner, tip.height, tip.getBlockHeader(), blockTargetFeeRates, mempoolRateSizes, minimumRelayFeeRate);
                     } else {
                         if(reader.isAlive()) {
@@ -1112,6 +1118,27 @@ public class ElectrumServer {
                     return null;
                 }
             };
+        }
+
+        //When the connection was fully made (System.nanoTime), or 0 while there is none
+        private volatile long connectedAt;
+        private Consumer<Duration> onConnectionLost;
+
+        /**
+         * @param onConnectionLost called on the JavaFX thread with how long the connection had lasted, when the server or the network ends one. Not when
+         *                         it is closed here, nor before it is fully made, which fails the task instead.
+         */
+        public void setOnConnectionLost(Consumer<Duration> onConnectionLost) {
+            this.onConnectionLost = onConnectionLost;
+        }
+
+        private void readerFinished() {
+            Thread finished = Thread.currentThread();
+            Platform.runLater(() -> {
+                if(finished == reader && connectedAt != 0 && onConnectionLost != null) {
+                    onConnectionLost.accept(Duration.ofNanos(System.nanoTime() - connectedAt));
+                }
+            });
         }
 
         public void closeConnection() {
@@ -1154,6 +1181,7 @@ public class ElectrumServer {
 
         private void shutdown() {
             shutdown = true;
+            connectedAt = 0;
             if(reader != null && reader.isAlive()) {
                 reader.interrupt();
             }
