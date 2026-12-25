@@ -34,9 +34,12 @@ pub fn install() {
 
 /// Lines that matter only when digging into a problem: wallet2's own log, the coming and going of
 /// maker connections, dozens of which time out over Tor in normal use, and the fee floor note the
-/// Bitcoin wallet repeats for every estimate while fees are low, and rendezvous retries
+/// Bitcoin wallet repeats for every estimate while fees are low, and rendezvous retries. The reserve check's own
+/// lines carry the swap's amount, which must stay out of the swap log because users share it: the log file redacts
+/// amounts, and the swap's progress and its error say how the check went.
 pub fn quiet(target: &str, message: &str) -> bool {
     target.starts_with("monero_cpp")
+        || target == "swap::cli::reserve_proof"
         || [
             "Connected to peer",
             "Lost connection to peer",
@@ -350,6 +353,7 @@ mod tests {
         assert!(quiet("swap::cli::event_loop", "Connected to peer"));
         assert!(quiet("swap_p2p::protocols::rendezvous", "Failed to discover peers at rendezvous node, scheduling retry"));
         assert!(quiet("bitcoin_wallet", "Recommended fee rate is below the absolute minimum relay fee. Falling back to: 1000 sats"));
+        assert!(quiet("swap::cli::reserve_proof", "The reserve of the maker does not cover the swap"));
         assert!(!quiet("swap::protocol::bob::swap", "Checking Monero node connectivity"));
     }
 }

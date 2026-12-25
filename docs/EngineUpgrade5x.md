@@ -276,12 +276,17 @@ are untouched, so the timelocks (30 and 144) and the approval timeout are unchan
 
 - **Patches:** 0004 (`advance_state`'s log lines) and 0008 (`libp2p_ext.rs`'s imports) no longer applied because upstream changed
   the lines around them. Only their context lines were updated; what they add is the same. The other seven apply as they were.
-- **Shim:** no source change.
+- **Shim: the maker's reserve proof is checked before a swap starts.** 5.3.1 verifies it against the Monero node and refuses the swap if
+  the proof is missing or invalid, or if the unspent reserve is too small for the swap. Upstream does this in `buy_xmr`
+  (`swap/src/cli/api/request.rs`), which Ashigaru does not use, so `Engine::start_swap` runs the same function first, in the swap's own
+  task, before anything is asked of the maker. New patch 0010 exports `verify_reserve_proof` for it.
+  - It uses the proof from the maker's listed quote and the price the user chose. Upstream's retries apply: a fresh quote up to five
+    times, within three minutes in all. If it fails, the swap stops with the reason, and nothing was locked.
+  - A resumed swap is not checked again, as upstream.
+  - Only the main Monero node is asked, not the witnesses. They still check the maker's actual lock (patch 0004).
+  - Java: a new first step, `SwapProgress.Step.RESERVE`, reads `VerifyingReserveProof` and `ReserveProofVerificationFailed`.
+  - The check's own log lines carry the swap's amount, so they go to the log file, which redacts amounts, and not to the swap log.
 - **Fewer offers may show:** the engine now leaves makers whose quote has no reserve proof out of the quote list.
-- **Not covered: checking the reserve proof.** 5.3.1 verifies the maker's reserve proof against the Monero node before a swap
-  starts, and refuses the swap if the proof is invalid or the unspent reserve is too small. That check is in upstream's `buy_xmr`
-  (`swap/src/cli/api/request.rs`), which Ashigaru does not use: the shim starts `bob::Swap` itself. Ashigaru therefore only
-  requires that a proof is present, not that it is valid. `Wallets::check_reserve_proof` is public, so the shim could call it.
 - **Logs:** each state change of a swap is now an INFO line, so it reaches the swap log. Failed dials are logged at WARN only for the
   maker of a running swap, and at DEBUG otherwise, so failed dials to other makers no longer reach Ashigaru's log.
 - **Not applicable:** the Tor proof-of-work toggle (it configures arti, and Ashigaru dials through its own Tor), and the maker's

@@ -16,6 +16,8 @@ import java.util.Locale;
  */
 public final class SwapProgress {
     public enum Step {
+        RESERVE("Checking the maker's XMR", "Asking your Monero node whether the maker holds enough XMR for this swap, as it claims.",
+                "Then the swap is set up with the maker.", Duration.ofMinutes(2)),
         NODES("Checking the Monero nodes", "Making sure every Monero node can be reached through Tor.",
                 "The terms are agreed with the maker.", Duration.ofMinutes(2)),
         TERMS("Agreeing terms with the maker", "Exchanging the swap's keys and signatures with the maker over Tor.",
@@ -73,7 +75,7 @@ public final class SwapProgress {
     }
 
     /** The happy path, in order, for the step list */
-    public static final List<Step> MAIN_STEPS = List.of(Step.NODES, Step.TERMS, Step.APPROVAL, Step.LOCK_PUBLISH,
+    public static final List<Step> MAIN_STEPS = List.of(Step.RESERVE, Step.NODES, Step.TERMS, Step.APPROVAL, Step.LOCK_PUBLISH,
             Step.LOCK_CONFIRM, Step.MAKER_LOCK, Step.MAKER_CONFIRM, Step.RELEASE, Step.CLAIM, Step.DONE);
 
     /**
@@ -124,6 +126,15 @@ public final class SwapProgress {
         boolean finished = false;
         String lockTxid = null;
         switch(type) {
+            case "VerifyingReserveProof" -> {
+                step = Step.RESERVE;
+                detail = reserveDetail(content);
+            }
+            case "ReserveProofVerificationFailed" -> {
+                //The reason follows in the swap_stopped notification
+                step = Step.RESERVE;
+                detail = reserveProblem(content);
+            }
             case "Resuming", "CheckingMoneroNodeConnectivity" -> step = Step.NODES;
             case "ReceivedQuote", "SwapSetupInflight", "RetrievingMoneroBlockheight" -> step = Step.TERMS;
             case "BtcLockPublishInflight" -> step = Step.LOCK_PUBLISH;
@@ -284,6 +295,31 @@ public final class SwapProgress {
                 : "Your BTC is locked. Reopen Ashigaru with swaps on to resume the swap. If it cannot complete, it is cancelled and refunded to Badbank "
                 + "(minus network fees) after the timelock, or you can cancel it yourself from Your swaps once the timelock has expired.";
         return error + "\n\n" + consequence;
+    }
+
+    /** What the reserve check is doing beyond its first look: null while it verifies, otherwise what went wrong and that it is trying again */
+    private static String reserveDetail(JsonObject content) {
+        JsonElement status = content.get("status");
+        if(status == null || !status.isJsonObject() || !status.getAsJsonObject().has("content") || !status.getAsJsonObject().get("content").isJsonObject()) {
+            return null;
+        }
+        String problem = reserveProblem(status.getAsJsonObject().getAsJsonObject("content"));
+        return problem == null ? null : problem + "; trying again";
+    }
+
+    private static String reserveProblem(JsonObject content) {
+        JsonElement problem = content.get("problem");
+        if(problem == null || !problem.isJsonPrimitive()) {
+            return null;
+        }
+        return switch(problem.getAsString()) {
+            case "MoneroNodeUnreachable" -> "The Monero node did not answer";
+            case "MakerUnreachable" -> "The maker did not answer";
+            case "ProofMissing" -> "The maker sent no proof of its XMR";
+            case "ProofInvalid" -> "The maker's proof of its XMR is not valid";
+            case "ReserveTooSmall" -> "The maker does not hold enough XMR";
+            default -> "The maker's XMR could not be checked";
+        };
     }
 
     private static JsonObject wrapper(JsonObject payload) {

@@ -1,0 +1,10 @@
+diff --git a/swap/src/cli.rs b/swap/src/cli.rs
+index 416a772..9e9e966 100644
+--- a/swap/src/cli.rs
++++ b/swap/src/cli.rs
+@@ -13,3 +13,5 @@ pub use behaviour::{Behaviour, OutEvent};
+ pub use cancel_and_refund::{advance_refund, cancel, cancel_and_refund, refund};
+ pub use event_loop::{EventLoop, EventLoopHandle, SwapEventLoopHandle};
+ pub use list_sellers::QuoteWithAddress;
++// Ashigaru: the shim starts swaps without `buy_xmr`, so it runs this check itself
++pub use reserve_proof::verify_reserve_proof;

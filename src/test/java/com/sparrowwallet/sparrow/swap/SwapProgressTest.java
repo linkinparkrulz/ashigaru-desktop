@@ -42,6 +42,32 @@ class SwapProgressTest {
     }
 
     @Test
+    void theReserveCheckIsItsOwnStepAndSaysWhatItIsRetrying() {
+        SwapProgress.Status first = SwapProgress.read(event("VerifyingReserveProof", "{\"status\":{\"type\":\"Verifying\"}}"), null, T0);
+        assertEquals(SwapProgress.Step.RESERVE, first.step());
+        assertNull(first.detail());
+
+        SwapProgress.Status retry = SwapProgress.read(event("VerifyingReserveProof",
+                "{\"status\":{\"type\":\"RequestingNewQuote\",\"content\":{\"problem\":\"ProofInvalid\",\"attempt\":1,\"max_attempts\":5}}}"), first, T0.plusSeconds(20));
+        assertEquals("The maker's proof of its XMR is not valid; trying again", retry.detail());
+        assertEquals(T0, retry.since());
+        assertFalse(retry.finished());
+    }
+
+    @Test
+    void aMakerThatCannotProveItsReserveStopsTheSwapWithNothingLocked() {
+        SwapProgress.Status failed = SwapProgress.read(event("ReserveProofVerificationFailed", "{\"problem\":\"ReserveTooSmall\"}"), null, T0);
+        assertEquals(SwapProgress.Step.RESERVE, failed.step());
+        assertEquals("The maker does not hold enough XMR", failed.detail());
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("error", "The maker does not hold enough XMR for this swap, so the swap was not started.");
+        SwapProgress.Status stopped = SwapProgress.stopped(payload, failed, T0.plusSeconds(1));
+        assertEquals(SwapProgress.Step.RESERVE, stopped.stoppedAfter());
+        assertTrue(stopped.detail().contains("Nothing was locked"), stopped.detail());
+    }
+
+    @Test
     void confirmationsAreShown() {
         SwapProgress.Status xmr = SwapProgress.read(event("XmrLockTxInMempool",
                 "{\"xmr_lock_txid\":\"ab\",\"xmr_lock_tx_confirmations\":3,\"xmr_lock_tx_target_confirmations\":10}"), null, T0);

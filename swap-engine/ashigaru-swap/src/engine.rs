@@ -18,11 +18,12 @@ use libp2p::{Multiaddr, PeerId, Swarm, identity, noise, websocket, yamux};
 use serde::Deserialize;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use swap::cli::api::tauri_bindings::TauriHandle;
-use swap::cli::{Behaviour, EventLoop, EventLoopHandle, QuoteWithAddress};
+use swap::cli::api::tauri_bindings::{ReserveProofProblem, TauriEmitter as _, TauriHandle, TauriSwapProgressEvent};
+use swap::cli::{Behaviour, EventLoop, EventLoopHandle, QuoteWithAddress, verify_reserve_proof};
 use swap::database::{AccessMode, open_db};
 use swap::monero::wallet::witness::DaemonWitness;
 use swap::monero::{Daemon, Wallets};
+use swap::network::quote::BidQuote;
 use swap::network::rendezvous::XmrBtcNamespace;
 use swap::protocol::bob::{self, AcceptedQuoteTerms, BobState};
 use swap::protocol::{Database, State};
@@ -160,6 +161,40 @@ impl std::fmt::Debug for StartSwap {
 /// How far below the XMR that the chosen offer implies the maker's final terms may be. eigenwallet's own GUI
 /// uses 5; Ashigaru warns earlier (at 2) and the engine is the hard stop.
 pub const MAX_OFFER_DIFFERENCE_TO_QUOTE_PERCENT: u32 = 5;
+
+/// The chosen offer as the reserve check needs it: the price the user saw, and the proof the maker last sent. With no
+/// proof at hand (the maker has dropped off the list since) the check asks the maker for a new quote.
+fn chosen_quote(quotes: &[QuoteWithAddress], maker: PeerId, price_sats: u64) -> BidQuote {
+    BidQuote {
+        price: bitcoin::Amount::from_sat(price_sats),
+        reserve_proof: quotes
+            .iter()
+            .find(|quote| quote.peer_id == maker)
+            .and_then(|quote| quote.quote.reserve_proof.clone()),
+        ..BidQuote::ZERO
+    }
+}
+
+/// Why a swap was not started, for the user. Ashigaru adds that nothing was locked.
+fn reserve_refusal(problem: ReserveProofProblem) -> &'static str {
+    match problem {
+        ReserveProofProblem::MoneroNodeUnreachable => {
+            "The maker's XMR reserve could not be checked, because the Monero node did not answer. Check the Monero nodes in Settings → Swaps, then try again."
+        }
+        ReserveProofProblem::MakerUnreachable => {
+            "The maker's XMR reserve could not be checked, because the maker did not answer over Tor. Try again, or choose another maker."
+        }
+        ReserveProofProblem::ProofMissing => {
+            "The maker did not prove that it holds the XMR for this swap, so the swap was not started. Choose another maker."
+        }
+        ReserveProofProblem::ProofInvalid => {
+            "The maker's proof that it holds the XMR for this swap is not valid, so the swap was not started. Choose another maker."
+        }
+        ReserveProofProblem::ReserveTooSmall => {
+            "The maker does not hold enough XMR for this swap, so the swap was not started. Choose another maker, or swap a smaller coin."
+        }
+    }
+}
 
 struct SwapParts {
     bitcoin_wallet: Arc<dyn bitcoin_wallet::BitcoinWallet>,
@@ -563,7 +598,10 @@ impl Engine {
         let mut event_loop = self.event_loop.lock().await;
         event_loop.queue_peer_address(peer_id, multiaddr).await?;
         let swap_handle = event_loop.swap_handle(peer_id, swap_id).await?;
+        // The check below can take minutes, so it gets a handle of its own rather than holding the lock
+        let mut quote_handle = event_loop.clone();
         drop(event_loop);
+        let quote = chosen_quote(&quote_handle.cached_quotes().borrow(), peer_id, request.quoted_price_sats);
 
         // What the user chose, kept with the swap: the engine refuses final terms that are much worse
         // (more than a few percent less XMR, or a different refund policy)
@@ -594,7 +632,20 @@ impl Engine {
         .with_event_emitter(Some(self.handle.clone()))
         .with_monero_witnesses(parts.monero_witnesses.clone());
 
-        self.run(swap_id, swap).await;
+        // As eigenwallet's `buy_xmr` does: nothing is asked of the maker until it has shown that it holds the XMR
+        let monero_wallets = parts.monero_wallets.clone();
+        let handle = Some(self.handle.clone());
+        let btc_amount = bitcoin::Amount::from_sat(request.btc_sats);
+        self.run(swap_id, async move {
+            if let Err(problem) =
+                verify_reserve_proof(&monero_wallets, &mut quote_handle, &handle, swap_id, peer_id, &quote, btc_amount).await
+            {
+                handle.emit_swap_progress_event(swap_id, TauriSwapProgressEvent::ReserveProofVerificationFailed { problem });
+                bail!("{}", reserve_refusal(problem));
+            }
+            bob::run(swap).await
+        })
+        .await;
         Ok(swap_id)
     }
 
@@ -642,7 +693,7 @@ impl Engine {
             .with_event_emitter(Some(self.handle.clone()))
             .with_monero_witnesses(parts.monero_witnesses.clone());
 
-            self.run(swap_id, swap).await;
+            self.run(swap_id, bob::run(swap)).await;
             resumed.push(swap_id);
         }
         Ok(resumed)
@@ -705,11 +756,12 @@ impl Engine {
         running.keys().copied().collect()
     }
 
-    async fn run(&self, swap_id: Uuid, swap: bob::Swap) {
+    /// Runs a swap in the background and reports how it ended
+    async fn run(&self, swap_id: Uuid, swap: impl Future<Output = Result<BobState>> + Send + 'static) {
         let task = tokio::spawn(async move {
             // Ashigaru shows how the swap ended, so the reason travels with the notification
             // A panic deep in eigenwallet would otherwise end the task without a word
-            let outcome = match AssertUnwindSafe(bob::run(swap)).catch_unwind().await {
+            let outcome = match AssertUnwindSafe(swap).catch_unwind().await {
                 Err(panic) => {
                     let error = format!("The swap engine hit an internal error: {}", crate::panic_message(&*panic));
                     tracing::error!(%swap_id, "{error}");
@@ -1150,5 +1202,44 @@ mod wallet_lock_tests {
     async fn no_wallet_yet_needs_no_wait() {
         let keys = keys_file("none").with_file_name("absent.keys");
         wait_until_wallet_free(&keys).await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod reserve_check_tests {
+    use super::*;
+    use swap::network::quote::ReserveProofWithAddress;
+
+    const ADDRESS: &str = "4q2Dkq6ozw8yQ3t9g3QygMp3xMYfnw6f2mr16unD8uzXkyQBS7As25AhCje1UdemiPgTYu21LugRY98q6ZvjEKvdgq2mtVY";
+
+    fn offer(peer_id: PeerId, proof: &str) -> QuoteWithAddress {
+        QuoteWithAddress {
+            multiaddr: "/ip4/203.0.113.7/tcp/9939".parse().unwrap(),
+            peer_id,
+            quote: BidQuote {
+                reserve_proof: Some(ReserveProofWithAddress {
+                    address: swap::monero::Address::from_str_with_unchecked_network(ADDRESS).unwrap(),
+                    proof: proof.to_string(),
+                    message: peer_id.to_string(),
+                }),
+                ..BidQuote::ZERO
+            },
+            version: None,
+        }
+    }
+
+    #[test]
+    fn the_check_uses_the_chosen_makers_proof_and_the_price_the_user_saw() {
+        let (chosen, other) = (PeerId::random(), PeerId::random());
+        let quotes = [offer(other, "other"), offer(chosen, "chosen")];
+        let quote = chosen_quote(&quotes, chosen, 330_000);
+        assert_eq!(quote.price.to_sat(), 330_000);
+        assert_eq!(quote.reserve_proof.unwrap().proof, "chosen");
+    }
+
+    #[test]
+    fn a_maker_no_longer_listed_has_no_proof() {
+        let quotes = [offer(PeerId::random(), "other")];
+        assert!(chosen_quote(&quotes, PeerId::random(), 330_000).reserve_proof.is_none());
     }
 }

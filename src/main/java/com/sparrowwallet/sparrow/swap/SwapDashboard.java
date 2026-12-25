@@ -173,6 +173,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
                     new Cta(Action.BACK_TO_OFFERS, "Back to offers", true, null));
         }
         return switch(step) {
+            case RESERVE -> new Banner(Tone.INFO, "Nothing for you to do", "Ashigaru is checking that the maker holds the XMR for this swap.", null);
             case NODES -> new Banner(Tone.INFO, "Nothing for you to do", "Ashigaru is checking the Monero nodes through Tor.", null);
             case TERMS -> new Banner(Tone.INFO, "Nothing for you to do", "Ashigaru is agreeing the terms with the maker over Tor.", null);
             case APPROVAL -> new Banner(Tone.WARN, "Waiting for you", "Ashigaru is asking you to approve the final terms. Nothing is locked until you approve.", null);
@@ -211,14 +212,14 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
     /** The named stage a step belongs to ("Lock BTC"), or null for a step outside the main path */
     public static String milestone(SwapProgress.Step step) {
         return switch(step) {
-            case NODES, TERMS, APPROVAL, LOCK_PUBLISH, LOCK_CONFIRM, MAKER_LOCK, MAKER_CONFIRM, RELEASE, CLAIM, DONE -> MAIN.get(mainIndex(step));
+            case RESERVE, NODES, TERMS, APPROVAL, LOCK_PUBLISH, LOCK_CONFIRM, MAKER_LOCK, MAKER_CONFIRM, RELEASE, CLAIM, DONE -> MAIN.get(mainIndex(step));
             default -> null;
         };
     }
 
     private static int mainIndex(SwapProgress.Step step) {
         return switch(step) {
-            case NODES, TERMS, APPROVAL, WORKING, STOPPED -> 0;
+            case RESERVE, NODES, TERMS, APPROVAL, WORKING, STOPPED -> 0;
             case LOCK_PUBLISH, LOCK_CONFIRM -> 1;
             case MAKER_LOCK, MAKER_CONFIRM -> 2;
             case RELEASE, CLAIM -> 3;
@@ -441,6 +442,7 @@ public record SwapDashboard(Banner banner, Milestones milestones, Now now, Summa
 
     private static String waitingOn(SwapProgress.Step step) {
         return switch(step) {
+            case RESERVE -> "the Monero node and the maker, through Tor";
             case NODES -> "the Monero nodes, through Tor";
             case TERMS -> "the maker, over Tor";
             case LOCK_PUBLISH, LOCK_CONFIRM -> "the Bitcoin network";

@@ -1346,7 +1346,7 @@ public class SwapService implements SwapHost {
                 currentSwapId = swapId;
                 saveDetails(swapId, SwapDetails.started(sats, fee, xmrAddress, SwapReview.shortId(maker.peerId()), chosen.source(), fundingOutpoint,
                         chosen.source() == SwapSource.POSTMIX_CHANGE ? refundAddress : null));
-                progress.putIfAbsent(swapId, new SwapProgress.Status(SwapProgress.Step.NODES, null, java.time.Instant.now(), false));
+                progress.putIfAbsent(swapId, new SwapProgress.Status(SwapProgress.Step.RESERVE, null, java.time.Instant.now(), false));
                 coin.set(null);
                 //Addresses are shortened: a shared log must not tie an XMR address to the exact amount of a lock that can be found on chain
                 //No amount, wallet, fee, refund address or maker address: the log is shared, and these would tie the swap to its transactions on chain
