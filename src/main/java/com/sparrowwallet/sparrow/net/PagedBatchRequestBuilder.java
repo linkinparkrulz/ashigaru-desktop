@@ -13,6 +13,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static com.sparrowwallet.sparrow.net.BatchedElectrumServerRpc.DEFAULT_MAX_ATTEMPTS;
@@ -111,53 +115,109 @@ public class PagedBatchRequestBuilder<K, V> extends AbstractBuilder {
      */
     @NotNull
     public Map<K, V> execute(int maxAttempts) throws Exception {
-        Map<K, V> allResults = new HashMap<>();
         JsonRpcClient client = new JsonRpcClient(transport);
-
         List<List<Request<K>>> pages = Lists.partition(requests, getPageSize());
+        if(pages.size() > 1 && transport instanceof TcpTransport) {
+            return executeTogether(client, pages, maxAttempts);
+        }
+
+        Map<K, V> allResults = new HashMap<>();
         for(List<Request<K>> page : pages) {
-            if(counter != null) {
-                Map<Long, K> counterIdMap = new HashMap<>();
-                BatchRequestBuilder<Long, V> batchRequest = client.createBatchRequest().keysType(Long.class).returnType(returnType);
-                for(Request<K> request : page) {
-                    counterIdMap.put(request.counterId, request.id);
-                    batchRequest.add(request.counterId, request.method, request.params);
-                }
-
-                try {
-                    Map<Long, V> pageResult = new RetryLogic<Map<Long, V>>(maxAttempts, RETRY_DELAY_SECS, List.of(IllegalStateException.class, IllegalArgumentException.class)).getResult(batchRequest::execute);
-                    for(Map.Entry<Long, V> pageEntry : pageResult.entrySet()) {
-                        allResults.put(counterIdMap.get(pageEntry.getKey()), pageEntry.getValue());
-                    }
-                } catch(JsonRpcBatchException e) {
-                    Map<Object, Object> mappedSuccesess = new HashMap<>();
-                    for(Map.Entry<?, ?> successEntry : e.getSuccesses().entrySet()) {
-                        mappedSuccesess.put(counterIdMap.get((Long)successEntry.getKey()), successEntry.getValue());
-                    }
-                    Map<Object, ErrorMessage> mappedErrors = new HashMap<>();
-                    for(Map.Entry<?, ErrorMessage> errorEntry : e.getErrors().entrySet()) {
-                        mappedErrors.put(counterIdMap.get((Long)errorEntry.getKey()), errorEntry.getValue());
-                    }
-                    throw new JsonRpcBatchException(e.getMessage(), mappedSuccesess, mappedErrors);
-                }
-            } else {
-                BatchRequestBuilder<K, V> batchRequest = client.createBatchRequest().keysType(keysType).returnType(returnType);
-                for(Request<K> request : page) {
-                    if(request.id instanceof String strReq) {
-                        batchRequest.add(strReq, request.method, request.params);
-                    } else if(request.id instanceof Integer intReq) {
-                        batchRequest.add(intReq, request.method, request.params);
-                    } else {
-                        throw new IllegalArgumentException("Id of class " + request.id.getClass().getName() + " not supported");
-                    }
-                }
-
-                Map<K, V> pageResult = new RetryLogic<Map<K, V>>(maxAttempts, RETRY_DELAY_SECS, List.of(IllegalStateException.class, IllegalArgumentException.class)).getResult(batchRequest::execute);
-                allResults.putAll(pageResult);
-            }
+            allResults.putAll(executePage(client, page, maxAttempts));
         }
 
         return allResults;
+    }
+
+    /**
+     * Sends the pages without waiting for each one's answer before the next, as far as the transport lets several requests wait at once.
+     * Every page is asked for even if the server returns errors in one, and the errors and successes of all of them are thrown together.
+     */
+    private Map<K, V> executeTogether(JsonRpcClient client, List<List<Request<K>>> pages, int maxAttempts) throws Exception {
+        Map<K, V> allResults = new HashMap<>();
+        Map<Object, ErrorMessage> allErrors = new HashMap<>();
+        String errorMessage = null;
+
+        //No more than can be in flight, so that a large request does not queue up in front of every other
+        ExecutorService executor = Executors.newFixedThreadPool(Math.min(pages.size(), TcpTransport.MAX_REQUESTS_IN_FLIGHT), Thread.ofVirtual().factory());
+        try {
+            List<Future<Map<K, V>>> pageResults = new ArrayList<>();
+            for(List<Request<K>> page : pages) {
+                pageResults.add(executor.submit(() -> executePage(client, page, maxAttempts)));
+            }
+
+            for(Future<Map<K, V>> pageResult : pageResults) {
+                try {
+                    allResults.putAll(pageResult.get());
+                } catch(ExecutionException e) {
+                    if(e.getCause() instanceof JsonRpcBatchException batchException) {
+                        errorMessage = batchException.getMessage();
+                        allErrors.putAll(batchException.getErrors());
+                        allResults.putAll(successes(batchException));
+                    } else if(e.getCause() instanceof Exception exception) {
+                        throw exception;
+                    } else {
+                        throw e;
+                    }
+                }
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        if(!allErrors.isEmpty()) {
+            throw new JsonRpcBatchException(errorMessage, allResults, allErrors);
+        }
+
+        return allResults;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<K, V> successes(JsonRpcBatchException e) {
+        return (Map<K, V>)e.getSuccesses();
+    }
+
+    private Map<K, V> executePage(JsonRpcClient client, List<Request<K>> page, int maxAttempts) throws Exception {
+        if(counter != null) {
+            Map<Long, K> counterIdMap = new HashMap<>();
+            BatchRequestBuilder<Long, V> batchRequest = client.createBatchRequest().keysType(Long.class).returnType(returnType);
+            for(Request<K> request : page) {
+                counterIdMap.put(request.counterId, request.id);
+                batchRequest.add(request.counterId, request.method, request.params);
+            }
+
+            try {
+                Map<Long, V> pageResult = new RetryLogic<Map<Long, V>>(maxAttempts, RETRY_DELAY_SECS, List.of(IllegalStateException.class, IllegalArgumentException.class)).getResult(batchRequest::execute);
+                Map<K, V> results = new HashMap<>();
+                for(Map.Entry<Long, V> pageEntry : pageResult.entrySet()) {
+                    results.put(counterIdMap.get(pageEntry.getKey()), pageEntry.getValue());
+                }
+                return results;
+            } catch(JsonRpcBatchException e) {
+                Map<Object, Object> mappedSuccesess = new HashMap<>();
+                for(Map.Entry<?, ?> successEntry : e.getSuccesses().entrySet()) {
+                    mappedSuccesess.put(counterIdMap.get((Long)successEntry.getKey()), successEntry.getValue());
+                }
+                Map<Object, ErrorMessage> mappedErrors = new HashMap<>();
+                for(Map.Entry<?, ErrorMessage> errorEntry : e.getErrors().entrySet()) {
+                    mappedErrors.put(counterIdMap.get((Long)errorEntry.getKey()), errorEntry.getValue());
+                }
+                throw new JsonRpcBatchException(e.getMessage(), mappedSuccesess, mappedErrors);
+            }
+        } else {
+            BatchRequestBuilder<K, V> batchRequest = client.createBatchRequest().keysType(keysType).returnType(returnType);
+            for(Request<K> request : page) {
+                if(request.id instanceof String strReq) {
+                    batchRequest.add(strReq, request.method, request.params);
+                } else if(request.id instanceof Integer intReq) {
+                    batchRequest.add(intReq, request.method, request.params);
+                } else {
+                    throw new IllegalArgumentException("Id of class " + request.id.getClass().getName() + " not supported");
+                }
+            }
+
+            return new RetryLogic<Map<K, V>>(maxAttempts, RETRY_DELAY_SECS, List.of(IllegalStateException.class, IllegalArgumentException.class)).getResult(batchRequest::execute);
+        }
     }
 
     private int getPageSize() {
