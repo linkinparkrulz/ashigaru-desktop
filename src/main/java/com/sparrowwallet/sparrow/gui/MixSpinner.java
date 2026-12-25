@@ -13,7 +13,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
- * Turns the Whirlpool icon on every coin that is mixing, all of them together and in steps.
+ * Turns the Whirlpool icon on every coin that is mixing, all of them together and in steps; the syncing bar's icon too.
  *
  * <p>Each mixing coin used to spin its own icon smoothly, which redraws the window every frame, 60 times a second, for as
  * long as any coin is mixing; in Postmix that is most coins, for hours. On Linux the whole window is redrawn each frame
