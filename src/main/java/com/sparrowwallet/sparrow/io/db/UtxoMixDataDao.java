@@ -28,8 +28,8 @@ public interface UtxoMixDataDao {
     @SqlUpdate("update utxoMixData set hash = ?, mixesDone = ?, expired = ?, wallet = ? where id = ?")
     void updateUtxoMixData(byte[] hash, int mixesDone, Long expired, long wallet, long id);
 
-    @SqlUpdate("delete from utxoMixData where id in (<ids>)")
-    void deleteUtxoMixData(@BindList("ids") List<Long> ids);
+    @SqlUpdate("delete from utxoMixData where hash in (<hashes>)")
+    void deleteUtxoMixData(@BindList("hashes") List<byte[]> hashes);
 
     @SqlUpdate("delete from utxoMixData where wallet = ?")
     void clear(long wallet);
@@ -44,11 +44,12 @@ public interface UtxoMixDataDao {
     default void addOrUpdate(Wallet wallet, Sha256Hash hash, UtxoMixData utxoMixData) {
         Map<Sha256Hash, UtxoMixData> existing = getForHash(hash.getBytes());
 
-        if(existing.isEmpty() && utxoMixData.getId() == null) {
+        //Insert whenever there is no row, even with an id set: a rolled back insert leaves its id behind, and updating by that id writes nothing
+        if(existing.isEmpty()) {
             long id = insertUtxoMixData(hash.getBytes(), utxoMixData.getMixesDone(), utxoMixData.getExpired(), wallet.getId());
             utxoMixData.setId(id);
         } else {
-            Long existingId = existing.get(hash) != null ? existing.get(hash).getId() : utxoMixData.getId();
+            long existingId = existing.get(hash).getId();
             updateUtxoMixData(hash.getBytes(), utxoMixData.getMixesDone(), utxoMixData.getExpired(), wallet.getId(), existingId);
             utxoMixData.setId(existingId);
         }

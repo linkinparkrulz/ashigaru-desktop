@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -60,6 +61,8 @@ public class SparrowUtxoConfigPersister extends UtxoConfigPersister {
 
         MapDifference<Sha256Hash, UtxoMixData> mapDifference = Maps.difference(changedUtxoMixes, wallet.getUtxoMixes());
         Map<Sha256Hash, UtxoMixData> removedUtxoMixes = mapDifference.entriesOnlyOnRight();
+        //Only new or different records are written, as each one costs two statements
+        changedUtxoMixes.entrySet().removeIf(entry -> isUnchanged(wallet.getUtxoMixes().get(entry.getKey()), entry.getValue()));
         wallet.getUtxoMixes().putAll(changedUtxoMixes);
         wallet.getUtxoMixes().keySet().removeAll(removedUtxoMixes.keySet());
 
@@ -68,7 +71,11 @@ public class SparrowUtxoConfigPersister extends UtxoConfigPersister {
         }
     }
 
-    private Wallet getWallet() {
+    private static boolean isUnchanged(UtxoMixData existing, UtxoMixData current) {
+        return existing != null && existing.getMixesDone() == current.getMixesDone() && Objects.equals(existing.getExpired(), current.getExpired());
+    }
+
+    Wallet getWallet() {
         return AppServices.get().getOpenWallets().entrySet().stream().filter(entry -> entry.getValue().getWalletId(entry.getKey()).equals(walletId)).map(Map.Entry::getKey).findFirst().orElse(null);
     }
 }
