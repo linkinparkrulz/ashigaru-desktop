@@ -1210,7 +1210,7 @@ mod reserve_check_tests {
     use super::*;
     use swap::network::quote::ReserveProofWithAddress;
 
-    const ADDRESS: &str = "4q2Dkq6ozw8yQ3t9g3QygMp3xMYfnw6f2mr16unD8uzXkyQBS7As25AhCje1UdemiPgTYu21LugRY98q6ZvjEKvdgq2mtVY";
+    const ADDRESS: &str = "44Ato7HveWidJYUAVw5QffEcEtSH1DwzSP3FPPkHxNAS4LX9CqgucphTisH978FLHE34YNEx7FcbBfQLQUU8m3NUC4VqsRa";
 
     fn offer(peer_id: PeerId, proof: &str) -> QuoteWithAddress {
         QuoteWithAddress {
