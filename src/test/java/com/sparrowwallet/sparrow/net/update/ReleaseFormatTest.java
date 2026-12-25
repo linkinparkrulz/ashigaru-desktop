@@ -161,6 +161,19 @@ class ReleaseFormatTest {
     }
 
     @Test
+    void anEngineUpdateStartsOneEngineBuildAndANewSwapBuildReplacesTheOld() throws IOException {
+        String update = text(".github/workflows/eigenwallet-update.yaml");
+        assertTrue(update.contains("gh workflow run swap-package.yaml --ref"));
+        assertFalse(update.contains("gh workflow run swap-engine-pr.yaml"), "the swap build's Linux job runs the same checks");
+        //Which holds only while it does
+        String engine = text(".github/workflows/swap-engine.yaml");
+        for(String name : new String[] {"Test the Electrum certificate check", "Clippy ashigaru-swap", "Audit the dependencies"}) {
+            assertFalse(step(engine, name).isEmpty(), name);
+        }
+        assertTrue(text(".github/workflows/swap-package.yaml").contains("group: swap-build-${{ github.ref }}\n  cancel-in-progress: true"));
+    }
+
+    @Test
     void aReleaseIsPackagedWithoutTheGradleCache() throws IOException {
         String packaging = text(PACKAGING);
         int caches = 0;
