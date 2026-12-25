@@ -138,6 +138,11 @@ compileJava {
 test {
     useJUnitPlatform()
     jvmArgs = ["--add-opens=java.base/java.io=ALL-UNNAMED", "--add-opens=java.base/java.io=com.google.gson"]
+    //One test process per core: each has its own JavaFX platform and system properties, and the tests use temporary folders and free ports
+    maxParallelForks = Runtime.runtime.availableProcessors()
+    //Some tests read files Gradle does not know about (workflows, docs, the swap engine's scripts), so an earlier result is never reused
+    outputs.cacheIf { false }
+    outputs.upToDateWhen { false }
 }
 
 application {
