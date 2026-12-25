@@ -19,11 +19,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Not setup-java's own Temurin download, which needs api.adoptium.net to be up
+      - name: Download Temurin 21.0.13.1+2
+        id: jdk
+        shell: bash
+        run: bash .github/scripts/fetch-jdk.sh
+
       - name: Set up JDK 21 (Temurin 21.0.13.1+2)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: temurin
-          # Exactly Temurin 21.0.13.1+2 (Adoptium's semver for it), not whatever is newest: the next step still stops the build below 21.0.13.1
+          distribution: jdkfile
+          jdk-file: ${{ steps.jdk.outputs.file }}
+          # The version of the file above; the next step checks what it really is
           java-version: '21.0.13+100000002.0.LTS'
           check-latest: false
 
@@ -34,25 +41,38 @@ jobs:
       # Downloaded dependencies and the Gradle distribution. Gradle checks every dependency it resolves against gradle/verification-metadata.xml,
       # from this cache or from the network alike, so the cache saves the downloads without weakening that; the file is in the key. A pull request
       # saves to its own scope only, so it cannot change what main or a release builds with (releases use no Gradle cache at all).
+      # jars-9, 8.5 and transforms-3 are Gradle 8.5's own compiled build scripts and generated API jars: without them every run starts 20 s late.
       - name: Cache Gradle dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
+            ~/.gradle/caches/jars-9
+            ~/.gradle/caches/8.5
+            ~/.gradle/caches/transforms-3
             !~/.gradle/caches/modules-2/*.lock
             !~/.gradle/caches/modules-2/gc.properties
-          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
-          restore-keys: gradle-${{ runner.os }}-${{ runner.arch }}-
+          key: gradle-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
+          restore-keys: |
+            gradle-test-${{ runner.os }}-${{ runner.arch }}-
+            gradle-${{ runner.os }}-${{ runner.arch }}-
 
-      # WhirlpoolServicesTest starts the JavaFX platform, which needs a display
-      - name: Install virtual display
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+      # Gradle's build cache: a module whose sources did not change is not compiled again. Saved for each commit, restored from the latest one.
+      # The app's own tests always run (build.gradle).
+      - name: Cache compiled modules
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: gradle-build-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build and test
-        run: xvfb-run --auto-servernum ./gradlew test
+      # The screen tests start the JavaFX platform, which needs a display
+      # The runner image has it already; installed only if a later image does not
+      - name: Require a virtual display
+        run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
 
-      # The JavaFX jars of the other release platforms (Windows, macOS x64/arm64, Linux arm64) checked against the verification metadata from
-      # here, in seconds; dependency-verification.yaml also resolves on real Windows and macOS runners when the build files change
-      - name: Verify every platform's dependencies
-        run: ./gradlew resolveAllPlatformArtifacts
+      # resolveAllPlatformArtifacts: the JavaFX jars of the other release platforms (Windows, macOS x64/arm64, Linux arm64) checked against the
+      # verification metadata from here; dependency-verification.yaml also resolves on real Windows and macOS runners when the build files change
+      - name: Build, test and verify every platform's dependencies
+        run: xvfb-run --auto-servernum ./gradlew test resolveAllPlatformArtifacts

@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# A newer build of the same branch replaces one still running: the older packages would be out of date before they were ready
+concurrency:
+  group: swap-build-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 

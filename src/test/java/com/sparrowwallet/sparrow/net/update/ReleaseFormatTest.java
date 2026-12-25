@@ -161,6 +161,19 @@ class ReleaseFormatTest {
     }
 
     @Test
+    void anEngineUpdateStartsOneEngineBuildAndANewSwapBuildReplacesTheOld() throws IOException {
+        String update = text(".github/workflows/eigenwallet-update.yaml");
+        assertTrue(update.contains("gh workflow run swap-package.yaml --ref"));
+        assertFalse(update.contains("gh workflow run swap-engine-pr.yaml"), "the swap build's Linux job runs the same checks");
+        //Which holds only while it does
+        String engine = text(".github/workflows/swap-engine.yaml");
+        for(String name : new String[] {"Test the Electrum certificate check", "Clippy ashigaru-swap", "Audit the dependencies"}) {
+            assertFalse(step(engine, name).isEmpty(), name);
+        }
+        assertTrue(text(".github/workflows/swap-package.yaml").contains("group: swap-build-${{ github.ref }}\n  cancel-in-progress: true"));
+    }
+
+    @Test
     void aReleaseIsPackagedWithoutTheGradleCache() throws IOException {
         String packaging = text(PACKAGING);
         int caches = 0;
@@ -317,7 +330,15 @@ class ReleaseFormatTest {
         String engine = text(".github/workflows/swap-engine.yaml");
         String step = engine.substring(engine.indexOf("- name: Cache the Monero build"));
         step = step.substring(0, step.indexOf("restore-keys:"));
-        assertTrue(step.contains("target/debug/monero-depends") && step.contains("release/build/monero-sys-*"), step);
+        assertTrue(step.contains("target/debug/monero-depends") && step.contains("swap-engine/build/ccache"), step);
+        //monero-sys's build folder is compiled again whatever is restored, since a checkout gives every source a new time; ccache goes by content
+        assertFalse(step.contains("monero-sys-*"), step);
+        String ccache = text(".github/scripts/swap-engine-ccache.sh");
+        assertTrue(ccache.contains("CCACHE_DIR=$GITHUB_WORKSPACE/swap-engine/build/ccache") && ccache.contains("CCACHE_COMPILERCHECK=content"));
+        //The one binary it downloads is checked
+        assertTrue(ccache.matches("(?s).*sha256=[0-9a-f]{64}\\n.*") && ccache.contains("shasum -a 256 -c -"));
+        //Not in a release, whose engine is compiled from nothing
+        assertTrue(step(engine, "Keep compiled C++ between runs (ccache)").contains("if: ${{ !inputs.require_lock }}"));
         assertFalse(step.contains("~/.cargo/registry") || step.matches("(?s).*eigenwallet/target\\s*\\n.*"), "not the whole target folder or the registry: " + step);
     }
 
@@ -361,10 +382,22 @@ class ReleaseFormatTest {
                     found++;
                     assertTrue(step.contains("java-version: " + TEMURIN), file + ": " + step);
                     assertTrue(step.contains("check-latest: false") && !step.contains("check-latest: true"), file + ": " + step);
+                    //The checked file of fetch-jdk.sh, not a download through api.adoptium.net, which stopped every build while it was offline
+                    assertTrue(step.contains("distribution: jdkfile") && step.contains("jdk-file: ${{ steps.jdk.outputs.file }}"), file + ": " + step);
+                    assertTrue(workflow.contains("run: bash .github/scripts/fetch-jdk.sh"), file.toString());
                 }
             }
         }
         assertEquals(4, found, "package-platforms (release, package, swap-package), test, security and dependency-verification");
+        String fetch = text(".github/scripts/fetch-jdk.sh");
+        assertTrue(fetch.contains("release='jdk-21.0.13.1+2'") && fetch.contains("[[ \"$found\" != \"$sha256\" ]]"), fetch);
+        assertEquals(5, fetch.split("sha256=[0-9a-f]{64} ;;", -1).length - 1, "a pinned checksum for every release platform");
+    }
+
+    @Test
+    void moneroIsCompiledOnAllTheRunnersCores() throws IOException {
+        assertTrue(text("swap-engine/patches/0011-monero-build-jobs.patch").contains("std::env::var(\"MONERO_BUILD_JOBS\")"));
+        assertTrue(text(".github/scripts/swap-engine-build-env.sh").contains("echo \"MONERO_BUILD_JOBS=$jobs\" >> \"$GITHUB_ENV\""));
     }
 
     @Test
@@ -384,6 +417,19 @@ class ReleaseFormatTest {
     }
 
     @Test
+    void theEngineTestsAndBuildShareOneProfileSoNothingIsCompiledTwice() throws IOException {
+        String env = text(".github/scripts/swap-engine-build-env.sh");
+        String engine = text(".github/workflows/swap-engine.yaml");
+        for(String setting : new String[] {"CARGO_PROFILE_RELEASE_STRIP=symbols", "CARGO_PROFILE_RELEASE_LTO=thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1"}) {
+            assertTrue(env.contains("echo \"" + setting + "\" >> \"$GITHUB_ENV\""), setting);
+        }
+        //Set on one step only, cargo compiles every crate and Monero again for it
+        assertFalse(engine.contains("CARGO_PROFILE_"), "the profile belongs in swap-engine-build-env.sh");
+        assertTrue(step(engine, "Test ashigaru-swap").contains("cargo test -p ashigaru-swap --target ${{ matrix.target }} --release"));
+        assertTrue(step(engine, "Test ashigaru-swap").contains("cargo test -p simple-request --target ${{ matrix.target }} --release"));
+    }
+
+    @Test
     void theReleaseRunsTheseChecks() throws IOException {
         String check = step(text(PACKAGING), "Check the release workflows");
         assertTrue(check.contains("./gradlew :test --tests 'com.sparrowwallet.sparrow.net.update.ReleaseFormatTest'"));
@@ -395,12 +441,23 @@ class ReleaseFormatTest {
         String pr = text(".github/workflows/swap-engine-pr.yaml");
         assertTrue(pr.contains("pull_request:\n    paths:\n      - 'swap-engine/**'"));
         assertTrue(pr.contains("rustup toolchain install 1.92.0 ") && pr.contains("grep -q '^rustc 1\\.92\\.0 '"));
-        assertTrue(pr.contains("cargo test -p ashigaru-swap -p simple-request --target \"$TARGET\" --release --locked"));
+        assertTrue(pr.contains("cargo test -p ashigaru-swap --target \"$TARGET\" --release --locked"));
+        assertTrue(pr.contains("cargo test -p simple-request --target \"$TARGET\" --release --locked"));
         assertTrue(pr.contains("cargo clippy -p ashigaru-swap --no-deps --all-targets --target \"$TARGET\" --release --locked -- -D warnings"));
         assertTrue(pr.contains("run: bash .github/scripts/swap-engine-build-env.sh \"$TARGET\""));
         assertTrue(pr.contains("swap-engine-audit.sh") && pr.contains("if: ${{ steps.audit.outcome == 'failure' }}"));
         //Pull requests only read the Monero cache
         assertTrue(step(pr, "Keep the Monero build (push to main)").contains("github.event_name == 'push'"));
+        assertTrue(step(pr, "Keep the compiled Rust dependencies (push to main)").contains("github.event_name == 'push'"));
+        //Two runners share the check: every part named in an "if" is one that runs
+        assertTrue(pr.contains("part: [Rust tests, Clippy and audit]\n"));
+        assertEquals(6, pr.split("matrix.part == 'Rust tests'", -1).length - 1 + pr.split("matrix.part == 'Clippy and audit'", -1).length - 1);
+        for(String name : new String[] {"Test ashigaru-swap", "Test the Electrum certificate check"}) {
+            assertTrue(step(pr, name).contains("if: ${{ matrix.part == 'Rust tests' }}"), name);
+        }
+        for(String name : new String[] {"Install cargo-audit", "Audit the dependencies", "Clippy ashigaru-swap"}) {
+            assertTrue(step(pr, name).contains("if: ${{ matrix.part == 'Clippy and audit' }}"), name);
+        }
     }
 
     @Test
@@ -458,6 +515,23 @@ class ReleaseFormatTest {
                 assertTrue(step.contains("!inputs.require_lock"), "this cache step is used in releases: " + step.split("\n")[0]);
             }
         }
-        assertEquals(3, caches);
+        assertEquals(5, caches);
+    }
+
+    @Test
+    void anEngineIsReusedOnlyForTheSameInputsAndAfterItsTests() throws IOException {
+        String engine = text(".github/workflows/swap-engine.yaml");
+        String look = step(engine, "Look for this engine, already built");
+        assertTrue(look.contains("hashFiles('swap-engine/**', '.github/workflows/swap-engine.yaml', '.github/scripts/swap-engine-*', '.github/scripts/cargo-audit-gate.py')"), look);
+        assertFalse(look.contains("restore-keys"), "only an exact match: " + look);
+        //Saved after everything that checks it, and before the upload
+        assertTrue(engine.indexOf("- name: Clippy ashigaru-swap") < engine.indexOf("- name: Keep the built engine")
+                && engine.indexOf("- name: Build ashigaru-swap") < engine.indexOf("- name: Keep the built engine")
+                && engine.indexOf("- name: Keep the built engine") < engine.indexOf("- name: Upload library"));
+        //What a reused engine skips, and what it does not: the audit always runs
+        for(String name : new String[] {"Test ashigaru-swap", "Build ashigaru-swap", "Cache the Monero build", "Build MinGW gcc (Windows cross-build)"}) {
+            assertTrue(step(engine, name).contains("steps.built.outputs.cache-hit != 'true'"), name);
+        }
+        assertFalse(step(engine, "Audit the dependencies").contains("steps.built"), "advisories change while the engine does not");
     }
 }

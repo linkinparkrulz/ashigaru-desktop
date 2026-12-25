@@ -1,0 +1,40 @@
+diff --git a/monero-sys/build.rs b/monero-sys/build.rs
+index 3938883..e4e86ab 100644
+--- a/monero-sys/build.rs
++++ b/monero-sys/build.rs
+@@ -145,6 +145,19 @@ fn main() {
+     let (contrib_depends_dir, target) =
+         compile_dependencies(contrib_depends_dir, stable_depends_dir);
+ 
++    // MONERO_BUILD_JOBS says how many files to compile at once; without it, one on GitHub Actions and in Docker
++    let build_jobs = std::env::var("MONERO_BUILD_JOBS")
++        .ok()
++        .and_then(|jobs| jobs.trim().parse::<usize>().ok())
++        .filter(|jobs| *jobs > 0)
++        .unwrap_or_else(|| {
++            if is_github_actions || is_docker_build {
++                1
++            } else {
++                num_cpus::get()
++            }
++        });
++
+     // Build with the monero library all dependencies required
+     let mut config = Config::new(MONERO_CPP_DIR);
+ 
+@@ -196,14 +209,7 @@ fn main() {
+                 .to_string(),
+         ) // This is needed for libsodium.a to be found on mingw-w64
+         .build_arg("-Wno-dev") // Disable warnings we can't fix anyway
+-        .build_arg(format!(
+-            "-j{}",
+-            if is_github_actions || is_docker_build {
+-                1
+-            } else {
+-                num_cpus::get()
+-            }
+-        ))
++        .build_arg(format!("-j{build_jobs}"))
+         .build_arg("-I.")
+         .build();
+ 
