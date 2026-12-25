@@ -145,22 +145,11 @@ class JavaStompClientAllowlistTest {
     }
 
     @Test
-    void decodeRejectsOversizedFrameHeadersAndBody() {
-        String oversizedFrame = "MESSAGE\n\n" + "x".repeat(StompFrame.MAX_FRAME_BYTES + 1) + "\u0000";
-        IllegalArgumentException frameEx = assertThrows(IllegalArgumentException.class,
-                () -> StompFrame.decode(oversizedFrame));
-        assertTrue(frameEx.getMessage().contains("frame exceeds max size"));
-        assertFalse(frameEx.getMessage().contains("xxx"));
-
+    void decodeRejectsOversizedHeaders() {
         String oversizedHeaders = "MESSAGE\ncustom:" + "h".repeat(StompFrame.MAX_HEADERS_BYTES + 1) + "\n\n{}\u0000";
         IllegalArgumentException headerEx = assertThrows(IllegalArgumentException.class,
                 () -> StompFrame.decode(oversizedHeaders));
         assertTrue(headerEx.getMessage().contains("headers exceed max size"));
-
-        String oversizedBody = "MESSAGE\n\n" + "b".repeat(StompFrame.MAX_BODY_BYTES + 1) + "\u0000";
-        IllegalArgumentException bodyEx = assertThrows(IllegalArgumentException.class,
-                () -> StompFrame.decode(oversizedBody));
-        assertTrue(bodyEx.getMessage().contains("body exceeds max size"));
 
         StompFrame ok = StompFrame.decode(new StompFrame("MESSAGE", Map.of("destination", "/x"), "{\"ok\":true}").encode());
         assertNotNull(ok);

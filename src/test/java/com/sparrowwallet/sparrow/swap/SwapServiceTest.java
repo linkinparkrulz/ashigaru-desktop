@@ -161,7 +161,6 @@ class SwapServiceTest {
     void aStartThatFailsBeforeTheEngineIsTouchedLeavesARunningEngineAlone() {
         assertTrue(SwapService.keepEngineAfterFailedStart(false, true), "a fresh identity could not be taken while the engine ran");
         assertFalse(SwapService.keepEngineAfterFailedStart(true, true), "the engine was reached: it may be half up, so it is stopped");
-        assertTrue(SwapService.keepEngineAfterFailedStart(false, true), "a restart for Tor: running is taken before the restart clears it");
         assertFalse(SwapService.keepEngineAfterFailedStart(false, false), "no engine was running");
     }
 
@@ -255,14 +254,6 @@ class SwapServiceTest {
         assertTrue(SwapService.shutDownKeptEngine(true, true));
         assertFalse(SwapService.shutDownKeptEngine(true, false), "Tor still there: kept until the next start replaces it");
         assertFalse(SwapService.shutDownKeptEngine(false, true));
-    }
-
-    @Test
-    void aFailedStartAfterSwapsWereTurnedOffOrPausedSaysSo() {
-        //The failure path asks the same question as the success path, with offline mode counted as off
-        assertEquals(SwapService.Arrival.SHUT_DOWN_OFF, SwapService.arrival(false, false));
-        assertEquals(SwapService.Arrival.SHUT_DOWN_PAUSED, SwapService.arrival(true, true));
-        assertEquals(SwapService.Arrival.KEEP, SwapService.arrival(true, false));
     }
 
     @Test

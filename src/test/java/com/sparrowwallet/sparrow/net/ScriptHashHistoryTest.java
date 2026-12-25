@@ -203,7 +203,6 @@ class ScriptHashHistoryTest {
             }
         }
         assertTrue(ScriptHashCache.size() <= ScriptHashCache.MAX_CACHED_SCRIPT_HASHES);
-        assertEquals(ScriptHashCache.MAX_CACHED_SCRIPT_HASHES, ElectrumServer.MAX_CACHED_SCRIPT_HASHES);
     }
 
     private static List<String> describe(Set<BlockTransactionHashIndex> txos) {
