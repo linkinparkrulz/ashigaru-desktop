@@ -661,22 +661,32 @@ public class ElectrumServer {
     }
 
     public void calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap) {
-        for(WalletNode node : nodeTransactionMap.keySet()) {
-            calculateNodeHistory(wallet, nodeTransactionMap, node);
+        //Coins in the order their addresses are worked out, so a label still passes along a chain of mixes in that order
+        List<BlockTransactionHashIndex> changedOutputs = new ArrayList<>();
+        try {
+            for(WalletNode node : nodeTransactionMap.keySet()) {
+                changedOutputs.addAll(calculateNodeHistory(wallet, nodeTransactionMap, node));
+            }
+        } finally {
+            //Once for all the addresses, as both look through every coin of an account. Also when an address failed, as the ones before it are not looked at again
+            copyPostmixLabels(wallet, changedOutputs);
+            copyBadbankLabels(wallet, changedOutputs);
         }
     }
 
-    public void calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode node) {
+    /** Updates a node's coins from its history, and returns them if they changed */
+    private Set<BlockTransactionHashIndex> calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode node) {
         Set<BlockTransactionHashIndex> transactionOutputs = ScriptHashHistory.nodeTransactionOutputs(wallet, nodeTransactionMap.get(node), node);
 
         if(!transactionOutputs.equals(node.getTransactionOutputs())) {
             node.updateTransactionOutputs(wallet, transactionOutputs);
-            copyPostmixLabels(wallet, transactionOutputs);
-            copyBadbankLabels(wallet, transactionOutputs);
+            return transactionOutputs;
         }
+
+        return Collections.emptySet();
     }
 
-    public void copyPostmixLabels(Wallet wallet, Set<BlockTransactionHashIndex> newTransactionOutputs) {
+    public void copyPostmixLabels(Wallet wallet, Collection<BlockTransactionHashIndex> newTransactionOutputs) {
         if(wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX && wallet.getMasterWallet() != null && !newTransactionOutputs.isEmpty()) {
             //The wallet's spent, mixed TXOs by spending tx, built once rather than per new output (the first in iteration order, as the old scan found)
             Map<Sha256Hash, BlockTransactionHashIndex> mixedTxosBySpendingTx = new HashMap<>();
@@ -697,7 +707,7 @@ public class ElectrumServer {
         }
     }
 
-    public void copyBadbankLabels(Wallet wallet, Set<BlockTransactionHashIndex> newTransactionOutputs) {
+    public void copyBadbankLabels(Wallet wallet, Collection<BlockTransactionHashIndex> newTransactionOutputs) {
         if(wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_BADBANK && wallet.getMasterWallet() != null && !newTransactionOutputs.isEmpty()) {
             //The Deposit wallet's spent, labelled TXOs by spending tx, built once rather than per new output (the first in iteration order, as the old scan found)
             Map<Sha256Hash, BlockTransactionHashIndex> labelledTxosBySpendingTx = new HashMap<>();
@@ -1296,7 +1306,7 @@ public class ElectrumServer {
                             String scriptHash = getScriptHash(node);
                             if(ScriptHashHistory.retrieved(scriptHash) == null && !node.getTransactionOutputs().isEmpty()) {
                                 log.debug("Clearing transaction history for " + node);
-                                node.getTransactionOutputs().clear();
+                                node.updateTransactionOutputs(wallet, Collections.emptySet());
                             }
                         }
                     }

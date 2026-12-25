@@ -798,8 +798,9 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
     }
 
     private void getWalletTxos(Map<BlockTransactionHashIndex, WalletNode> walletTxos, WalletNode purposeNode) {
-        for(WalletNode addressNode : purposeNode.getChildren()) {
-            for(BlockTransactionHashIndex txo : addressNode.getTransactionOutputs()) {
+        //Copies, as another account's thread may ask while this wallet's own history is being updated
+        for(WalletNode addressNode : purposeNode.copyChildren()) {
+            for(BlockTransactionHashIndex txo : addressNode.copyTransactionOutputs()) {
                 walletTxos.put(txo, addressNode);
             }
         }
