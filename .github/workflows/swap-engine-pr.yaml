@@ -3,7 +3,8 @@ name: Swap engine check
 # Rust tests, Clippy and the cargo audit gate for the swap engine, on Linux, before a change to it is merged. The full build for every platform
 # (swap-engine.yaml) is only run by the packaging workflows; this is the part that catches a Rust regression in a pull request. It builds
 # exactly like swap-engine.yaml's Linux job (same Rust release, compiler settings script and --locked overlay), so it can reuse that job's
-# Monero cache. A push to main that touches the engine runs it too, which keeps a cache that pull requests can read.
+# Monero cache. A push to main that touches the engine runs it too, which keeps the caches that pull requests can read.
+# Two runners share the work, the tests on one and Clippy with the audit on the other: neither uses what the other compiles.
 # It can be started by hand (workflow_dispatch) on any branch. The Eigenwallet update workflow starts Swap build instead, which covers it.
 on:
   pull_request:
@@ -38,10 +39,15 @@ env:
 
 jobs:
   check:
-    name: Rust tests, Clippy and audit (Linux)
+    name: ${{ matrix.part }} (Linux)
     runs-on: ubuntu-22.04
     # A cold run builds Monero from source (about an hour); a hung step must not hold the runner for six
     timeout-minutes: 150
+    strategy:
+      # A Clippy warning should not hide whether the tests pass
+      fail-fast: false
+      matrix:
+        part: [Rust tests, Clippy and audit]
 
     defaults:
       run:
@@ -76,10 +82,12 @@ jobs:
       # Before the build: it needs only the lock, so an advisory is reported in minutes. Its result is held until the end, so that a newly
       # published advisory does not hide whether the change itself passes the tests.
       - name: Install cargo-audit
+        if: ${{ matrix.part == 'Clippy and audit' }}
         run: cargo install cargo-audit --version 0.23.0 --locked
 
       - name: Audit the dependencies
         id: audit
+        if: ${{ matrix.part == 'Clippy and audit' }}
         continue-on-error: true
         working-directory: swap-engine/build/eigenwallet
         run: bash "$GITHUB_WORKSPACE/.github/scripts/swap-engine-audit.sh" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -107,7 +115,24 @@ jobs:
           key: swap-engine-x86_64-unknown-linux-gnu-rust-1.92.0-m1-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/vendor/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/scripts/swap-engine-build-env.sh') }}
           restore-keys: swap-engine-x86_64-unknown-linux-gnu-rust-1.92.0-
 
+      # The Rust crates from crates.io and git, as compiled by this half of the check. Not the engine's own crates (removed before saving):
+      # a checkout gives their sources a new time, so cargo compiles them again. Cargo decides crate by crate whether a compiled one still fits.
+      # Only an exact key is restored, so the cache does not grow with crates no longer used; a change to a patch or the shim keeps the key.
+      # Never used by a release or by the packages, which swap-engine.yaml builds.
+      - name: Restore the compiled Rust dependencies
+        id: crates
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            swap-engine/build/eigenwallet/target/release
+            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release
+          key: swap-engine-check-crates-${{ matrix.part }}-rust-1.92.0-c1-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/vendor/**', 'swap-engine/Cargo.lock.overlay', '.github/scripts/swap-engine-build-env.sh') }}
+
       - name: Test ashigaru-swap
+        if: ${{ matrix.part == 'Rust tests' }}
         working-directory: swap-engine/build/eigenwallet
         # Two commands, as in swap-engine.yaml
         run: |
@@ -115,6 +140,7 @@ jobs:
           cargo test -p simple-request --target "$TARGET" --release --locked
 
       - name: Test the Electrum certificate check
+        if: ${{ matrix.part == 'Rust tests' }}
         working-directory: swap-engine/build/eigenwallet
         run: |
           cargo test -p electrum-client@0.24.1 --lib danger --target "$TARGET" --release --locked
@@ -122,17 +148,46 @@ jobs:
 
       # Ashigaru's own crate only (--no-deps), warnings fail it, as in swap-engine.yaml
       - name: Clippy ashigaru-swap
+        if: ${{ matrix.part == 'Clippy and audit' }}
         working-directory: swap-engine/build/eigenwallet
         run: cargo clippy -p ashigaru-swap --no-deps --all-targets --target "$TARGET" --release --locked -- -D warnings
 
       - name: Keep the Monero build (push to main)
-        if: ${{ github.event_name == 'push' && steps.monero.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && matrix.part == 'Rust tests' && steps.monero.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             swap-engine/build/eigenwallet/target/debug/monero-depends
             swap-engine/build/ccache
           key: ${{ steps.monero.outputs.cache-primary-key }}
+
+      # Without the engine's own crates and Monero (kept above by ccache), which are compiled again anyway
+      - name: Leave out what is compiled again
+        if: ${{ github.event_name == 'push' && steps.crates.outputs.cache-hit != 'true' }}
+        working-directory: swap-engine/build/eigenwallet
+        run: |
+          cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[].name' > "$RUNNER_TEMP/own-crates.txt"
+          test -s "$RUNNER_TEMP/own-crates.txt"
+          du -sh target/release "target/$TARGET/release"
+          while read -r crate; do
+            for dir in target/release "target/$TARGET/release"; do
+              find "$dir/.fingerprint" "$dir/build" -maxdepth 1 -regextype posix-extended -regex ".*/$crate-[0-9a-f]{16}" -exec rm -rf {} +
+              find "$dir/deps" -maxdepth 1 -regextype posix-extended -regex ".*/(lib)?${crate//-/_}-[0-9a-f]{16}(\..*)?" -delete
+            done
+          done < "$RUNNER_TEMP/own-crates.txt"
+          du -sh target/release "target/$TARGET/release"
+
+      - name: Keep the compiled Rust dependencies (push to main)
+        if: ${{ github.event_name == 'push' && steps.crates.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            swap-engine/build/eigenwallet/target/release
+            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release
+          key: ${{ steps.crates.outputs.cache-primary-key }}
 
       - name: Fail on the audit
         if: ${{ steps.audit.outcome == 'failure' }}

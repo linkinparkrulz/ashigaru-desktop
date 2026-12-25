@@ -448,6 +448,16 @@ class ReleaseFormatTest {
         assertTrue(pr.contains("swap-engine-audit.sh") && pr.contains("if: ${{ steps.audit.outcome == 'failure' }}"));
         //Pull requests only read the Monero cache
         assertTrue(step(pr, "Keep the Monero build (push to main)").contains("github.event_name == 'push'"));
+        assertTrue(step(pr, "Keep the compiled Rust dependencies (push to main)").contains("github.event_name == 'push'"));
+        //Two runners share the check: every part named in an "if" is one that runs
+        assertTrue(pr.contains("part: [Rust tests, Clippy and audit]\n"));
+        assertEquals(6, pr.split("matrix.part == 'Rust tests'", -1).length - 1 + pr.split("matrix.part == 'Clippy and audit'", -1).length - 1);
+        for(String name : new String[] {"Test ashigaru-swap", "Test the Electrum certificate check"}) {
+            assertTrue(step(pr, name).contains("if: ${{ matrix.part == 'Rust tests' }}"), name);
+        }
+        for(String name : new String[] {"Install cargo-audit", "Audit the dependencies", "Clippy ashigaru-swap"}) {
+            assertTrue(step(pr, name).contains("if: ${{ matrix.part == 'Clippy and audit' }}"), name);
+        }
     }
 
     @Test
