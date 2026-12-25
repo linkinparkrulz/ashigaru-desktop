@@ -810,7 +810,11 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
                 new FileChooser.ExtensionFilter("Wallet Files", "*.json", "*.p", "*.mv.db"),
                 new FileChooser.ExtensionFilter("All Files", "*.*"));
         File file = fc.showOpenDialog(AshigaruGui.get().getMainStage());
-        if (file != null) {
+        if (file != null && isWalletFileLoaded(file)) {
+            // Opening it a second time would replace its form and leave the old one running
+            pendingSelectFile = file;
+            refreshWalletList();
+        } else if (file != null) {
             openWalletFile(file);
         }
     }
@@ -1653,6 +1657,8 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
                 showError("Error Opening Wallet", ex.getMessage());
             } finally {
                 wak.clear();
+                // A wallet that loaded but did not open (passphrase prompt cancelled) would stay in memory, with its database, until exit
+                if (!isWalletFileLoaded(storage.getWalletFile())) storage.close();
                 onDone.run();
             }
         });
@@ -1670,6 +1676,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
                             //The retried load reports completion itself
                             runLoadService(storage, new SecureString(pw.get()), onDone, reopening);
                         } else {
+                            storage.close();
                             onDone.run();
                         }
                     });
@@ -1680,6 +1687,7 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
             } else {
                 log.error("Error opening wallet " + storage.getWalletFile().getName(), ex);
             }
+            storage.close();
             onDone.run();
         });
         svc.start();

@@ -28,6 +28,8 @@ public class TransactionEntry extends Entry implements Comparable<TransactionEnt
 
     private final BlockTransaction blockTransaction;
 
+    private boolean registered;
+
     public TransactionEntry(Wallet wallet, BlockTransaction blockTransaction, Map<BlockTransactionHashIndex, KeyPurpose> inputs, Map<BlockTransactionHashIndex, KeyPurpose> outputs) {
         super(wallet.isNested() ? wallet.getMasterWallet() : wallet, blockTransaction.getLabel(), createChildEntries(wallet, inputs, outputs));
         this.blockTransaction = blockTransaction;
@@ -51,8 +53,18 @@ public class TransactionEntry extends Entry implements Comparable<TransactionEnt
             }
         };
 
-        if(isFullyConfirming()) {
+        //An entry without children only carries a label change in an event, so it has no confirmations to keep up to date
+        if(isFullyConfirming() && !getChildren().isEmpty()) {
             EventManager.get().register(this);
+            registered = true;
+        }
+    }
+
+    /** Stops the confirmation updates. The event bus keeps a registered entry, and its wallet, in memory */
+    void unregister() {
+        if(registered) {
+            registered = false;
+            EventManager.get().unregister(this);
         }
     }
 
@@ -259,7 +271,7 @@ public class TransactionEntry extends Entry implements Comparable<TransactionEnt
             setConfirmations(calculateConfirmations());
 
             if(!isFullyConfirming()) {
-                EventManager.get().unregister(this);
+                unregister();
             }
         }
     }
@@ -268,11 +280,7 @@ public class TransactionEntry extends Entry implements Comparable<TransactionEnt
     public void walletTabsClosed(WalletTabsClosedEvent event) {
         for(WalletTabData tabData : event.getClosedWalletTabData()) {
             if(tabData.getWalletForm().getWallet() == getWallet()) {
-                try {
-                    EventManager.get().unregister(this);
-                } catch(IllegalArgumentException e) {
-                    //Safe to ignore
-                }
+                unregister();
             }
         }
     }
