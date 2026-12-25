@@ -111,6 +111,15 @@ jobs:
         working-directory: swap-engine/build/eigenwallet
         run: cargo test -p ashigaru-swap -p simple-request --target "$TARGET" --release --locked
 
+      # The tests patch 0004 adds to eigenwallet's swap crate: every Monero witness node must agree, and a silent one leaves the refund deadline
+      # watched. Only these: the crate's integration tests need Docker. cargo test succeeds when its filter matches nothing, so a patch that
+      # loses the tests must fail here.
+      - name: Test the Monero witness nodes
+        working-directory: swap-engine/build/eigenwallet
+        run: |
+          cargo test -p swap --lib witness_tests --target "$TARGET" --release --locked | tee "$RUNNER_TEMP/witness-tests.txt"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/witness-tests.txt" || { echo "::error::No witness test ran (did patch 0004 lose them?)"; exit 1; }
+
       - name: Test the Electrum certificate check
         working-directory: swap-engine/build/eigenwallet
         run: |
