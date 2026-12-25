@@ -20,8 +20,9 @@ esac
 file="${RUNNER_TEMP:?}/temurin-$build.$ext"
 curl --fail --silent --show-error --location --retry 5 --retry-all-errors --max-time 300 --output "$file" \
   "https://github.com/adoptium/temurin21-binaries/releases/download/${release/+/%2B}/OpenJDK21U-jdk_${asset}_hotspot_$build.$ext"
-# From standard input, so that no Windows path ends up in the output
-found="$(shasum -a 256 < "$file" | cut -d' ' -f1)"
+# Git Bash on Windows has sha256sum only, older macOS shasum only. From standard input, so that no Windows path ends up in the output.
+if command -v sha256sum > /dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+found="$("${sum[@]}" < "$file" | cut -d' ' -f1)"
 if [[ "$found" != "$sha256" ]]; then
   echo "fetch-jdk: SHA-256 is $found, expected $sha256" >&2
   rm -f "$file"
