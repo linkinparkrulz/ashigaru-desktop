@@ -32,7 +32,7 @@ Building the swap engine is about 78% of all the runner time this repository has
 - **One test class:** `./gradlew :test --tests '*SwapIdentityTest'`, about 5 seconds. Keep the colon: without it Gradle also looks in `drongo` and
   `darkjar` and fails with "No tests found". The full suite takes about a minute; screens need `xvfb-run -a`.
 - **Searching:** `git grep`, `rg`, or the search tool. After `swap-engine/fetch.sh` a plain `grep -r` also reads up to 15 GB of engine sources and
-  build output, which takes minutes.
+  build output, which takes a minute or more.
 - **Maven Central refuses you** (HTTP 429 or 404, usual in cloud containers): add `-I gradle/central-mirror.init.gradle` to the Gradle command.
   Copy that file to `~/.gradle/init.d/` to have it for the whole session.
 - **A GitHub run:** subscribe to the pull request or check back later; do not sit in `sleep`.
