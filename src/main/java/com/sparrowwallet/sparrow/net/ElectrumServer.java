@@ -1030,11 +1030,10 @@ public class ElectrumServer {
         private static final int FEE_RATES_PERIOD = 30 * 1000;
 
         private final boolean subscribe;
-        private boolean firstCall = true;
+        private volatile boolean firstCall = true;
         private Thread reader;
         private long feeRatesRetrievedAt;
-        private volatile ThirdPartyFeeRatesService thirdPartyFeeRates;
-        private boolean shutdown;
+        private volatile boolean shutdown;
 
         public ConnectionService() {
             this(true);
@@ -1134,6 +1133,8 @@ public class ElectrumServer {
                 log.error("Error closing connection", e);
             }
         }
+
+        private volatile ThirdPartyFeeRatesService thirdPartyFeeRates;
 
         /** The fee rates still to be asked of a third party for the connection just made, once; null when there are none to ask */
         public ThirdPartyFeeRatesService takeThirdPartyFeeRates() {
