@@ -109,7 +109,10 @@ jobs:
 
       - name: Test ashigaru-swap
         working-directory: swap-engine/build/eigenwallet
-        run: cargo test -p ashigaru-swap -p simple-request --target "$TARGET" --release --locked
+        # Two commands, as in swap-engine.yaml
+        run: |
+          cargo test -p ashigaru-swap --target "$TARGET" --release --locked
+          cargo test -p simple-request --target "$TARGET" --release --locked
 
       - name: Test the Electrum certificate check
         working-directory: swap-engine/build/eigenwallet

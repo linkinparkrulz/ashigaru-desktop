@@ -223,8 +223,7 @@ jobs:
           # The inputs of the compiled files are in the key: the sources and lock, the Rust release and the compiler flags (in their own script).
           # When one changes, the key changes, so the new build is saved instead of the old cache being restored from restore-keys and never saved
           # again (Monero rebuilt every run). Not this whole workflow file any more: an edit to a comment or another step no longer throws Monero
-          # away. A workflow-only change that does alter the compiled output (the apt/brew package lists, the CARGO_PROFILE_* settings of the
-          # build step) needs the "m1" below raised. swap-engine-pr.yaml uses the same key, to reuse this cache.
+          # away. A workflow-only change that does alter the compiled output (the apt/brew package lists) needs the "m1" below raised. swap-engine-pr.yaml uses the same key, to reuse this cache.
           key: swap-engine-${{ matrix.target }}-rust-1.92.0-m1-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/vendor/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/scripts/swap-engine-build-env.sh') }}
           restore-keys: swap-engine-${{ matrix.target }}-rust-1.92.0-
 
@@ -232,7 +231,11 @@ jobs:
       - name: Test ashigaru-swap
         if: matrix.test
         working-directory: swap-engine/build/eigenwallet
-        run: cargo test -p ashigaru-swap -p simple-request --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
+        # Two commands: tested together, cargo adds simple-request's test features to the engine's copy of it, and the build step then compiles
+        # that crate and everything above it (swap, the Monero wallet) again without them
+        run: |
+          cargo test -p ashigaru-swap --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
+          cargo test -p simple-request --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
 
       # The Electrum TLS check (patch 0009 and the vendored electrum-client): onion servers unchecked, a pinned certificate for the user's own
       # server. Only these tests: the rest of electrum-client's and electrum-pool's suites dial public servers.
@@ -249,13 +252,9 @@ jobs:
         working-directory: swap-engine/build/eigenwallet
         run: cargo clippy -p ashigaru-swap --no-deps --all-targets --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }} -- -D warnings
 
+      # After the tests nearly nothing is left to compile: same profile (swap-engine-build-env.sh) and same features
       - name: Build ashigaru-swap
         working-directory: swap-engine/build/eigenwallet
-        env:
-          # Strip non-exported/debug symbols and enable thin LTO for a smaller shared library without changing Cargo.lock
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_LTO: thin
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: |
           start=$(date +%s)
           cargo build -p ashigaru-swap --lib --target ${{ matrix.target }} --release ${{ steps.lock.outputs.flag }}
