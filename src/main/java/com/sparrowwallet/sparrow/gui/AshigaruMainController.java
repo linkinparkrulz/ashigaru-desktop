@@ -882,7 +882,6 @@ public class AshigaruMainController implements Initializable, GuidedTours.Naviga
         Storage.DeleteWalletService svc = new Storage.DeleteWalletService(form.getStorage(), false);
         svc.setOnSucceeded(e -> {
             svc.cancel();
-            AppServices.getWhirlpoolServices().closeWallet(item.walletId());
             AshigaruGui.removeWallet(item.walletId());
             refreshWalletList();
             showWelcome();

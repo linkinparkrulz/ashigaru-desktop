@@ -306,13 +306,17 @@ public class WhirlpoolServices {
     }
 
     /**
-     * Stops and removes the Whirlpool engine for a wallet that has been permanently deleted,
-     * and unlinks it from any wallet configured to mix into it. Ashigaru's single-window UI
-     * doesn't post WalletTabsClosedEvent (that's only wired up by the legacy tabbed AppController
-     * UI), so wallet deletion needs to call this directly instead of relying on walletTabsClosed.
+     * Stops and removes the Whirlpool engine for a wallet that has been locked or deleted,
+     * and unlinks it from any wallet that is mixing into it until it is opened again. WalletTabsClosedEvent
+     * is only posted once the last wallet closes, so this is called for every wallet that closes.
+     * On the FX thread it acts at once: a wallet reopened straight away must get a new engine, not have its own torn down.
      */
     public void closeWallet(String walletId) {
-        Platform.runLater(() -> teardownWhirlpool(walletId, walletId::equals));
+        if (Platform.isFxApplicationThread()) {
+            teardownWhirlpool(walletId, walletId::equals);
+        } else {
+            Platform.runLater(() -> teardownWhirlpool(walletId, walletId::equals));
+        }
     }
 
     @Subscribe
@@ -334,7 +338,9 @@ public class WhirlpoolServices {
     private void teardownWhirlpool(String walletId, Predicate<String> closing) {
         Whirlpool whirlpool = whirlpoolMap.remove(walletId);
         if (whirlpool != null) {
-            if (whirlpool.isStarted()) {
+            whirlpool.close();
+            //One that is starting may hold its lock for as long as the coordinator takes to answer, so not on the FX thread either
+            if (whirlpool.isStarted() || whirlpool.isStarting()) {
                 Whirlpool.ShutdownService shutdownService = new Whirlpool.ShutdownService(whirlpool);
                 shutdownService.setOnSucceeded(workerStateEvent -> {
                     WhirlpoolEventService.getInstance().unregister(whirlpool);
