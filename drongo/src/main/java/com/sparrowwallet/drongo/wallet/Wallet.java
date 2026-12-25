@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static com.sparrowwallet.drongo.protocol.ScriptType.*;
 import static com.sparrowwallet.drongo.protocol.Transaction.WITNESS_SCALE_FACTOR;
@@ -426,7 +427,11 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
     public synchronized void updateTransactions(Map<Sha256Hash, BlockTransaction> updatedTransactions) {
         for(BlockTransaction blockTx : updatedTransactions.values()) {
             if(!transactions.isEmpty()) {
-                Optional<String> optionalLabel = transactions.values().stream().filter(oldBlTx -> oldBlTx.getHash().equals(blockTx.getHash())).map(BlockTransaction::getLabel).filter(Objects::nonNull).findFirst();
+                //Transactions are keyed by their hash, so look it up rather than scanning them all for every updated transaction. The exception is the placeholder
+                //for a transaction that could not be fetched: it has the zero hash but is stored under the txid, so a zero hash still needs the scan
+                Stream<BlockTransaction> oldBlockTxes = blockTx.getHash().equals(Sha256Hash.ZERO_HASH) ? transactions.values().stream() : Stream.ofNullable(transactions.get(blockTx.getHash()));
+                //The hash is checked again because what is stored under this txid may be that placeholder, whose label belongs to no single transaction
+                Optional<String> optionalLabel = oldBlockTxes.filter(oldBlTx -> oldBlTx.getHash().equals(blockTx.getHash())).map(BlockTransaction::getLabel).filter(Objects::nonNull).findFirst();
                 optionalLabel.ifPresent(blockTx::setLabel);
             }
 
