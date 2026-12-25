@@ -56,22 +56,6 @@ jobs:
       - name: Require the patched Java runtime
         run: bash .github/scripts/require-java.sh 21.0.13.1
 
-      # The same cache as test.yaml; Gradle checks every dependency against gradle/verification-metadata.xml whichever way it arrives
-      - name: Cache Gradle dependencies
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper/dists
-            !~/.gradle/caches/modules-2/*.lock
-            !~/.gradle/caches/modules-2/gc.properties
-          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
-          restore-keys: gradle-${{ runner.os }}-${{ runner.arch }}-
-
-      # The compiled classes for SpotBugs, and the resolved runtime classpath (the jars that ship) for both tools
-      - name: Build the classes and collect the runtime jars
-        run: ./gradlew --init-script .github/scripts/ci-runtime-jars.init.gradle classes :drongo:classes :darkjar:classes ciRuntimeJars
-
       - name: Install Trivy ${{ env.TRIVY_VERSION }}
         run: |
           set -euo pipefail
@@ -81,6 +65,29 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/bin" trivy
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # Its databases take about 20 s to download, so that runs beside the build. The scan step waits for it, and downloads them itself if it failed.
+          nohup bash -c '"$0"/trivy rootfs --quiet --download-db-only; "$0"/trivy rootfs --quiet --download-java-db-only; touch "$1"' \
+            "$RUNNER_TEMP/bin" "$RUNNER_TEMP/trivy-db-done" > "$RUNNER_TEMP/trivy-db.log" 2>&1 &
+
+      # As in test.yaml, with the compiled modules in the same cache; Gradle checks every dependency against gradle/verification-metadata.xml whichever way it arrives
+      - name: Cache Gradle dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/*/generated-gradle-jars
+            ~/.gradle/caches/build-cache-1
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-security-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
+          restore-keys: |
+            gradle-security-${{ runner.os }}-${{ runner.arch }}-
+            gradle-${{ runner.os }}-${{ runner.arch }}-
+
+      # The compiled classes for SpotBugs, and the resolved runtime classpath (the jars that ship) for both tools
+      - name: Build the classes and collect the runtime jars
+        run: ./gradlew --init-script .github/scripts/ci-runtime-jars.init.gradle classes :drongo:classes :darkjar:classes ciRuntimeJars
 
       # Every finding, any severity, in the run summary; then the gate on HIGH and CRITICAL. Held until the end, so SpotBugs runs either way.
       - name: Scan the runtime jars (Trivy)
@@ -88,6 +95,8 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
+          for _ in $(seq 120); do [ -e "$RUNNER_TEMP/trivy-db-done" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/trivy-db.log"
           trivy --version
           trivy rootfs --quiet --scanners vuln --format table --ignorefile .github/security/trivyignore -o "$RUNNER_TEMP/trivy-all.txt" build/ci-runtime-jars
           {
