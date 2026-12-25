@@ -369,10 +369,16 @@ class ReleaseFormatTest {
                     found++;
                     assertTrue(step.contains("java-version: " + TEMURIN), file + ": " + step);
                     assertTrue(step.contains("check-latest: false") && !step.contains("check-latest: true"), file + ": " + step);
+                    //The checked file of fetch-jdk.sh, not a download through api.adoptium.net, which stopped every build while it was offline
+                    assertTrue(step.contains("distribution: jdkfile") && step.contains("jdk-file: ${{ steps.jdk.outputs.file }}"), file + ": " + step);
+                    assertTrue(workflow.contains("run: bash .github/scripts/fetch-jdk.sh"), file.toString());
                 }
             }
         }
         assertEquals(4, found, "package-platforms (release, package, swap-package), test, security and dependency-verification");
+        String fetch = text(".github/scripts/fetch-jdk.sh");
+        assertTrue(fetch.contains("release='jdk-21.0.13.1+2'") && fetch.contains("[[ \"$found\" != \"$sha256\" ]]"), fetch);
+        assertEquals(5, fetch.split("sha256=[0-9a-f]{64} ;;", -1).length - 1, "a pinned checksum for every release platform");
     }
 
     @Test
