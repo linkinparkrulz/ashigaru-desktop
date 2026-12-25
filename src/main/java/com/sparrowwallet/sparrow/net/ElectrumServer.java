@@ -739,13 +739,21 @@ public class ElectrumServer {
     public Map<Integer, Double> getFeeEstimates(List<Integer> targetBlocks) throws ServerException {
         Map<Integer, Double> targetBlocksFeeRatesSats = getDefaultFeeEstimates(targetBlocks);
 
-        FeeRatesSource feeRatesSource = Config.get().getFeeRatesSource();
-        feeRatesSource = (feeRatesSource == null ? FeeRatesSource.MEMPOOL_SPACE : feeRatesSource);
         if(Network.get().equals(Network.MAINNET)) {
-            targetBlocksFeeRatesSats.putAll(feeRatesSource.getBlockTargetFeeRates(targetBlocksFeeRatesSats));
+            targetBlocksFeeRatesSats.putAll(getFeeRatesSource().getBlockTargetFeeRates(targetBlocksFeeRatesSats));
         }
 
         return targetBlocksFeeRatesSats;
+    }
+
+    private static FeeRatesSource getFeeRatesSource() {
+        FeeRatesSource feeRatesSource = Config.get().getFeeRatesSource();
+        return feeRatesSource == null ? FeeRatesSource.MEMPOOL_SPACE : feeRatesSource;
+    }
+
+    /** No rate below the least the server relays */
+    private static void raiseToMinimum(Map<Integer, Double> blockTargetFeeRates, Double minimumRelayFeeRate) {
+        blockTargetFeeRates.replaceAll((blocks, feeRate) -> feeRate < minimumRelayFeeRate ? minimumRelayFeeRate : feeRate);
     }
 
     public Map<Integer, Double> getDefaultFeeEstimates(List<Integer> targetBlocks) throws ServerException {
@@ -1022,10 +1030,10 @@ public class ElectrumServer {
         private static final int FEE_RATES_PERIOD = 30 * 1000;
 
         private final boolean subscribe;
-        private boolean firstCall = true;
+        private volatile boolean firstCall = true;
         private Thread reader;
         private long feeRatesRetrievedAt;
-        private boolean shutdown;
+        private volatile boolean shutdown;
 
         public ConnectionService() {
             this(true);
@@ -1083,14 +1091,16 @@ public class ElectrumServer {
 
                         String banner = electrumServer.getServerBanner();
 
-                        Map<Integer, Double> blockTargetFeeRates = electrumServer.getFeeEstimates(AppServices.TARGET_BLOCKS_RANGE);
+                        //Nothing syncs until this returns, so a third party that may never answer (30 s until it is given up on) is asked afterwards
+                        boolean askThirdParty = Network.get() == Network.MAINNET && getFeeRatesSource().isThirdParty();
+                        Map<Integer, Double> blockTargetFeeRates = askThirdParty ? electrumServer.getDefaultFeeEstimates(AppServices.TARGET_BLOCKS_RANGE) :
+                                electrumServer.getFeeEstimates(AppServices.TARGET_BLOCKS_RANGE);
                         Set<MempoolRateSize> mempoolRateSizes = electrumServer.getMempoolRateSizes();
                         feeRatesRetrievedAt = System.currentTimeMillis();
 
                         Double minimumRelayFeeRate = electrumServer.getMinimumRelayFee();
-                        for(Integer blockTarget : blockTargetFeeRates.keySet()) {
-                            blockTargetFeeRates.computeIfPresent(blockTarget, (blocks, feeRate) -> feeRate < minimumRelayFeeRate ? minimumRelayFeeRate : feeRate);
-                        }
+                        thirdPartyFeeRates = askThirdParty ? new ThirdPartyFeeRatesService(new TreeMap<>(blockTargetFeeRates), mempoolRateSizes, minimumRelayFeeRate) : null;
+                        raiseToMinimum(blockTargetFeeRates, minimumRelayFeeRate);
 
                         return new ConnectionEvent(serverVersion, banner, tip.height, tip.getBlockHeader(), blockTargetFeeRates, mempoolRateSizes, minimumRelayFeeRate);
                     } else {
@@ -1122,6 +1132,15 @@ public class ElectrumServer {
             } catch (ServerException e) {
                 log.error("Error closing connection", e);
             }
+        }
+
+        private volatile ThirdPartyFeeRatesService thirdPartyFeeRates;
+
+        /** The fee rates still to be asked of a third party for the connection just made, once; null when there are none to ask */
+        public ThirdPartyFeeRatesService takeThirdPartyFeeRates() {
+            ThirdPartyFeeRatesService service = thirdPartyFeeRates;
+            thirdPartyFeeRates = null;
+            return service;
         }
 
         public boolean isConnecting() {
@@ -1515,6 +1534,36 @@ public class ElectrumServer {
                     ElectrumServer electrumServer = new ElectrumServer();
                     Map<Integer, Double> blockTargetFeeRates = electrumServer.getFeeEstimates(AppServices.TARGET_BLOCKS_RANGE);
                     Set<MempoolRateSize> mempoolRateSizes = electrumServer.getMempoolRateSizes();
+                    return new FeeRatesUpdatedEvent(blockTargetFeeRates, mempoolRateSizes);
+                }
+            };
+        }
+    }
+
+    /** Completes the server's own estimates with the chosen third party's rates. The value is null when it gave none, and the server's stand. */
+    public static class ThirdPartyFeeRatesService extends Service<FeeRatesUpdatedEvent> {
+        private final Map<Integer, Double> serverFeeRates;
+        private final Set<MempoolRateSize> mempoolRateSizes;
+        private final Double minimumRelayFeeRate;
+
+        ThirdPartyFeeRatesService(Map<Integer, Double> serverFeeRates, Set<MempoolRateSize> mempoolRateSizes, Double minimumRelayFeeRate) {
+            this.serverFeeRates = serverFeeRates;
+            this.mempoolRateSizes = mempoolRateSizes;
+            this.minimumRelayFeeRate = minimumRelayFeeRate;
+        }
+
+        @Override
+        protected Task<FeeRatesUpdatedEvent> createTask() {
+            return new Task<>() {
+                protected FeeRatesUpdatedEvent call() {
+                    Map<Integer, Double> thirdPartyFeeRates = getFeeRatesSource().getBlockTargetFeeRates(serverFeeRates);
+                    if(thirdPartyFeeRates.isEmpty()) {
+                        return null;
+                    }
+
+                    Map<Integer, Double> blockTargetFeeRates = new TreeMap<>(serverFeeRates);
+                    blockTargetFeeRates.putAll(thirdPartyFeeRates);
+                    raiseToMinimum(blockTargetFeeRates, minimumRelayFeeRate);
                     return new FeeRatesUpdatedEvent(blockTargetFeeRates, mempoolRateSizes);
                 }
             };

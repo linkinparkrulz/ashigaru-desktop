@@ -111,6 +111,8 @@ public class AppServices {
 
     private ElectrumServer.ConnectionService connectionService;
 
+    private ElectrumServer.ThirdPartyFeeRatesService thirdPartyFeeRatesService;
+
     private UpdateCheckService updateCheckService;
 
     private TorService torService;
@@ -362,7 +364,8 @@ public class AppServices {
             if(connectionService.getValue() != null) {
                 EventManager.get().post(connectionService.getValue());
             }
-
+            //After the connection's own event, whose server estimates would otherwise replace these
+            fetchThirdPartyFeeRates(connectionService.takeThirdPartyFeeRates());
         });
         connectionService.setOnFailed(failEvent -> {
             //Close connection here to create a new transport next time we try
@@ -433,6 +436,27 @@ public class AppServices {
         });
 
         return connectionService;
+    }
+
+    private void fetchThirdPartyFeeRates(ElectrumServer.ThirdPartyFeeRatesService service) {
+        if(service == null) {
+            return;
+        }
+        cancelThirdPartyFeeRates();
+        thirdPartyFeeRatesService = service;
+        service.setOnSucceeded(successEvent -> {
+            if(service.getValue() != null) {
+                EventManager.get().post(service.getValue());
+            }
+        });
+        service.start();
+    }
+
+    private void cancelThirdPartyFeeRates() {
+        if(thirdPartyFeeRatesService != null) {
+            thirdPartyFeeRatesService.cancel();
+            thirdPartyFeeRatesService = null;
+        }
     }
 
     private ExchangeSource.RatesService createRatesService(ExchangeSource exchangeSource, Currency currency) {
@@ -1353,6 +1377,11 @@ public class AppServices {
         Config.get().addRecentServer();
     }
 
+    @Subscribe
+    public void disconnection(DisconnectionEvent event) {
+        cancelThirdPartyFeeRates();
+    }
+
     /**
      * The bundled Tor stopped without being asked to. Nothing else brings it back, and without it
      * Ashigaru cannot connect at all, so it is started again, a few times at most.
@@ -1396,6 +1425,8 @@ public class AppServices {
 
     @Subscribe
     public void feeRateSourceChanged(FeeRatesSourceChangedEvent event) {
+        //A late answer from the source chosen before must not replace the new one's
+        cancelThirdPartyFeeRates();
         //Offline, nothing is fetched: the rates come back with the next connection
         if(Config.get().getMode() == Mode.OFFLINE) {
             return;
