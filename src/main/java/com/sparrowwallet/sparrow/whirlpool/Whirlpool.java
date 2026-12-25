@@ -50,6 +50,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.stream.Collectors;
 
 public class Whirlpool {
@@ -90,6 +91,7 @@ public class Whirlpool {
     private volatile boolean starting;
     private volatile boolean stopping;
     private volatile boolean mixing;
+    private volatile boolean closed;
     private final Object startingLock = new Object();
     private final List<Runnable> afterStarting = new ArrayList<>();
 
@@ -415,6 +417,14 @@ public class Whirlpool {
         whirlpoolWalletService.closeWallet();
         httpClientService.shutdown();
         stompClientService.shutdown();
+    }
+
+    /** The wallet has been closed: this engine must not start again, nor finish a start under way. Shutting it down is up to the caller. */
+    void close() {
+        closed = true;
+        if(startupService != null) {
+            startupService.cancel();
+        }
     }
 
     public StartupService createStartupService() {
@@ -758,10 +768,11 @@ public class Whirlpool {
         if(e.getWhirlpoolWallet() == whirlpoolWalletService.whirlpoolWallet()) {
             setMixing(false);
 
-            Wallet wallet = AppServices.get().getWallet(walletId);
+            //If the same wallet has been opened again since, it has an engine of its own
+            Wallet wallet = closed ? null : AppServices.get().getWallet(walletId);
             if(wallet != null) {
                 Platform.runLater(() -> {
-                    if(AppServices.isConnected()) {
+                    if(!closed && AppServices.isConnected()) {
                         AppServices.getWhirlpoolServices().startWhirlpool(wallet, this, false);
                     }
                 });
@@ -854,6 +865,9 @@ public class Whirlpool {
 
                     try {
                         whirlpool.setStarting(true);
+                        if(whirlpool.closed) {
+                            throw new CancellationException("The wallet has been closed");
+                        }
                         WhirlpoolWallet whirlpoolWallet = whirlpool.getWhirlpoolWallet();
                         if(AppServices.onlineProperty().get()) {
                             whirlpoolWallet.start();
@@ -861,7 +875,14 @@ public class Whirlpool {
 
                         return whirlpoolWallet;
                     } finally {
-                        whirlpool.setStarting(false);
+                        try {
+                            if(whirlpool.closed) {
+                                //Closed while it was starting: whatever did start is stopped here
+                                whirlpool.shutdown();
+                            }
+                        } finally {
+                            whirlpool.setStarting(false);
+                        }
                     }
                 }
             };

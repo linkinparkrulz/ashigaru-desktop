@@ -252,4 +252,99 @@ class WhirlpoolServicesStartedTeardownTest {
         assertEquals(1, mixer.shutdowns.get(), "torn down once, not a second time for the unlink");
         assertEquals(1, mixer.seedClears.get());
     }
+
+    @Test
+    void aWalletReopenedStraightAwayKeepsItsNewEngine() throws Exception {
+        WhirlpoolServices services = new WhirlpoolServices();
+        RecordingEngine old = notStarted("reopened-id");
+        RecordingEngine reopened = notStarted("reopened-id");
+        map(services).put("reopened-id", old);
+
+        AtomicReference<Exception> failure = new AtomicReference<>();
+        JavaFXTestSupport.runAndWait(() -> {
+            services.closeWallet("reopened-id");
+            try {
+                map(services).put("reopened-id", reopened);
+            } catch(Exception e) {
+                failure.set(e);
+            }
+        });
+        JavaFXTestSupport.runAndWait(() -> {});
+
+        assertNull(failure.get());
+        assertEquals(1, old.shutdowns.get());
+        assertSame(reopened, map(services).get("reopened-id"));
+        assertEquals(0, reopened.shutdowns.get(), "only the engine of the wallet that closed is torn down");
+    }
+
+    @Test
+    void anEngineClosedWhileItIsStartingIsShutDownOnceItHasStarted() throws Exception {
+        CountDownLatch startReached = new CountDownLatch(1);
+        CountDownLatch letItStart = new CountDownLatch(1);
+        AtomicBoolean running = new AtomicBoolean();
+        CountDownLatch stoppedAfterStarting = new CountDownLatch(1);
+        Whirlpool engine = new Whirlpool(Network.MAINNET, null) {
+            @Override
+            public com.samourai.whirlpool.client.wallet.WhirlpoolWallet getWhirlpoolWallet() {
+                startReached.countDown();
+                //Like a start that is past the point of being interrupted
+                boolean waiting = true;
+                while(waiting) {
+                    try {
+                        letItStart.await();
+                        waiting = false;
+                    } catch(InterruptedException e) {
+                        //keep going
+                    }
+                }
+                running.set(true);
+                throw new IllegalStateException("no coordinator in a unit test");
+            }
+
+            @Override
+            public void shutdown() {
+                if(running.getAndSet(false)) {
+                    stoppedAfterStarting.countDown();
+                }
+            }
+        };
+        WhirlpoolServices services = new WhirlpoolServices();
+        map(services).put("closed-id", engine);
+        JavaFXTestSupport.runAndWait(() -> engine.createStartupService().start());
+        assertTrue(startReached.await(10, TimeUnit.SECONDS));
+
+        services.closeWallet("closed-id");
+        JavaFXTestSupport.runAndWait(() -> {});
+        letItStart.countDown();
+
+        await(stoppedAfterStarting, "the late start to be stopped");
+        assertFalse(running.get());
+    }
+
+    @Test
+    void aClosedEngineDoesNotStartAgain() throws Exception {
+        AtomicInteger starts = new AtomicInteger();
+        CountDownLatch refused = new CountDownLatch(1);
+        Whirlpool engine = new Whirlpool(Network.MAINNET, null) {
+            @Override
+            public com.samourai.whirlpool.client.wallet.WhirlpoolWallet getWhirlpoolWallet() {
+                starts.incrementAndGet();
+                throw new IllegalStateException("not reached");
+            }
+        };
+        WhirlpoolServices services = new WhirlpoolServices();
+        map(services).put("closed-id", engine);
+        services.closeWallet("closed-id");
+        JavaFXTestSupport.runAndWait(() -> {
+            Whirlpool.StartupService startup = engine.createStartupService();
+            startup.setOnFailed(event -> {
+                startup.cancel();
+                refused.countDown();
+            });
+            startup.start();
+        });
+
+        await(refused, "the start to be refused");
+        assertEquals(0, starts.get());
+    }
 }

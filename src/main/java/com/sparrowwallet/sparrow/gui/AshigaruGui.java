@@ -441,6 +441,9 @@ public class AshigaruGui extends Application {
         // Sync AppServices.walletWindows — without this, getOpenWallets() returns a stale
         // entry for the deleted wallet, breaking all subsequent commands that call it.
         publishOpenWalletsEvent();
+
+        // Mixing stops with the wallet, and its seed leaves memory, whether it was locked, reopened or deleted
+        AppServices.getWhirlpoolServices().closeWallet(walletId);
     }
 
     private static void publishOpenWalletsEvent() {
