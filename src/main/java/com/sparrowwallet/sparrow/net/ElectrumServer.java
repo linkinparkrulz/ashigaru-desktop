@@ -79,6 +79,9 @@ public class ElectrumServer {
 
     private static Server coreElectrumServer;
 
+    /** The most addresses to look past the gap limit in one round (see nextLookAhead) */
+    static final int MAX_LOOK_AHEAD = 1000;
+
     /** A gap limit for this instance's history fetch only, wider than the wallet's own; null to use the wallet's */
     private final Integer scanGapLimit;
 
@@ -251,14 +254,9 @@ public class ElectrumServer {
     }
 
     public Map<WalletNode, Set<BlockTransactionHash>> getHistory(Wallet wallet) throws ServerException {
-        Map<WalletNode, Set<BlockTransactionHash>> receiveTransactionMap = new TreeMap<>();
-        getHistory(wallet, KeyPurpose.RECEIVE, receiveTransactionMap);
-
-        Map<WalletNode, Set<BlockTransactionHash>> changeTransactionMap = new TreeMap<>();
-        getHistory(wallet, KeyPurpose.CHANGE, changeTransactionMap);
-
-        receiveTransactionMap.putAll(changeTransactionMap);
-        return receiveTransactionMap;
+        Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap = new TreeMap<>();
+        getHistory(wallet, List.of(KeyPurpose.RECEIVE, KeyPurpose.CHANGE), nodeTransactionMap);
+        return nodeTransactionMap;
     }
 
     public Map<WalletNode, Set<BlockTransactionHash>> getHistory(Wallet wallet, Collection<WalletNode> nodes) throws ServerException {
@@ -279,10 +277,7 @@ public class ElectrumServer {
 
         //Subscribe and retrieve transaction history from child nodes if necessary to maintain gap limit
         Set<KeyPurpose> keyPurposes = nodes.stream().map(WalletNode::getKeyPurpose).collect(Collectors.toUnmodifiableSet());
-        for(KeyPurpose keyPurpose : keyPurposes) {
-            WalletNode purposeNode = wallet.getNode(keyPurpose);
-            getHistoryToGapLimit(wallet, nodeTransactionMap, purposeNode);
-        }
+        getHistoryToGapLimit(wallet, nodeTransactionMap, keyPurposes.stream().map(wallet::getNode).toList());
 
         log.debug("Fetched nodes history for: " + nodeTransactionMap.keySet());
 
@@ -323,36 +318,61 @@ public class ElectrumServer {
         return nodeTransactionMap;
     }
 
-    public void getHistory(Wallet wallet, KeyPurpose keyPurpose, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap) throws ServerException {
-        WalletNode purposeNode = wallet.getNode(keyPurpose);
+    /** Fetches the history of the receive and change addresses together, so that both are asked about in the same messages */
+    private void getHistory(Wallet wallet, List<KeyPurpose> keyPurposes, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap) throws ServerException {
+        List<WalletNode> purposeNodes = keyPurposes.stream().map(wallet::getNode).toList();
         //Subscribe to all existing address WalletNodes and add them to nodeTransactionMap as keys to empty sets if they have history that needs to be fetched
-        subscribeWalletNodes(wallet, getAddressNodes(wallet, purposeNode), nodeTransactionMap, 0);
+        subscribeWalletNodes(wallet, purposeNodes.stream().flatMap(purposeNode -> getAddressNodes(wallet, purposeNode).stream()).toList(), nodeTransactionMap, 0);
         //All WalletNode keys in nodeTransactionMap need to have their history fetched (nodes without history will not be keys in the map yet)
         getReferences(wallet, nodeTransactionMap.keySet(), nodeTransactionMap, 0);
         //Fetch all referenced transaction to wallet transactions map. We do this now even though it is done again later to get it done before too many script hashes are subscribed
         getReferencedTransactions(wallet, nodeTransactionMap);
         //Increase child nodes if necessary to maintain gap limit, and ensure they are subscribed and history is fetched
-        getHistoryToGapLimit(wallet, nodeTransactionMap, purposeNode);
+        getHistoryToGapLimit(wallet, nodeTransactionMap, purposeNodes);
 
         log.debug("Fetched history for: " + nodeTransactionMap.keySet());
 
         //Set the remaining WalletNode keys in nodeTransactionMap to empty sets to indicate no history (if no script hash history has already been retrieved in a previous call)
-        getAddressNodes(wallet, purposeNode).stream().filter(node -> !nodeTransactionMap.containsKey(node) && ScriptHashHistory.retrieved(getScriptHash(node)) == null).forEach(node -> nodeTransactionMap.put(node, Collections.emptySet()));
+        for(WalletNode purposeNode : purposeNodes) {
+            getAddressNodes(wallet, purposeNode).stream().filter(node -> !nodeTransactionMap.containsKey(node) && ScriptHashHistory.retrieved(getScriptHash(node)) == null).forEach(node -> nodeTransactionMap.put(node, Collections.emptySet()));
+        }
     }
 
-    private void getHistoryToGapLimit(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode purposeNode) throws ServerException {
-        //Because node children are added sequentially in WalletNode.fillToIndex, we can simply look at the number of children to determine the highest filled index
-        int historySize = purposeNode.getChildren().size();
-        //The gap limit size takes the highest used index in the retrieved history and adds the gap limit (plus one to be comparable to the number of children since index is zero based)
-        int gapLimitSize = getGapLimitSize(wallet, nodeTransactionMap, purposeNode);
-        while(historySize < gapLimitSize) {
-            purposeNode.fillToIndex(wallet, gapLimitSize - 1);
-            subscribeWalletNodes(wallet, getAddressNodes(wallet, purposeNode), nodeTransactionMap, historySize);
-            getReferences(wallet, nodeTransactionMap.keySet(), nodeTransactionMap, historySize);
+    private void getHistoryToGapLimit(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, List<WalletNode> purposeNodes) throws ServerException {
+        Map<KeyPurpose, Integer> lookAheads = new HashMap<>();
+        while(true) {
+            Set<WalletNode> addedNodes = new TreeSet<>();
+            for(WalletNode purposeNode : purposeNodes) {
+                //Because node children are added sequentially in WalletNode.fillToIndex, we can simply look at the number of children to determine the highest filled index
+                int historySize = purposeNode.getChildren().size();
+                //The gap limit size takes the highest used index in the retrieved history and adds the gap limit (plus one to be comparable to the number of children since index is zero based)
+                int gapLimitSize = getGapLimitSize(wallet, nodeTransactionMap, purposeNode);
+                if(historySize < gapLimitSize) {
+                    int lookAhead = lookAheads.getOrDefault(purposeNode.getKeyPurpose(), 0);
+                    purposeNode.fillToIndex(wallet, gapLimitSize + lookAhead - 1);
+                    getAddressNodes(wallet, purposeNode).stream().filter(node -> node.getIndex() >= historySize).forEach(addedNodes::add);
+                    lookAheads.put(purposeNode.getKeyPurpose(), electrumServerRpc instanceof BatchedElectrumServerRpc ? nextLookAhead(lookAhead, wallet.getGapLimit()) : 0);
+                }
+            }
+
+            if(addedNodes.isEmpty()) {
+                return;
+            }
+
+            subscribeWalletNodes(wallet, addedNodes, nodeTransactionMap, 0);
+            getReferences(wallet, nodeTransactionMap.keySet().stream().filter(addedNodes::contains).toList(), nodeTransactionMap, 0);
             getReferencedTransactions(wallet, nodeTransactionMap);
-            historySize = purposeNode.getChildren().size();
-            gapLimitSize = getGapLimitSize(wallet, nodeTransactionMap, purposeNode);
         }
+    }
+
+    /**
+     * How far past the gap limit to look in the next round, while each round keeps finding used addresses: a gap limit further, then twice as far each time.
+     * A round costs several answers from the server however few addresses it asks about, so a restored wallet with a long history would otherwise spend its
+     * first sync waiting, 20 addresses at a time. The first round never looks further, so receiving on the last address does not. Only for servers that take
+     * many requests in one message: for the others, every address is a message of its own.
+     */
+    static int nextLookAhead(int lookAhead, int gapLimit) {
+        return Math.min(Math.max(lookAhead * 2, gapLimit), MAX_LOOK_AHEAD);
     }
 
     private Set<WalletNode> getAddressNodes(Wallet wallet, WalletNode purposeNode) {
