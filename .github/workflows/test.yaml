@@ -47,19 +47,20 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
+            ~/.gradle/caches/*/generated-gradle-jars
             !~/.gradle/caches/modules-2/*.lock
             !~/.gradle/caches/modules-2/gc.properties
-          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
-          restore-keys: gradle-${{ runner.os }}-${{ runner.arch }}-
+          key: gradle-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', '**/*.gradle', 'gradle.properties', 'gradle/verification-metadata.xml', 'buildSrc/**') }}
+          restore-keys: |
+            gradle-test-${{ runner.os }}-${{ runner.arch }}-
+            gradle-${{ runner.os }}-${{ runner.arch }}-
 
       # WhirlpoolServicesTest starts the JavaFX platform, which needs a display
-      - name: Install virtual display
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+      # The runner image has it already; installed only if a later image does not
+      - name: Require a virtual display
+        run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
 
-      - name: Build and test
-        run: xvfb-run --auto-servernum ./gradlew test
-
-      # The JavaFX jars of the other release platforms (Windows, macOS x64/arm64, Linux arm64) checked against the verification metadata from
-      # here, in seconds; dependency-verification.yaml also resolves on real Windows and macOS runners when the build files change
-      - name: Verify every platform's dependencies
-        run: ./gradlew resolveAllPlatformArtifacts
+      # resolveAllPlatformArtifacts: the JavaFX jars of the other release platforms (Windows, macOS x64/arm64, Linux arm64) checked against the
+      # verification metadata from here; dependency-verification.yaml also resolves on real Windows and macOS runners when the build files change
+      - name: Build, test and verify every platform's dependencies
+        run: xvfb-run --auto-servernum ./gradlew test resolveAllPlatformArtifacts
