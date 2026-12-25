@@ -187,14 +187,14 @@ mkdir -p "$(dirname "$notes")"
     echo "- **New major version.** The swap protocol has probably changed: check \`SwapEngine.Quote\` (which makers are compatible), the timelocks and the approval timeout before anything else."
   fi
   if [ "$patches" = ok ] && [ "$lock" = ok ]; then
-    echo "- Builds: \`Swap engine check\` (Rust tests, Clippy, audit) and \`Swap build\` (the engine on four platforms and Ashigaru packages with it) were started on this branch."
+    echo "- Builds: \`Swap build\` was started on this branch: the engine on every platform, with the Rust tests, Clippy and audit of \`Swap engine check\` in its Linux job, and Ashigaru packages with it."
   else
     echo "- Builds: not started, since the engine cannot be fetched and locked as it is. Fix the above on this branch; the builds then run on the pull request."
   fi
   echo
   echo "## Before merging"
   echo
-  echo "- [ ] \`Swap engine check\` passes. A failure to compile \`ashigaru-swap\` means an upstream API changed: fix the shim on this branch."
+  echo "- [ ] \`Swap build\`'s engine jobs pass. A failure to compile \`ashigaru-swap\` means an upstream API changed: fix the shim on this branch."
   echo "- [ ] Read the changes for the taker: \`git diff ${current_rev:0:10} ${rev:0:10} -- swap swap-machine swap-core swap-p2p swap-env bitcoin-wallet\` in eigenwallet/core. Timelocks (\`swap-env/src/env.rs\`), the approval timeout and the protocol version must match \`SwapTimelock\`, \`WalletSwapHost\` and \`SwapEngine.Quote\`."
   echo "- [ ] Add an \"Update\" section to \`docs/EngineUpgrade5x.md\` and a line to \`RELEASE_NOTES.md\`."
   echo "- [ ] A real swap with a packaged build from \`Swap build\`."
