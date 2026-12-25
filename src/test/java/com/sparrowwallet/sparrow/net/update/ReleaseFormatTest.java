@@ -368,6 +368,12 @@ class ReleaseFormatTest {
     }
 
     @Test
+    void moneroIsCompiledOnAllTheRunnersCores() throws IOException {
+        assertTrue(text("swap-engine/patches/0011-monero-build-jobs.patch").contains("std::env::var(\"MONERO_BUILD_JOBS\")"));
+        assertTrue(text(".github/scripts/swap-engine-build-env.sh").contains("echo \"MONERO_BUILD_JOBS=$jobs\" >> \"$GITHUB_ENV\""));
+    }
+
+    @Test
     void theEngineIsBuiltWithExactlyRust1920() throws IOException {
         String engine = text(".github/workflows/swap-engine.yaml");
         assertTrue(engine.contains("rustup toolchain install 1.92.0 "));
