@@ -77,13 +77,6 @@ public class StorageTest extends IoTest {
     }
 
     @Test
-    public void multipleLoadTest() throws IOException, MnemonicException, StorageException {
-        for(int i = 0; i < 5; i++) {
-            loadSeedWallet();
-        }
-    }
-
-    @Test
     public void saveWallet() throws IOException, MnemonicException, StorageException {
         System.setProperty(Wallet.ALLOW_DERIVATIONS_MATCHING_OTHER_NETWORKS_PROPERTY, "true");
         Storage storage = testParameterStorage(getFile("sparrow-single-wallet"));

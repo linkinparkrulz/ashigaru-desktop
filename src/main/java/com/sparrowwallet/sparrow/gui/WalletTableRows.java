@@ -20,8 +20,7 @@ import java.util.*;
  * Builds the rows of the account view's UTXO and transaction tables from a wallet's entries, off the table itself. The
  * controller then adds them to its table in one go (after the same clear() as before) instead of firing one list change
  * per row. clear() then addAll() leaves the table's scroll position, selection and focus exactly as clear() then one
- * add() per row did; setAll() would not (it keeps the selected index across the refresh), so it is not used. See
- * TableRefreshEquivalenceTest.
+ * add() per row did; setAll() would not (it keeps the selected index across the refresh), so it is not used.
  */
 final class WalletTableRows {
     private WalletTableRows() {}

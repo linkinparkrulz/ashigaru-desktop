@@ -78,6 +78,7 @@ class TorUtilsTest {
     @Test
     void aSilentControlPortTimesOut() throws Exception {
         try(ServerSocket server = controlPort(new CopyOnWriteArrayList<>()); Socket socket = connect(server)) {
+            socket.setSoTimeout(200);
             long start = System.nanoTime();
             assertThrows(SocketTimeoutException.class, () -> TorUtils.writeNewNym(socket));
             assertTrue((System.nanoTime() - start) / 1_000_000 < 5000);

@@ -27,7 +27,7 @@ class WhirlpoolViewListenerTest {
             stage.get().show();
             view.set(new WeakReference<>(whirlpoolView));
         });
-        pulses();
+        JavaFXTestSupport.awaitPulses(3);
         JavaFXTestSupport.runAndWait(() -> {
             //Out of the shown scene, into another one, and out of that too; the first scene and its window stay
             WhirlpoolView whirlpoolView = view.get().get();
@@ -36,7 +36,7 @@ class WhirlpoolViewListenerTest {
             new Scene(second);
             second.getChildren().clear();
         });
-        pulses();
+        JavaFXTestSupport.awaitPulses(3);
 
         try {
             for(int i = 0; i < 50 && view.get().get() != null; i++) {
@@ -46,23 +46,6 @@ class WhirlpoolViewListenerTest {
             assertNull(view.get().get(), "the first scene is still showing and must not keep the view");
         } finally {
             JavaFXTestSupport.runAndWait(() -> stage.get().close());
-        }
-    }
-
-    private static void pulses() throws Exception {
-        for(int i = 0; i < 3; i++) {
-            java.util.concurrent.CountDownLatch pulse = new java.util.concurrent.CountDownLatch(1);
-            JavaFXTestSupport.runAndWait(() -> {
-                javafx.animation.AnimationTimer timer = new javafx.animation.AnimationTimer() {
-                    @Override
-                    public void handle(long now) {
-                        stop();
-                        pulse.countDown();
-                    }
-                };
-                timer.start();
-            });
-            assertTrue(pulse.await(5, java.util.concurrent.TimeUnit.SECONDS));
         }
     }
 
