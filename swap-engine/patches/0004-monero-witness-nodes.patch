@@ -150,7 +150,7 @@ index a093278..bd71a55 100644
 +    }
  }
 diff --git a/swap/src/protocol/bob/swap.rs b/swap/src/protocol/bob/swap.rs
-index d7f0b2a..a2d52e7 100644
+index c0abab0..f6c4cb6 100644
 --- a/swap/src/protocol/bob/swap.rs
 +++ b/swap/src/protocol/bob/swap.rs
 @@ -174,6 +174,7 @@ pub async fn run_swap_until(
@@ -169,26 +169,28 @@ index d7f0b2a..a2d52e7 100644
  ) -> Result<BobState> {
      if let Some(substate) = state.substate() {
          tracing::debug!(%state, %substate, "Advancing state");
-@@ -713,6 +715,18 @@ async fn advance_state(
+@@ -704,11 +706,15 @@ async fn advance_state(
+                 bitcoin_wallet.subscribe_to(Box::new(state.tx_lock.clone()))
+             );
+ 
+-            let xmr_lock_transaction_verification =
+-                state.clone().infallible_verify_xmr_lock_transaction(
+-                    monero_wallet.clone(),
+-                    lock_transfer_proof.tx_hash(),
+-                );
++            // Ashigaru: the main node's word is not enough; every witness node must agree. The witnesses are part of the raced future, not of
++            // the branch it completes: the cancel timelock is no longer watched while a branch runs, and a witness may never answer.
++            let xmr_lock_txid = lock_transfer_proof.tx_hash();
++            let xmr_lock_transaction_verification = agreed_by_witnesses(
++                state
++                    .clone()
++                    .infallible_verify_xmr_lock_transaction(monero_wallet.clone(), xmr_lock_txid.clone()),
++                witnesses_verify_xmr_lock(&state, &monero_witnesses, &xmr_lock_txid),
++            );
+ 
              select! {
                  // Wait until we have verified the Monero lock transaction candidate
-                 validity = xmr_lock_transaction_verification => {
-+                    // Ashigaru: the main node's word is not enough; every witness node must agree
-+                    let validity = match validity {
-+                        XmrLockTransactionValidity::Valid { .. } => {
-+                            if witnesses_verify_xmr_lock(&state, &monero_witnesses, &lock_transfer_proof.tx_hash()).await {
-+                                validity
-+                            } else {
-+                                XmrLockTransactionValidity::Invalid
-+                            }
-+                        }
-+                        invalid => invalid,
-+                    };
-+
-                     if let XmrLockTransactionValidity::Valid { hermes_amount } = validity {
-                         tracing::info!(txid = %lock_transfer_proof.tx_hash(), "Monero lock transaction is valid");
- 
-@@ -800,8 +814,17 @@ async fn advance_state(
+@@ -800,8 +806,17 @@ async fn advance_state(
              );
  
              select! {
@@ -208,10 +210,27 @@ index d7f0b2a..a2d52e7 100644
                      BobState::XmrLocked(
                          state.xmr_locked(monero_wallet_restore_blockheight, lock_transfer_proof.clone(), hermes_amount)
                      )
-@@ -2152,3 +2175,72 @@ async fn advance_hermes(
+@@ -2152,3 +2167,117 @@ async fn advance_hermes(
      .await
      .expect("we never stop retrying to advance the Hermes channel")
  }
++
++/// Ashigaru: the main node's answer about the lock transaction, once the witnesses agree with it. They are only asked about a valid one.
++async fn agreed_by_witnesses(
++    main_node: impl Future<Output = XmrLockTransactionValidity>,
++    witnesses: impl Future<Output = bool>,
++) -> XmrLockTransactionValidity {
++    match main_node.await {
++        XmrLockTransactionValidity::Invalid => XmrLockTransactionValidity::Invalid,
++        valid => {
++            if witnesses.await {
++                valid
++            } else {
++                XmrLockTransactionValidity::Invalid
++            }
++        }
++    }
++}
 +
 +/// Ashigaru: asks every witness node whether the lock transaction pays the shared address the
 +/// agreed amount. A witness that cannot be reached is asked again until it answers, so an outage
@@ -279,5 +298,33 @@ index d7f0b2a..a2d52e7 100644
 +        )
 +        .await
 +        .expect("we never stop retrying to confirm with a witness");
++    }
++}
++
++#[cfg(test)]
++mod witness_tests {
++    use super::*;
++    use std::future::{pending, ready};
++
++    const VALID: XmrLockTransactionValidity = XmrLockTransactionValidity::Valid { hermes_amount: None };
++
++    #[tokio::test]
++    async fn every_witness_must_agree_with_the_main_node() {
++        assert!(matches!(agreed_by_witnesses(ready(VALID), ready(true)).await, XmrLockTransactionValidity::Valid { .. }));
++        assert!(matches!(agreed_by_witnesses(ready(VALID), ready(false)).await, XmrLockTransactionValidity::Invalid));
++        // Nothing to ask them about, so a silent witness does not hold up an invalid answer
++        assert!(matches!(
++            agreed_by_witnesses(ready(XmrLockTransactionValidity::Invalid), pending()).await,
++            XmrLockTransactionValidity::Invalid
++        ));
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_witness_that_never_answers_leaves_the_cancel_timelock_watched() {
++        let refunded = select! {
++            _ = agreed_by_witnesses(ready(VALID), pending()) => false,
++            _ = tokio::time::sleep(Duration::from_secs(5 * 60 * 60)) => true,
++        };
++        assert!(refunded);
 +    }
 +}
