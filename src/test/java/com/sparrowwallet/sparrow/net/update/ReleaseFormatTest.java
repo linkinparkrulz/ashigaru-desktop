@@ -361,10 +361,16 @@ class ReleaseFormatTest {
                     found++;
                     assertTrue(step.contains("java-version: " + TEMURIN), file + ": " + step);
                     assertTrue(step.contains("check-latest: false") && !step.contains("check-latest: true"), file + ": " + step);
+                    //The checked file of fetch-jdk.sh, not a download through api.adoptium.net, which stopped every build while it was offline
+                    assertTrue(step.contains("distribution: jdkfile") && step.contains("jdk-file: ${{ steps.jdk.outputs.file }}"), file + ": " + step);
+                    assertTrue(workflow.contains("run: bash .github/scripts/fetch-jdk.sh"), file.toString());
                 }
             }
         }
         assertEquals(4, found, "package-platforms (release, package, swap-package), test, security and dependency-verification");
+        String fetch = text(".github/scripts/fetch-jdk.sh");
+        assertTrue(fetch.contains("release='jdk-21.0.13.1+2'") && fetch.contains("[[ \"$found\" != \"$sha256\" ]]"), fetch);
+        assertEquals(5, fetch.split("sha256=[0-9a-f]{64} ;;", -1).length - 1, "a pinned checksum for every release platform");
     }
 
     @Test
@@ -384,6 +390,19 @@ class ReleaseFormatTest {
     }
 
     @Test
+    void theEngineTestsAndBuildShareOneProfileSoNothingIsCompiledTwice() throws IOException {
+        String env = text(".github/scripts/swap-engine-build-env.sh");
+        String engine = text(".github/workflows/swap-engine.yaml");
+        for(String setting : new String[] {"CARGO_PROFILE_RELEASE_STRIP=symbols", "CARGO_PROFILE_RELEASE_LTO=thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1"}) {
+            assertTrue(env.contains("echo \"" + setting + "\" >> \"$GITHUB_ENV\""), setting);
+        }
+        //Set on one step only, cargo compiles every crate and Monero again for it
+        assertFalse(engine.contains("CARGO_PROFILE_"), "the profile belongs in swap-engine-build-env.sh");
+        assertTrue(step(engine, "Test ashigaru-swap").contains("cargo test -p ashigaru-swap --target ${{ matrix.target }} --release"));
+        assertTrue(step(engine, "Test ashigaru-swap").contains("cargo test -p simple-request --target ${{ matrix.target }} --release"));
+    }
+
+    @Test
     void theReleaseRunsTheseChecks() throws IOException {
         String check = step(text(PACKAGING), "Check the release workflows");
         assertTrue(check.contains("./gradlew :test --tests 'com.sparrowwallet.sparrow.net.update.ReleaseFormatTest'"));
@@ -395,7 +414,8 @@ class ReleaseFormatTest {
         String pr = text(".github/workflows/swap-engine-pr.yaml");
         assertTrue(pr.contains("pull_request:\n    paths:\n      - 'swap-engine/**'"));
         assertTrue(pr.contains("rustup toolchain install 1.92.0 ") && pr.contains("grep -q '^rustc 1\\.92\\.0 '"));
-        assertTrue(pr.contains("cargo test -p ashigaru-swap -p simple-request --target \"$TARGET\" --release --locked"));
+        assertTrue(pr.contains("cargo test -p ashigaru-swap --target \"$TARGET\" --release --locked"));
+        assertTrue(pr.contains("cargo test -p simple-request --target \"$TARGET\" --release --locked"));
         assertTrue(pr.contains("cargo clippy -p ashigaru-swap --no-deps --all-targets --target \"$TARGET\" --release --locked -- -D warnings"));
         assertTrue(pr.contains("run: bash .github/scripts/swap-engine-build-env.sh \"$TARGET\""));
         assertTrue(pr.contains("swap-engine-audit.sh") && pr.contains("if: ${{ steps.audit.outcome == 'failure' }}"));
