@@ -49,11 +49,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Not setup-java's own Temurin download, which needs api.adoptium.net to be up
+      - name: Download Temurin 21.0.13.1+2
+        id: jdk
+        shell: bash
+        run: bash .github/scripts/fetch-jdk.sh
+
       - name: Set up JDK 21 (Temurin 21.0.13.1+2)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: temurin
-          # Exactly Temurin 21.0.13.1+2 (Adoptium's semver for it), not whatever is newest: the next step still stops the build below 21.0.13.1
+          distribution: jdkfile
+          jdk-file: ${{ steps.jdk.outputs.file }}
+          # The version of the file above; the next step checks what it really is
           java-version: '21.0.13+100000002.0.LTS'
           check-latest: false
 
