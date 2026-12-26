@@ -20,6 +20,10 @@ the filterjar plugin in `build.gradle` keeps only the build platform's Tor binar
 ./gradlew jpackage     # platform installer (see §11 of ARCHITECTURE.md; on Linux this is a local .deb, while releases ship an AppImage)
 ```
 
+If Maven Central refuses the machine (HTTP 429 or 404, common in cloud containers), add
+`-I gradle/central-mirror.init.gradle` to any of these: it downloads from Google's mirror of Maven Central
+instead, checked against the same `gradle/verification-metadata.xml`.
+
 The application plugin runs main class `com.sparrowwallet.sparrow.AshigaruTerminal` in module
 `com.sparrowwallet.sparrow` with a long list of `--add-opens` JVM args (`build.gradle`,
 `application` block) — always launch via Gradle or the packaged binary, never `java -jar`.
