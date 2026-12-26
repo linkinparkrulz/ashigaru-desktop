@@ -317,7 +317,15 @@ class ReleaseFormatTest {
         String engine = text(".github/workflows/swap-engine.yaml");
         String step = engine.substring(engine.indexOf("- name: Cache the Monero build"));
         step = step.substring(0, step.indexOf("restore-keys:"));
-        assertTrue(step.contains("target/debug/monero-depends") && step.contains("release/build/monero-sys-*"), step);
+        assertTrue(step.contains("target/debug/monero-depends") && step.contains("swap-engine/build/ccache"), step);
+        //monero-sys's build folder is compiled again whatever is restored, since a checkout gives every source a new time; ccache goes by content
+        assertFalse(step.contains("monero-sys-*"), step);
+        String ccache = text(".github/scripts/swap-engine-ccache.sh");
+        assertTrue(ccache.contains("CCACHE_DIR=$GITHUB_WORKSPACE/swap-engine/build/ccache") && ccache.contains("CCACHE_COMPILERCHECK=content"));
+        //The one binary it downloads is checked
+        assertTrue(ccache.matches("(?s).*sha256=[0-9a-f]{64}\\n.*") && ccache.contains("shasum -a 256 -c -"));
+        //Not in a release, whose engine is compiled from nothing
+        assertTrue(step(engine, "Keep compiled C++ between runs (ccache)").contains("if: ${{ !inputs.require_lock }}"));
         assertFalse(step.contains("~/.cargo/registry") || step.matches("(?s).*eigenwallet/target\\s*\\n.*"), "not the whole target folder or the registry: " + step);
     }
 
@@ -361,10 +369,16 @@ class ReleaseFormatTest {
                     found++;
                     assertTrue(step.contains("java-version: " + TEMURIN), file + ": " + step);
                     assertTrue(step.contains("check-latest: false") && !step.contains("check-latest: true"), file + ": " + step);
+                    //The checked file of fetch-jdk.sh, not a download through api.adoptium.net, which stopped every build while it was offline
+                    assertTrue(step.contains("distribution: jdkfile") && step.contains("jdk-file: ${{ steps.jdk.outputs.file }}"), file + ": " + step);
+                    assertTrue(workflow.contains("run: bash .github/scripts/fetch-jdk.sh"), file.toString());
                 }
             }
         }
         assertEquals(4, found, "package-platforms (release, package, swap-package), test, security and dependency-verification");
+        String fetch = text(".github/scripts/fetch-jdk.sh");
+        assertTrue(fetch.contains("release='jdk-21.0.13.1+2'") && fetch.contains("[[ \"$found\" != \"$sha256\" ]]"), fetch);
+        assertEquals(5, fetch.split("sha256=[0-9a-f]{64} ;;", -1).length - 1, "a pinned checksum for every release platform");
     }
 
     @Test
