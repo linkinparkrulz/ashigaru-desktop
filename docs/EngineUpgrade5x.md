@@ -281,7 +281,7 @@ eigenwallet/core has a release newer than `EIGENWALLET_REV` it runs `.github/scr
 
 The workflow then pushes `engine/eigenwallet-<version>`, opens a pull request against the default branch with upstream's
 changelog, the results and a review checklist (an issue instead, if Actions may not open pull requests), and, when the
-patches and the lock are fine, starts `Swap engine check` and `Swap build` on the branch. A release that already has a
+patches and the lock are fine, starts `Swap build` on the branch (its Linux job runs all of `Swap engine check`). A release that already has a
 branch is not proposed again.
 
 It does not merge, tag or release. What it cannot do is listed in the pull request: rebase a patch, adapt the shim to an
