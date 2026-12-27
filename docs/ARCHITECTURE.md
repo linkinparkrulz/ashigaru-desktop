@@ -82,7 +82,8 @@ bridge classes (see [§8.7](#87-the-sparrowdarkjar-bridge)).
 - `init()` — installs the uncaught exception handler, calls `AppServices.initialize(this)`,
   registers with the `EventManager`.
 - `start()` — loads `ashigaru-main.fxml`, builds the main scene, shows a splash
-  (`SparrowWalletPreloader`), and reveals the main window once connected.
+  (`SparrowWalletPreloader`), and reveals the main window once Tor is up (`StartupGate`), while the
+  server is still connecting.
 
 `AppServices` is the application-level service locator: it owns the `ConnectionService`
 (Electrum polling), rate/fee services, the shared `HttpClientService`, Tor state, and
