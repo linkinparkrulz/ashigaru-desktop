@@ -25,6 +25,11 @@ public enum FeeRatesSource {
             String url = "http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1/fees/recommended";
             return getThreeTierFeeRates(this, defaultblockTargetFeeRates, url);
         }
+
+        @Override
+        public boolean isThirdParty() {
+            return true;
+        }
     },
     MINIMUM("Minimum (1 sat/vB)") {
         @Override
@@ -50,6 +55,11 @@ public enum FeeRatesSource {
     }
 
     public abstract Map<Integer, Double> getBlockTargetFeeRates(Map<Integer, Double> defaultblockTargetFeeRates);
+
+    /** Whether the rates are asked of another service than the connected server, which may be slow or never answer */
+    public boolean isThirdParty() {
+        return false;
+    }
 
     public String getName() {
         return name;
