@@ -432,6 +432,15 @@ public class AppServices {
             EventManager.get().post(new ConnectionFailedEvent(failEvent.getSource().getException()));
         });
 
+        //Otherwise only the next ping notices, up to a minute later, and it takes another minute to connect again
+        connectionService.setOnConnectionLost(lasted -> {
+            log.info("Connection to server lost, reconnecting");
+            connectionService.cancel();
+            connectionService.reset();
+            connectionService.setDelay(reconnectDelay(lasted));
+            connectionService.start();
+        });
+
         return connectionService;
     }
 
@@ -449,6 +458,11 @@ public class AppServices {
         });
 
         return ratesService;
+    }
+
+    /** How long to wait before replacing a connection that lasted this long: none, unless the server keeps dropping them as soon as they are made */
+    static Duration reconnectDelay(java.time.Duration lasted) {
+        return Duration.millis(Math.max(0, SERVER_RETRY_PERIOD_SECS * 1000L - lasted.toMillis()));
     }
 
     private UpdateCheckService createUpdateCheckService() {
