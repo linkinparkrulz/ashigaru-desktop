@@ -1,0 +1,30 @@
+// Resolves Maven Central through Google's public mirror of it, for machines Central turns away. Central limits requests by address, so a cloud
+// container that shares its address with others gets HTTP 429 or 404 and Gradle cannot start.
+//
+//     ./gradlew -I gradle/central-mirror.init.gradle test
+//
+// Nothing uses this by itself: not CI, not releases. Every file is still checked against gradle/verification-metadata.xml.
+
+def mirror = new URI('https://maven-central.storage-download.googleapis.com/maven2/')
+def redirect = { repositories ->
+    repositories.withType(MavenArtifactRepository).configureEach { repository ->
+        if(repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+            repository.url = mirror
+        }
+    }
+}
+
+beforeSettings { settings ->
+    // The plugin portal forwards plugins it does not host to Maven Central, so the mirror has to be asked for those first
+    settings.pluginManagement.repositories {
+        maven { url = mirror }
+        gradlePluginPortal()
+    }
+    redirect(settings.pluginManagement.repositories)
+    redirect(settings.buildscript.repositories)
+}
+
+allprojects {
+    redirect(buildscript.repositories)
+    redirect(repositories)
+}
