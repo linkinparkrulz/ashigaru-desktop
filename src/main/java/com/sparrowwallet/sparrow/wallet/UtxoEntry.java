@@ -6,6 +6,7 @@ import com.samourai.whirlpool.client.wallet.beans.MixProgress;
 import com.samourai.whirlpool.protocol.beans.Utxo;
 import com.sparrowwallet.drongo.KeyPurpose;
 import com.sparrowwallet.drongo.address.Address;
+import com.sparrowwallet.drongo.protocol.HashIndex;
 import com.sparrowwallet.drongo.wallet.*;
 import com.sparrowwallet.sparrow.AppServices;
 import com.sparrowwallet.sparrow.whirlpool.Whirlpool;
@@ -13,6 +14,9 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+
+import java.util.Set;
+import java.util.function.Supplier;
 
 public class UtxoEntry extends HashIndexEntry {
     private final WalletNode node;
@@ -171,6 +175,10 @@ public class UtxoEntry extends HashIndexEntry {
         }
 
         public UtxoMixData getUtxoMixData() {
+            return getUtxoMixData(() -> Whirlpool.getReceiveOutpoints(getUtxoEntry().getWallet()));
+        }
+
+        private UtxoMixData getUtxoMixData(Supplier<Set<HashIndex>> receiveOutpoints) {
             Wallet wallet = getUtxoEntry().getWallet().isMasterWallet() ? getUtxoEntry().getWallet() : getUtxoEntry().getWallet().getMasterWallet();
             if(wallet.getUtxoMixData(getHashIndex()) != null) {
                 return wallet.getUtxoMixData(getHashIndex());
@@ -179,7 +187,7 @@ public class UtxoEntry extends HashIndexEntry {
             //Mix data not available - recount (and store if WhirlpoolWallet is running)
             Whirlpool whirlpool = AppServices.getWhirlpoolServices().getWhirlpool(wallet);
             if(whirlpool != null && getUtxoEntry().getWallet().getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX && node.getKeyPurpose() == KeyPurpose.RECEIVE) {
-                int mixesDone = whirlpool.recountMixesDone(getUtxoEntry().getWallet(), getHashIndex());
+                int mixesDone = Whirlpool.recountMixesDone(getUtxoEntry().getWallet(), getHashIndex(), receiveOutpoints.get());
                 whirlpool.setMixesDone(getHashIndex(), mixesDone);
                 return new UtxoMixData(mixesDone, null);
             }
@@ -189,6 +197,11 @@ public class UtxoEntry extends HashIndexEntry {
 
         public int getMixesDone() {
             return getUtxoMixData().getMixesDone();
+        }
+
+        //For callers asking about many coins of one wallet, so its receive outpoints can be built once rather than once per coin
+        public int getMixesDone(Supplier<Set<HashIndex>> receiveOutpoints) {
+            return getUtxoMixData(receiveOutpoints).getMixesDone();
         }
 
         public MixProgress getMixProgress() {

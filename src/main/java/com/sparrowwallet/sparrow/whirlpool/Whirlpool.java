@@ -334,14 +334,14 @@ public class Whirlpool {
     }
 
     /** The outpoints of every receive TXO of the wallet, for constant time lookups while walking back through the mixes */
-    static Set<HashIndex> getReceiveOutpoints(Wallet postmixWallet) {
+    public static Set<HashIndex> getReceiveOutpoints(Wallet postmixWallet) {
         return postmixWallet.getWalletTxos().entrySet().stream()
                 .filter(entry -> entry.getValue().getKeyPurpose() == KeyPurpose.RECEIVE)
                 .map(entry -> new HashIndex(entry.getKey().getHash(), entry.getKey().getIndex()))
                 .collect(Collectors.toSet());
     }
 
-    static int recountMixesDone(Wallet postmixWallet, BlockTransactionHashIndex postmixUtxo, Set<HashIndex> receiveOutpoints) {
+    public static int recountMixesDone(Wallet postmixWallet, BlockTransactionHashIndex postmixUtxo, Set<HashIndex> receiveOutpoints) {
         int mixesDone = 0;
         Map<Sha256Hash, BlockTransaction> transactions = postmixWallet.getTransactions();
         BlockTransaction blkTx = transactions.get(postmixUtxo.getHash());

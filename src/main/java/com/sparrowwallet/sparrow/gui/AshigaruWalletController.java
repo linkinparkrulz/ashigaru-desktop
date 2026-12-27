@@ -1,12 +1,14 @@
 package com.sparrowwallet.sparrow.gui;
 
 import com.sparrowwallet.drongo.wallet.MixConfig;
+import com.google.common.base.Suppliers;
 import com.google.common.eventbus.Subscribe;
 import com.samourai.whirlpool.client.mix.listener.MixFailReason;
 import com.samourai.whirlpool.client.mix.listener.MixStep;
 import com.samourai.whirlpool.client.wallet.beans.MixProgress;
 import com.samourai.whirlpool.client.whirlpool.beans.Pool;
 import com.sparrowwallet.drongo.bip47.PaymentCode;
+import com.sparrowwallet.drongo.protocol.HashIndex;
 import com.sparrowwallet.drongo.protocol.Sha256Hash;
 import com.sparrowwallet.drongo.wallet.*;
 import com.sparrowwallet.sparrow.AppServices;
@@ -38,6 +40,8 @@ import org.slf4j.LoggerFactory;
 
 import java.net.URL;
 import java.util.*;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public class AshigaruWalletController implements Initializable {
@@ -666,26 +670,35 @@ public class AshigaruWalletController implements Initializable {
         updateActionButtons();
     }
 
-    /** Gathers every Premix and Postmix coin of the open wallet with its mix count for the rings. */
-    private void refreshWhirlpoolView() {
-        if (currentWalletForm == null) return;
+    /** The Premix and Postmix coins to draw. The outpoints are passed in as a function so a test can count how often they are built */
+    static List<WhirlpoolView.Coin> whirlpoolCoins(List<WalletForm> nestedForms, Function<Wallet, Set<HashIndex>> getReceiveOutpoints) {
         List<WhirlpoolView.Coin> coins = new ArrayList<>();
-        for (WalletForm nested : currentWalletForm.getNestedWalletForms()) {
+        for (WalletForm nested : nestedForms) {
             StandardAccount type = nested.getWallet().getStandardAccountType();
             if (type != StandardAccount.WHIRLPOOL_PREMIX && type != StandardAccount.WHIRLPOOL_POSTMIX) continue;
             WalletUtxosEntry entry = nested.getWalletUtxosEntry();
             if (entry.getChildren() == null) continue;
+            //Coins with no saved mix count are recounted, all from one set of outpoints. The set is only kept for this redraw, as an
+            //older one could miss new coins and show a wrong count
+            Supplier<Set<HashIndex>> receiveOutpoints = Suppliers.memoize(() -> getReceiveOutpoints.apply(nested.getWallet()));
             for (Entry child : entry.getChildren()) {
                 if (!(child instanceof UtxoEntry utxo)) continue;
                 //Only coins that can be registered for a mix orbit: Premix outputs and mixed Postmix
                 //coins. Change left in Postmix after a spend is not one of them.
                 if (type == StandardAccount.WHIRLPOOL_POSTMIX && !WalletPrivacy.isMixedCoin(nested.getWallet(), utxo.getNode())) continue;
                 UtxoEntry.MixStatus status = utxo.getMixStatus();
-                int mixes = status == null || type == StandardAccount.WHIRLPOOL_PREMIX ? 0 : status.getMixesDone();
+                int mixes = status == null || type == StandardAccount.WHIRLPOOL_PREMIX ? 0 : status.getMixesDone(receiveOutpoints);
                 boolean active = status != null && status.getMixProgress() != null;
                 coins.add(new WhirlpoolView.Coin(mixes, active));
             }
         }
+        return coins;
+    }
+
+    /** Draws every Premix and Postmix coin of the open wallet with its mix count on the rings. */
+    private void refreshWhirlpoolView() {
+        if (currentWalletForm == null) return;
+        List<WhirlpoolView.Coin> coins = whirlpoolCoins(currentWalletForm.getNestedWalletForms(), Whirlpool::getReceiveOutpoints);
         int minMixes = Whirlpool.DEFAULT_MIXTO_MIN_MIXES;
         MixConfig mixConfig = currentWalletForm.getWallet().getMixConfig();
         if (mixConfig != null && mixConfig.getMinMixes() != null) {
