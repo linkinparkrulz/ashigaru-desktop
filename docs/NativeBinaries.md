@@ -59,7 +59,7 @@ workflows bundle the result into the app. A build without it has no Swaps featur
 | Input | What it is |
 |---|---|
 | `swap-engine/EIGENWALLET_REV` | The one eigenwallet/core commit the engine is built from |
-| `swap-engine/patches/*.patch` | Ashigaru's patches to eigenwallet, applied in file-name order (`0001`…`0009`) |
+| `swap-engine/patches/*.patch` | Ashigaru's patches to eigenwallet, applied in file-name order (`0001`…`0011`) |
 | `swap-engine/ashigaru-swap/` | Ashigaru's own crate: the C interface (`lib.rs`, `bridge.rs`) and the engine glue |
 | `swap-engine/vendor/` | `simple-request` and `electrum-client`, which replace the crates.io versions through `[patch.crates-io]` |
 | `swap-engine/Cargo.lock.overlay` | The reviewed dependency lock for the whole workspace |
