@@ -31,6 +31,10 @@ import org.slf4j.LoggerFactory;
 import java.io.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -564,8 +568,14 @@ public class ElectrumServer {
 
         Map<Sha256Hash, BlockTransaction> transactionMap = new HashMap<>();
         if(!references.isEmpty()) {
-            Map<Integer, BlockHeader> blockHeaderMap = getBlockHeaders(wallet, references);
-            transactionMap = getTransactions(wallet, references, blockHeaderMap);
+            //Neither needs the other's answer to be asked for, which saves a wait on a slow connection
+            FutureTask<Map<Integer, BlockHeader>> blockHeaders = new FutureTask<>(() -> getBlockHeaders(wallet, references));
+            Thread.ofVirtual().start(blockHeaders);
+            try {
+                transactionMap = getTransactions(wallet, references, blockHeaders);
+            } finally {
+                blockHeaders.cancel(true);
+            }
         }
 
         if(!transactionMap.equals(wallet.getTransactions())) {
@@ -611,6 +621,10 @@ public class ElectrumServer {
     }
 
     public Map<Sha256Hash, BlockTransaction> getTransactions(Wallet wallet, Set<BlockTransactionHash> references, Map<Integer, BlockHeader> blockHeaderMap) throws ServerException {
+        return getTransactions(wallet, references, CompletableFuture.completedFuture(blockHeaderMap));
+    }
+
+    private Map<Sha256Hash, BlockTransaction> getTransactions(Wallet wallet, Set<BlockTransactionHash> references, Future<Map<Integer, BlockHeader>> blockHeaders) throws ServerException {
         try {
             Set<BlockTransactionHash> checkReferences = new TreeSet<>(references);
 
@@ -623,6 +637,7 @@ public class ElectrumServer {
             }
 
             Map<String, String> result = electrumServerRpc.getTransactions(getTransport(), wallet, txids);
+            Map<Integer, BlockHeader> blockHeaderMap = getResult(blockHeaders);
 
             String strErrorTx = Sha256Hash.ZERO_HASH.toString();
             Map<Sha256Hash, BlockTransaction> transactionMap = new HashMap<>();
@@ -673,12 +688,22 @@ public class ElectrumServer {
             }
 
             return transactionMap;
+        } catch (ServerException e) {
+            throw e;
         } catch (IllegalStateException e) {
             throw new ServerException(e.getCause());
         } catch (ElectrumServerRpcException e) {
             throw new ServerException(e.getMessage(), e.getCause());
         } catch (Exception e) {
             throw new ServerException(e);
+        }
+    }
+
+    private static <T> T getResult(Future<T> future) throws Exception {
+        try {
+            return future.get();
+        } catch(ExecutionException e) {
+            throw e.getCause() instanceof Exception exception ? exception : e;
         }
     }
 
@@ -1114,6 +1139,9 @@ public class ElectrumServer {
                         if(supportsBatching(serverVersion)) {
                             log.debug("Upgrading to batched JSON-RPC");
                             electrumServerRpc = new BatchedElectrumServerRpc(electrumServerRpc.getIdCounterValue());
+                            if(getTransport() instanceof TcpTransport tcpTransport) {
+                                tcpTransport.allowRequestsInFlight();
+                            }
                         }
 
                         BlockHeaderTip tip;
