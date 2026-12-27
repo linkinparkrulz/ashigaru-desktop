@@ -24,7 +24,6 @@ import com.sparrowwallet.sparrow.io.ImportException;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.io.StorageException;
 import com.sparrowwallet.sparrow.net.ElectrumServer;
-import com.sparrowwallet.sparrow.wallet.WalletForm;
 import com.sparrowwallet.sparrow.whirlpool.WhirlpoolServices;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -966,8 +965,7 @@ public class WalletCreationFlow {
 
     private void addWhirlpoolAccounts(Wallet wallet) {
         Storage tempStorage = new Storage(Storage.getWalletFile(wallet.getName()));
-        WalletForm tempForm = new WalletForm(tempStorage, wallet);
-        WhirlpoolServices.prepareWhirlpoolWallet(wallet, tempForm.getWalletId(), tempStorage);
+        WhirlpoolServices.prepareWhirlpoolWallet(wallet, tempStorage.getWalletId(wallet), tempStorage);
     }
 
     private void saveWallet(String walletName, Wallet wallet) {

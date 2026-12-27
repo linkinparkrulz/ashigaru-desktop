@@ -420,8 +420,10 @@ public class AshigaruGui extends Application {
         if (form != null) {
             SwapService.get().walletUnloaded(form.getWallet());
             EventManager.get().unregister(form);
+            form.dispose();
             for (WalletForm nested : form.getNestedWalletForms()) {
                 EventManager.get().unregister(nested);
+                nested.dispose();
             }
             // Mirror the cleanup WalletForm.walletTabsClosed() normally performs
             if (form.getWallet().isMasterWallet()) {

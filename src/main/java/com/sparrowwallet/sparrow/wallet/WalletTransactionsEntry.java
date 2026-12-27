@@ -22,6 +22,8 @@ import java.util.stream.Collectors;
 public class WalletTransactionsEntry extends Entry {
     private static final Logger log = LoggerFactory.getLogger(WalletTransactionsEntry.class);
 
+    private boolean disposed;
+
     public WalletTransactionsEntry(Wallet wallet) {
         this(wallet, false);
     }
@@ -72,7 +74,17 @@ public class WalletTransactionsEntry extends Entry {
         setMempoolBalance(mempoolBalance);
     }
 
+    /** Unregisters every entry once this list is no longer used, and ignores any refresh still queued for it */
+    void dispose() {
+        disposed = true;
+        getChildren().forEach(entry -> ((TransactionEntry)entry).unregister());
+    }
+
     public void updateTransactions() {
+        if(disposed) {
+            return;
+        }
+
         Map<HashIndex, BlockTransactionHashIndex> walletTxos = getWallet().getWalletTxos().entrySet().stream()
                 .collect(Collectors.toUnmodifiableMap(entry -> new HashIndex(entry.getKey().getHash(), entry.getKey().getIndex()), Map.Entry::getKey,
                         BinaryOperator.maxBy(BlockTransactionHashIndex::compareTo)));
@@ -80,6 +92,10 @@ public class WalletTransactionsEntry extends Entry {
         Collection<WalletTransactionsEntry.WalletTransaction> entries = getWalletTransactions(getWallet(), false);
         Set<Entry> current = entries.stream().map(WalletTransaction::getTransactionEntry).collect(Collectors.toCollection(LinkedHashSet::new));
         Set<Entry> previous = new LinkedHashSet<>(getChildren());
+        //Every entry this refresh has seen, to unregister the ones that are not shown at the end of it
+        Set<Entry> unused = Collections.newSetFromMap(new IdentityHashMap<>());
+        unused.addAll(current);
+        unused.addAll(previous);
 
         Set<Entry> entriesAdded = Sets.difference(current, previous);
         getChildren().addAll(entriesAdded);
@@ -104,6 +120,9 @@ public class WalletTransactionsEntry extends Entry {
                         + " children " + entry.getChildren().stream().map(e -> e.getEntryType() + " " + ((HashIndexEntry)e).getHashIndex()).collect(Collectors.toList()));
             }
         }
+
+        getChildren().forEach(unused::remove);
+        unused.forEach(entry -> ((TransactionEntry)entry).unregister());
     }
 
     private static Collection<WalletTransaction> getWalletTransactions(Wallet wallet, boolean includeAllChildWallets) {
