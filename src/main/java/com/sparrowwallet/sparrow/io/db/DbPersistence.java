@@ -347,8 +347,9 @@ public class DbPersistence implements Persistence {
 
                 if(!dirtyPersistables.removedUtxoMixes.isEmpty()) {
                     UtxoMixDataDao utxoMixDataDao = handle.attach(UtxoMixDataDao.class);
-                    List<Long> ids = dirtyPersistables.removedUtxoMixes.values().stream().map(Persistable::getId).filter(Objects::nonNull).collect(Collectors.toList());
-                    utxoMixDataDao.deleteUtxoMixData(ids);
+                    //By hash, not id: a record may have been changed since its last save and have no id yet, and storing a copy of the wallet
+                    //elsewhere gives the records, which the copy shares, the ids of the other file
+                    utxoMixDataDao.deleteUtxoMixData(dirtyPersistables.removedUtxoMixes.keySet().stream().map(Sha256Hash::getBytes).collect(Collectors.toList()));
                 }
 
                 if(!dirtyPersistables.labelKeystores.isEmpty()) {
@@ -926,8 +927,11 @@ public class DbPersistence implements Persistence {
     public void walletUtxoMixesChanged(WalletUtxoMixesChangedEvent event) {
         if(persistsFor(event.getWallet())) {
             updateExecutor.execute(() -> {
-                dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).changedUtxoMixes.putAll(event.getChangedUtxoMixes());
-                dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables()).removedUtxoMixes.putAll(event.getRemovedUtxoMixes());
+                DirtyPersistables dirtyPersistables = dirtyPersistablesMap.computeIfAbsent(event.getWallet(), key -> new DirtyPersistables());
+                //Removals are applied last, so a record removed and then added again before a save succeeds must no longer count as removed
+                dirtyPersistables.removedUtxoMixes.keySet().removeAll(event.getChangedUtxoMixes().keySet());
+                dirtyPersistables.changedUtxoMixes.putAll(event.getChangedUtxoMixes());
+                dirtyPersistables.removedUtxoMixes.putAll(event.getRemovedUtxoMixes());
             });
         }
     }
