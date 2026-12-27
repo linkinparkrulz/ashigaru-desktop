@@ -2,10 +2,15 @@ package com.sparrowwallet.sparrow.gui;
 
 import com.sparrowwallet.sparrow.testutil.JavaFXTestSupport;
 import javafx.scene.Scene;
+import javafx.scene.image.Image;
 import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -69,6 +74,8 @@ class WhirlpoolViewListenerTest {
     @Test
     void theViewStillFollowsTheWindowOfTheSceneItIsIn() throws Exception {
         JavaFXTestSupport.ensureStarted();
+        //Closing the only window would end JavaFX for the tests after this one
+        javafx.application.Platform.setImplicitExit(false);
         JavaFXTestSupport.runAndWait(() -> {
             WhirlpoolView whirlpoolView = new WhirlpoolView();
             StackPane root = new StackPane(whirlpoolView);
@@ -85,5 +92,14 @@ class WhirlpoolViewListenerTest {
                 stage.close();
             }
         });
+    }
+
+    /** Every account switch builds a new view, so a picture held by each view is decoded again on every switch */
+    @Test
+    void viewsShareTheLogoRatherThanEachDecodingIt() {
+        List<String> perView = Arrays.stream(WhirlpoolView.class.getDeclaredFields())
+                .filter(field -> field.getType() == Image.class && !Modifier.isStatic(field.getModifiers()))
+                .map(Field::getName).toList();
+        assertEquals(List.of(), perView);
     }
 }

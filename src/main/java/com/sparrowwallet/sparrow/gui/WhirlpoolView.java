@@ -38,6 +38,8 @@ public class WhirlpoolView extends HBox {
             CORE_STROKE = RED.deriveColor(0, 1, 1, 0.7), ACTIVE_STROKE = RED_INK.deriveColor(0, 1, 1, 0.7),
             ACTIVE_HALO = RED.deriveColor(0, 1, 1, 0.25), PREMIX_FILL = Color.web("#15161B"),
             PREMIX_STROKE = Color.web("#A6A7AD"), PRIVATE_STROKE = Color.web("#BFE8C4");
+    //Shared: each account switch builds a new view, and decoding this 1000px picture took a good part of the switch
+    private static final Image LOGO = new Image(WhirlpoolView.class.getResourceAsStream("/image/Ashigaru_Terminal_Logo_Circle.png"), 176, 176, true, true);
     private static final Font RING_FONT = Font.font("Roboto Mono", 10);
     private static final double[] ORBIT_DASH = {2, 5};
     private static final double[] ACTIVE_DASH = {3, 6};
@@ -47,7 +49,6 @@ public class WhirlpoolView extends HBox {
     private final Canvas backdropCanvas = new Canvas(420, 420);
     private final Canvas canvas = new Canvas(420, 420);
     private final Pane canvasHolder = new Pane(backdropCanvas, canvas);
-    private final Image logo = new Image(WhirlpoolView.class.getResourceAsStream("/image/Ashigaru_Terminal_Logo_Circle.png"), 176, 176, true, true);
     private final List<List<Coin>> rings = new ArrayList<>();
     private final Label[] counts = new Label[RINGS];
     private final Region[] bars = new Region[RINGS];
@@ -274,7 +275,7 @@ public class WhirlpoolView extends HBox {
         g.fillOval(c - core, c - core, core * 2, core * 2);
         g.strokeOval(c - core, c - core, core * 2, core * 2);
         double img = core * 1.7;
-        g.drawImage(logo, c - img / 2, c - img / 2, img, img);
+        g.drawImage(LOGO, c - img / 2, c - img / 2, img, img);
         //Ring labels, at twelve o'clock
         g.setFont(RING_FONT);
         g.setTextAlign(TextAlignment.CENTER);

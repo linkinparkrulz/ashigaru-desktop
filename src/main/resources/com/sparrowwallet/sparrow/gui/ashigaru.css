@@ -800,8 +800,7 @@
     -fx-border-width: 0 0 1 0;
 }
 .syncing-text { -fx-text-fill: -ag-blue; -fx-font-size: 12px; }
-.syncing-spinner { -fx-progress-color: -ag-blue; }
-.syncing-spinner .percentage { visibility: hidden; }
+.syncing-spinner .ag-icon { -fx-text-fill: -ag-blue; }
 
 /* ── Copy icon button (used in tables and receive dialog) ─────────────────── */
 .copy-icon-btn {
