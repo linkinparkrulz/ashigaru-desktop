@@ -13,6 +13,7 @@ import com.sparrowwallet.sparrow.io.ConfigTestSupport;
 import com.sparrowwallet.sparrow.io.Server;
 import com.sparrowwallet.sparrow.testutil.JavaFXTestSupport;
 import javafx.concurrent.Service;
+import javafx.util.Duration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,7 +104,7 @@ class ThirdPartyFeeRatesTest {
 
     @Test
     void theConnectionIsReportedWhileTheThirdPartyHangsAndItsRatesFollow() throws Exception {
-        connection = new ElectrumServer.ConnectionService();
+        connection = connectionService();
         FeeRatesUpdatedEvent connected = valueOf(connection).get(20, TimeUnit.SECONDS);
 
         assertInstanceOf(ConnectionEvent.class, connected);
@@ -127,10 +128,17 @@ class ThirdPartyFeeRatesTest {
     @Test
     void theServersOwnRatesLeaveNothingToAsk() throws Exception {
         Config.get().setFeeRatesSource(FeeRatesSource.ELECTRUM_SERVER);
-        connection = new ElectrumServer.ConnectionService();
+        connection = connectionService();
         assertInstanceOf(ConnectionEvent.class, valueOf(connection).get(20, TimeUnit.SECONDS));
         assertNull(connection.takeThirdPartyFeeRates());
         assertEquals(1, feeRatesAsked.getCount());
+    }
+
+    /** Pings after a while, as in the app. Without a period it pings without a pause, and one during cancel leaves its connection to the next test */
+    private static ElectrumServer.ConnectionService connectionService() {
+        ElectrumServer.ConnectionService service = new ElectrumServer.ConnectionService();
+        service.setPeriod(Duration.minutes(1));
+        return service;
     }
 
     /** Starts the service and gives what it first returns */
