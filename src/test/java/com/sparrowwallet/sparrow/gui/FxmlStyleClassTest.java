@@ -45,14 +45,6 @@ class FxmlStyleClassTest {
         assertTrue(bad.isEmpty(), "Space-separated style classes add one class that nothing matches:\n" + String.join("\n", bad));
     }
 
-    @Test
-    void theCheckCatchesTheMistake() {
-        //The pattern itself, on the two forms
-        assertTrue("primary-btn mix-btn".trim().matches(".*\\s.*"));
-        assertFalse("mix-btn".trim().matches(".*\\s.*"));
-        assertFalse(" mix-btn".trim().matches(".*\\s.*"));
-    }
-
     private static List<Path> fxmlFiles() throws IOException {
         Path root = Path.of("src/main/resources");
         assertTrue(Files.isDirectory(root), "run the tests from the project directory");

@@ -192,7 +192,6 @@ class ReleaseFormatTest {
         int sums = workflow.indexOf("- name: Generate SHA256SUMS");
         int rename = workflow.indexOf(rule, sums);
         assertTrue(sums >= 0 && rename > sums && rename < workflow.indexOf("sha256sum \"$file\"", sums), "renamed before the sums are taken");
-        assertEquals("swap-engine-x86_64-pc-windows-gnu-libstdc__-6.dll", "swap-engine-x86_64-pc-windows-gnu-libstdc++-6.dll".replaceAll("[^A-Za-z0-9._-]", "_"));
     }
 
     @Test

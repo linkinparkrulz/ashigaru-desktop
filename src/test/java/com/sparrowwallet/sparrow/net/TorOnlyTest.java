@@ -45,8 +45,7 @@ class TorOnlyTest {
             assertTrue(client instanceof com.sparrowwallet.nightjar.http.RefusingHttpClient, usage.toString());
             java.io.IOException refused = assertThrows(java.io.IOException.class, client::connect, usage.toString());
             assertTrue(refused.getMessage().contains("Tor"), refused.getMessage());
-            Exception get = assertThrows(Exception.class, () -> client.getJson("http://example.com/", String.class, null));
-            assertNotNull(get);
+            assertThrows(Exception.class, () -> client.getJson("http://example.com/", String.class, null));
             assertThrows(Exception.class, () -> client.postString("http://example.com/", null, "text/plain", "x"));
             assertThrows(Exception.class, () -> client.getBytes("http://example.com/", null));
         }

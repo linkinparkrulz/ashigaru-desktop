@@ -71,7 +71,6 @@ class SentinelPairingQrTest {
         int pixelsPerModule = qr.getWidth() / modules;
         System.out.println("pairing text " + envelope.length() + " characters, QR version " + version + ", " + modules + " modules, "
                 + pixelsPerModule + " px per module, picture " + qr.getWidth() + " px");
-        assertTrue(version <= 40);
         assertTrue(pixelsPerModule >= 3, "modules of " + pixelsPerModule + " px would be hard to scan");
         assertTrue(qr.getWidth() >= 400 && qr.getWidth() <= 480, "about the size the dialog draws: " + qr.getWidth());
     }

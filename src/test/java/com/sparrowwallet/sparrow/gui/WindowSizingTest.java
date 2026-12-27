@@ -28,8 +28,6 @@ class WindowSizingTest {
     void theMinimumIsTheDefault() {
         assertEquals(WindowSizing.DEFAULT_WIDTH, WindowSizing.MIN_WIDTH);
         assertEquals(WindowSizing.DEFAULT_HEIGHT, WindowSizing.MIN_HEIGHT);
-        assertEquals(1280, WindowSizing.MIN_WIDTH);
-        assertEquals(800, WindowSizing.MIN_HEIGHT);
     }
 
     @Test

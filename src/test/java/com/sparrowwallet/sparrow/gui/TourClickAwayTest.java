@@ -83,9 +83,11 @@ class TourClickAwayTest {
                 tour.currentBox().hide(javafx.util.Duration.ZERO);
             }
         });
-        Thread.sleep(500);
+        //Earlier tours' boxes may still be fading: wait for every popup to go, and for the frame without it to be drawn
+        waitFor(() -> javafx.stage.Window.getWindows().stream().noneMatch(window -> window instanceof javafx.stage.PopupWindow));
+        JavaFXTestSupport.awaitPulses(3);
         fx(() -> stage.close());
-        Thread.sleep(100);
+        JavaFXTestSupport.awaitPulses(1);
     }
 
     /** The Swaps page, built afresh as the app rebuilds a screen */
