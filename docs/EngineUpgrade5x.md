@@ -268,6 +268,22 @@ unchanged.
 - **Not applicable:** `swap-orchestrator`'s new maker site and compose options, and the maker documentation.
 - **Lock:** eigenwallet's own crate versions, and `serde_json` added to `swap-orchestrator`'s dependencies.
 
+## Update: 5.2.0 to 5.3.1
+
+Pin `8ebc6a0f33f8932d4016df9d0d4fab433ac18d99` (tag 5.3.1), proposed by the `Eigenwallet update` workflow. No change to
+`swap-machine`, `swap-env` or `swap-db`, so the timelocks, the approval timeout and the swap database are as in 5.2.0.
+
+- **Patches:** 0004 (Monero witness nodes, with the refund fix) and 0008 (onion addresses first) are rebased: upstream
+  changed lines next to theirs. The lines they add and remove are the same. The others apply. **Shim:** builds unchanged.
+- **Taken as is:** the event loop leaves out makers whose quote has no reserve proof (proof that they hold the XMR they
+  offer), so the offer list can be shorter. Each step of a swap is now logged at INFO, so it shows in the swap log. A
+  failed dial is a warning only for the maker of a running swap.
+- **Not used:** upstream's own `buy_xmr` now checks the maker's reserve proof against a Monero node before it starts a
+  swap. Ashigaru has its own start of a swap and does not call it, so the proof is required but not checked.
+- **Not applicable:** the maker's Kraken prices and HTTP quote endpoint, and the setting for Tor proof of work.
+- **Lock:** upstream's changes: eigenwallet's crate versions, its newer `arti` commit, and `monero-base58` and
+  `monero-address` for the reserve proof.
+
 ## Automatic engine updates
 
 `.github/workflows/eigenwallet-update.yaml` runs daily (and by hand from the Actions tab, optionally with a version). When

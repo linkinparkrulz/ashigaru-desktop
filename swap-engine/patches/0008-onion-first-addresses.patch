@@ -1,10 +1,10 @@
 diff --git a/swap-p2p/src/libp2p_ext.rs b/swap-p2p/src/libp2p_ext.rs
-index 94a8518..5d31caf 100644
+index a2f112f..afed60c 100644
 --- a/swap-p2p/src/libp2p_ext.rs
 +++ b/swap-p2p/src/libp2p_ext.rs
-@@ -2,6 +2,14 @@ use libp2p::multiaddr::Protocol;
- use libp2p::{Multiaddr, PeerId};
+@@ -4,6 +4,14 @@ use libp2p::{Multiaddr, PeerId};
  use std::collections::HashMap;
+ use std::error::Error;
  
 +/// Ashigaru: a peer's addresses with its onion addresses first, otherwise in the order given. With one
 +/// dial at a time per peer, a clearnet address tried first could hold a Tor slot until it times out
@@ -44,10 +44,10 @@ index 150a6a5..4004232 100644
  
      fn handle_established_inbound_connection(
 diff --git a/swap-p2p/src/protocols/redial.rs b/swap-p2p/src/protocols/redial.rs
-index 6e4503d..9aedf38 100644
+index 695be02..be0dd87 100644
 --- a/swap-p2p/src/protocols/redial.rs
 +++ b/swap-p2p/src/protocols/redial.rs
-@@ -355,15 +355,15 @@ impl NetworkBehaviour for Behaviour {
+@@ -356,15 +356,15 @@ impl NetworkBehaviour for Behaviour {
              tracing::trace!(peer = %peer_id, "Cancelled a pending dial for a peer because something else already scheduled a dial");
          }
  
@@ -66,7 +66,7 @@ index 6e4503d..9aedf38 100644
      }
  }
  
-@@ -387,6 +387,31 @@ mod tests {
+@@ -388,6 +388,31 @@ mod tests {
      use libp2p::identity;
      use libp2p::swarm::{ConnectionId, DialFailure, ToSwarm};
  
