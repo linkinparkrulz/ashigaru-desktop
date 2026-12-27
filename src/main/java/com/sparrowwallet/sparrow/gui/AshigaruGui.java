@@ -42,6 +42,7 @@ public class AshigaruGui extends Application {
     private Stage mainStage;
     private AshigaruMainController mainController;
     private volatile Runnable onTorReadyForSplash;
+    private StartupGate startupGate;
 
     // Mirrors SparrowTerminal.walletData — keyed by walletId, master wallets only
     private final Map<String, WalletForm> walletForms = new LinkedHashMap<>();
@@ -142,7 +143,7 @@ public class AshigaruGui extends Application {
             log.warn("Could not load application icon", e);
         }
 
-        // Show splash and hold main window until connected (or timeout)
+        // Show splash and hold main window until Tor is up (or timeout): wallets open from disk while the server connects
         Stage splashStage = showSplash();
         AtomicBoolean shown = new AtomicBoolean(false);
         AshigaruSplashController splashCtrl = splashStage != null && splashStage.getUserData() instanceof AshigaruSplashController ctrl ? ctrl : null;
@@ -202,20 +203,23 @@ public class AshigaruGui extends Application {
         } else {
             setSplashStatus(splashStage, "Starting network services\u2026");
             PauseTransition timeout = new PauseTransition(Duration.seconds(30));
-            timeout.setOnFinished(e -> {
-                setSplashStatus(splashStage, "Opening workspace while network connects\u2026");
+            startupGate = new StartupGate(status -> {
+                setSplashStatus(splashStage, status);
+                timeout.stop();
                 revealMain.run();
             });
+            timeout.setOnFinished(e -> startupGate.timedOut());
 
             AppServices.onlineProperty().addListener((obs, wasOnline, isOnline) -> {
                 if (isOnline) {
-                    setSplashStatus(splashStage, "Connected. Opening workspace\u2026");
-                    timeout.stop();
-                    revealMain.run();
+                    startupGate.connected();
                 }
             });
 
             timeout.play();
+            if (!Config.get().requiresInternalTor() || AppServices.isTorRunning()) {
+                startupGate.torReady();
+            }
         }
     }
 
@@ -327,6 +331,11 @@ public class AshigaruGui extends Application {
             onTorReadyForSplash = null;
             ready.run();
         }
+        Platform.runLater(() -> {
+            if (startupGate != null) {
+                startupGate.torReady();
+            }
+        });
     }
 
     @Subscribe
@@ -443,6 +452,9 @@ public class AshigaruGui extends Application {
         // Sync AppServices.walletWindows — without this, getOpenWallets() returns a stale
         // entry for the deleted wallet, breaking all subsequent commands that call it.
         publishOpenWalletsEvent();
+
+        // Mixing stops with the wallet, and its seed leaves memory, whether it was locked, reopened or deleted
+        AppServices.getWhirlpoolServices().closeWallet(walletId);
     }
 
     private static void publishOpenWalletsEvent() {

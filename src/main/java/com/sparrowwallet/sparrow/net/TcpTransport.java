@@ -1,9 +1,9 @@
 package com.sparrowwallet.sparrow.net;
 
 import com.github.arteam.simplejsonrpc.server.JsonRpcServer;
-import com.google.common.base.Splitter;
 import com.google.common.net.HostAndPort;
-import com.google.gson.Gson;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.sparrowwallet.sparrow.io.Config;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
@@ -12,17 +12,16 @@ import org.slf4j.LoggerFactory;
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLHandshakeException;
 import java.io.*;
-import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.*;
+import java.util.concurrent.*;
 
+/**
+ * One connection to an Electrum server. Several requests can wait for their answers at once, matched by request id, so a slow line costs one wait for
+ * many of them. Only one at a time is sent until {@link #allowRequestsInFlight()}: that is for servers known to cope.
+ */
 public class TcpTransport implements CloseableTransport, TimeoutCounter {
     private static final Logger log = LoggerFactory.getLogger(TcpTransport.class);
 
@@ -38,26 +37,26 @@ public class TcpTransport implements CloseableTransport, TimeoutCounter {
 
     protected Socket socket;
 
-    private String response;
+    /** How many messages may wait for their answers together. Servers slow down or drop clients that ask for too much at once */
+    static final int MAX_REQUESTS_IN_FLIGHT = 10;
 
     private final CountDownLatch readReadySignal = new CountDownLatch(1);
+    private final CountDownLatch firstRequestSignal = new CountDownLatch(1);
 
-    private final ReentrantLock readLock = new ReentrantLock();
-    private final Condition readingCondition = readLock.newCondition();
+    private final Object writeLock = new Object();
+    private final Semaphore requestSlots = new Semaphore(1, true);
+    private boolean requestsInFlightAllowed;
+    private final Map<String, PendingRequest> pendingRequests = new ConcurrentHashMap<>();
 
-    private final ReentrantLock clientRequestLock = new ReentrantLock();
-    private boolean running = false;
-    private volatile boolean reading = true;
-    private boolean closed = false;
-    private boolean firstRead = true;
+    private volatile boolean running = false;
+    private volatile boolean closed = false;
     private int readTimeoutIndex;
-    private int requestIdCount = 1;
+    private volatile long lastReceivedNanos = System.nanoTime();
 
     private final JsonRpcServer jsonRpcServer = new JsonRpcServer();
     private final SubscriptionService subscriptionService = new SubscriptionService();
 
-    private Exception lastException;
-    private final Gson gson = new Gson();
+    private volatile Exception lastException;
 
     public TcpTransport(HostAndPort server) {
         this(server, null);
@@ -75,25 +74,35 @@ public class TcpTransport implements CloseableTransport, TimeoutCounter {
         this.readTimeouts = timeouts;
     }
 
+    /** Lets several requests wait for their answers together from now on */
+    synchronized void allowRequestsInFlight() {
+        if(!requestsInFlightAllowed) {
+            requestsInFlightAllowed = true;
+            requestSlots.release(MAX_REQUESTS_IN_FLIGHT - 1);
+        }
+    }
+
     @Override
     public @NotNull String pass(@NotNull String request) throws IOException {
-        clientRequestLock.lock();
+        PendingRequest pendingRequest = new PendingRequest(request.startsWith("["), requestIds(request));
         try {
-            Rpc sentRpc = request.startsWith("{") ? gson.fromJson(request, Rpc.class) : null;
-            Rpc recvRpc;
-            String recv;
+            requestSlots.acquire();
+        } catch(InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted before sending request");
+        }
 
-            //Count number of requests in batched query to increase read timeout appropriately
-            requestIdCount = Splitter.on("\"id\"").splitToList(request).size() - 1;
+        try {
+            pendingRequest.ids.forEach(id -> pendingRequests.put(id, pendingRequest));
+            //Checked once the request can be found: a read failure after this fails it, and one before is seen here
+            if(lastException != null) {
+                throw readFailure();
+            }
             writeRequest(request);
-            do {
-                recv = readResponse();
-                recvRpc = recv.startsWith("{") ? gson.fromJson(response, Rpc.class) : null;
-            } while(!Objects.equals(recvRpc, sentRpc));
-
-            return recv;
+            return awaitResponse(pendingRequest);
         } finally {
-            clientRequestLock.unlock();
+            pendingRequest.ids.forEach(id -> pendingRequests.remove(id, pendingRequest));
+            requestSlots.release();
         }
     }
 
@@ -106,79 +115,84 @@ public class TcpTransport implements CloseableTransport, TimeoutCounter {
             throw new IllegalStateException("Socket connection has not been established.");
         }
 
-        PrintWriter out = new PrintWriter(new BufferedWriter(new OutputStreamWriter(socket.getOutputStream())));
-        out.println(request);
-        out.flush();
+        synchronized(writeLock) {
+            PrintWriter out = new PrintWriter(new BufferedWriter(new OutputStreamWriter(socket.getOutputStream())));
+            out.println(request);
+            out.flush();
+        }
     }
 
-    private String readResponse() throws IOException {
-        if(firstRead) {
-            try {
-                //Ensure read thread has started
-                if(!readReadySignal.await(2, TimeUnit.SECONDS)) {
-                    throw new IOException("Read thread did not start");
-                }
-            } catch(InterruptedException e) {
-                throw new IOException("Read ready await interrupted");
-            }
-        }
-
+    private String awaitResponse(PendingRequest pendingRequest) throws IOException {
         try {
-            if(!readLock.tryLock((readTimeouts[readTimeoutIndex] * 1000L) + (requestIdCount * PER_REQUEST_READ_TIMEOUT_MILLIS), TimeUnit.MILLISECONDS)) {
-                readTimeoutIndex = Math.min(readTimeoutIndex + 1, readTimeouts.length - 1);
-                log.warn("No response from server, setting read timeout to " + readTimeouts[readTimeoutIndex] + " secs");
-                throw new IOException("No response from server");
+            //Ensure read thread has started
+            if(!readReadySignal.await(2, TimeUnit.SECONDS)) {
+                throw new IOException("Read thread did not start");
+            }
+            firstRequestSignal.countDown();
+
+            int timeoutIndex = getTimeoutCount();
+            long sentNanos = System.nanoTime();
+            while(true) {
+                //Answers to the requests ahead of this one come first, and a slow line takes long over a large one, so the server is only given up on
+                //once it has sent nothing at all for the time allowed
+                long quietSince = lastReceivedNanos - sentNanos > 0 ? lastReceivedNanos : sentNanos;
+                long waitNanos = TimeUnit.MILLISECONDS.toNanos((readTimeouts[timeoutIndex] * 1000L) + (largestPendingRequest() * PER_REQUEST_READ_TIMEOUT_MILLIS)) - (System.nanoTime() - quietSince);
+                if(waitNanos <= 0) {
+                    lengthenTimeout(timeoutIndex);
+                    throw new IOException("No response from server");
+                }
+
+                try {
+                    String response = pendingRequest.response.get(waitNanos, TimeUnit.NANOSECONDS);
+                    shortenLongestTimeout();
+                    return response;
+                } catch(TimeoutException e) {
+                    //Look again whether the server has sent anything meanwhile
+                }
             }
         } catch(InterruptedException e) {
-            throw new IOException("Read thread interrupted");
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted waiting for response");
+        } catch(ExecutionException e) {
+            throw readFailure();
         }
+    }
 
+    private IOException readFailure() {
+        return new IOException("Error reading response: " + lastException.getMessage(), lastException);
+    }
+
+    /** Requests in the largest message waiting: the server may be working on that one, whichever is being waited for */
+    private int largestPendingRequest() {
+        return pendingRequests.values().stream().mapToInt(pendingRequest -> pendingRequest.ids.size()).max().orElse(1);
+    }
+
+    /** Requests waiting together time out together, which counts as one timeout */
+    private synchronized void lengthenTimeout(int timeoutIndex) {
+        if(readTimeoutIndex == timeoutIndex) {
+            readTimeoutIndex = Math.min(readTimeoutIndex + 1, readTimeouts.length - 1);
+            log.warn("No response from server, setting read timeout to " + readTimeouts[readTimeoutIndex] + " secs");
+        }
+    }
+
+    private synchronized void shortenLongestTimeout() {
         if(readTimeoutIndex == readTimeouts.length - 1) {
             readTimeoutIndex--;
-        }
-
-        try {
-            if(firstRead) {
-                readingCondition.signal();
-                firstRead = false;
-            }
-
-            while(reading) {
-                try {
-                    readingCondition.await();
-                } catch(InterruptedException e) {
-                    //Restore interrupt status and break
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-
-            if(lastException != null) {
-                throw new IOException("Error reading response: " + lastException.getMessage(), lastException);
-            }
-
-            reading = true;
-
-            readingCondition.signal();
-            return response;
-        } finally {
-            readLock.unlock();
         }
     }
 
     public void readInputLoop() throws ServerException {
-        readLock.lock();
         readReadySignal.countDown();
 
         try {
             try {
                 //Don't start reading until first RPC request is sent
-                readingCondition.await();
+                firstRequestSignal.await();
             } catch(InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
 
-            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            BufferedReader in = new BufferedReader(new InputStreamReader(new ReceivedInputStream(socket.getInputStream()), StandardCharsets.UTF_8));
 
             while(running) {
                 try {
@@ -188,39 +202,77 @@ public class TcpTransport implements CloseableTransport, TimeoutCounter {
                         jsonRpcServer.handle(received, subscriptionService);
                     } else {
                         //Handle client's response
-                        response = received;
-                        reading = false;
-                        readingCondition.signal();
-                        readingCondition.await();
+                        completeRequest(received);
                     }
-                } catch(InterruptedException e) {
-                    //Restore interrupt status and continue
-                    Thread.currentThread().interrupt();
                 } catch(Exception e) {
                     log.trace("Connection error while reading", e);
-                    if(running) {
-                        lastException = e;
-                        reading = false;
-                        readingCondition.signal();
-                        //Allow this thread to terminate as we will need to reconnect with a new transport anyway
-                        running = false;
-                    }
+                    failRequests(e);
                 }
             }
         } catch(IOException e) {
             if(!closed) {
                 log.error("Error opening socket inputstream", e);
             }
-            if(running) {
-                lastException = e;
-                reading = false;
-                readingCondition.signal();
-                //Allow this thread to terminate as we will need to reconnect with a new transport anyway
-                running = false;
-            }
-        } finally {
-            readLock.unlock();
+            failRequests(e);
         }
+    }
+
+    /** Hands an answer to the request with its id. One that nothing waits for any more is dropped: a request that timed out may still be answered */
+    private void completeRequest(String received) {
+        List<String> ids;
+        try {
+            ids = requestIds(received);
+        } catch(IllegalArgumentException e) {
+            log.debug("Ignoring an answer that is not JSON-RPC", e);
+            return;
+        }
+
+        for(String id : ids) {
+            PendingRequest pendingRequest = pendingRequests.get(id);
+            if(pendingRequest != null && pendingRequest.batch == received.startsWith("[")) {
+                pendingRequest.response.complete(received);
+                return;
+            }
+        }
+    }
+
+    private void failRequests(Exception e) {
+        if(running) {
+            lastException = e;
+            //Allow this thread to terminate as we will need to reconnect with a new transport anyway
+            running = false;
+            pendingRequests.values().forEach(pendingRequest -> pendingRequest.response.completeExceptionally(e));
+        }
+    }
+
+    /** The ids in a JSON-RPC message, or in each message of a batch. An id that is null, as in an answer to a request the server could not read, is left out */
+    static List<String> requestIds(String message) {
+        List<String> ids = new ArrayList<>();
+        try(JsonReader reader = new JsonReader(new StringReader(message))) {
+            if(reader.peek() == JsonToken.BEGIN_ARRAY) {
+                reader.beginArray();
+                while(reader.hasNext()) {
+                    readId(reader, ids);
+                }
+            } else {
+                readId(reader, ids);
+            }
+        } catch(IOException | IllegalStateException e) {
+            throw new IllegalArgumentException("Not a JSON-RPC message", e);
+        }
+        return ids;
+    }
+
+    private static void readId(JsonReader reader, List<String> ids) throws IOException {
+        reader.beginObject();
+        while(reader.hasNext()) {
+            if(reader.nextName().equals("id") && reader.peek() != JsonToken.NULL) {
+                ids.add(reader.nextString());
+            } else {
+                reader.skipValue();
+            }
+        }
+        reader.endObject();
     }
 
     protected String readInputStream(BufferedReader in) throws IOException {
@@ -288,28 +340,40 @@ public class TcpTransport implements CloseableTransport, TimeoutCounter {
     }
 
     @Override
-    public int getTimeoutCount() {
+    public synchronized int getTimeoutCount() {
         return readTimeoutIndex;
     }
 
-    private static class Rpc {
-        public String id;
-
-        @Override
-        public boolean equals(Object o) {
-            if(this == o) {
-                return true;
-            }
-            if(o == null || getClass() != o.getClass()) {
-                return false;
-            }
-            Rpc rpc = (Rpc) o;
-            return Objects.equals(id, rpc.id);
+    /** Notes when anything last arrived */
+    private class ReceivedInputStream extends FilterInputStream {
+        private ReceivedInputStream(InputStream in) {
+            super(in);
         }
 
         @Override
-        public int hashCode() {
-            return Objects.hash(id);
+        public int read() throws IOException {
+            int received = super.read();
+            lastReceivedNanos = System.nanoTime();
+            return received;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int received = super.read(buffer, offset, length);
+            lastReceivedNanos = System.nanoTime();
+            return received;
+        }
+    }
+
+    /** A message waiting for its answer: one request, or a batch */
+    private static class PendingRequest {
+        private final boolean batch;
+        private final List<String> ids;
+        private final CompletableFuture<String> response = new CompletableFuture<>();
+
+        private PendingRequest(boolean batch, List<String> ids) {
+            this.batch = batch;
+            this.ids = ids;
         }
     }
 }

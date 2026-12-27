@@ -31,6 +31,10 @@ import org.slf4j.LoggerFactory;
 import java.io.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -80,6 +84,9 @@ public class ElectrumServer {
     private static Cormorant cormorant;
 
     private static Server coreElectrumServer;
+
+    /** The most addresses to look past the gap limit in one round (see nextLookAhead) */
+    static final int MAX_LOOK_AHEAD = 1000;
 
     /** A gap limit for this instance's history fetch only, wider than the wallet's own; null to use the wallet's */
     private final Integer scanGapLimit;
@@ -253,14 +260,9 @@ public class ElectrumServer {
     }
 
     public Map<WalletNode, Set<BlockTransactionHash>> getHistory(Wallet wallet) throws ServerException {
-        Map<WalletNode, Set<BlockTransactionHash>> receiveTransactionMap = new TreeMap<>();
-        getHistory(wallet, KeyPurpose.RECEIVE, receiveTransactionMap);
-
-        Map<WalletNode, Set<BlockTransactionHash>> changeTransactionMap = new TreeMap<>();
-        getHistory(wallet, KeyPurpose.CHANGE, changeTransactionMap);
-
-        receiveTransactionMap.putAll(changeTransactionMap);
-        return receiveTransactionMap;
+        Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap = new TreeMap<>();
+        getHistory(wallet, List.of(KeyPurpose.RECEIVE, KeyPurpose.CHANGE), nodeTransactionMap);
+        return nodeTransactionMap;
     }
 
     public Map<WalletNode, Set<BlockTransactionHash>> getHistory(Wallet wallet, Collection<WalletNode> nodes) throws ServerException {
@@ -281,10 +283,7 @@ public class ElectrumServer {
 
         //Subscribe and retrieve transaction history from child nodes if necessary to maintain gap limit
         Set<KeyPurpose> keyPurposes = nodes.stream().map(WalletNode::getKeyPurpose).collect(Collectors.toUnmodifiableSet());
-        for(KeyPurpose keyPurpose : keyPurposes) {
-            WalletNode purposeNode = wallet.getNode(keyPurpose);
-            getHistoryToGapLimit(wallet, nodeTransactionMap, purposeNode);
-        }
+        getHistoryToGapLimit(wallet, nodeTransactionMap, keyPurposes.stream().map(wallet::getNode).toList());
 
         log.debug("Fetched nodes history for: " + nodeTransactionMap.keySet());
 
@@ -325,36 +324,61 @@ public class ElectrumServer {
         return nodeTransactionMap;
     }
 
-    public void getHistory(Wallet wallet, KeyPurpose keyPurpose, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap) throws ServerException {
-        WalletNode purposeNode = wallet.getNode(keyPurpose);
+    /** Fetches the history of the receive and change addresses together, so that both are asked about in the same messages */
+    private void getHistory(Wallet wallet, List<KeyPurpose> keyPurposes, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap) throws ServerException {
+        List<WalletNode> purposeNodes = keyPurposes.stream().map(wallet::getNode).toList();
         //Subscribe to all existing address WalletNodes and add them to nodeTransactionMap as keys to empty sets if they have history that needs to be fetched
-        subscribeWalletNodes(wallet, getAddressNodes(wallet, purposeNode), nodeTransactionMap, 0);
+        subscribeWalletNodes(wallet, purposeNodes.stream().flatMap(purposeNode -> getAddressNodes(wallet, purposeNode).stream()).toList(), nodeTransactionMap, 0);
         //All WalletNode keys in nodeTransactionMap need to have their history fetched (nodes without history will not be keys in the map yet)
         getReferences(wallet, nodeTransactionMap.keySet(), nodeTransactionMap, 0);
         //Fetch all referenced transaction to wallet transactions map. We do this now even though it is done again later to get it done before too many script hashes are subscribed
         getReferencedTransactions(wallet, nodeTransactionMap);
         //Increase child nodes if necessary to maintain gap limit, and ensure they are subscribed and history is fetched
-        getHistoryToGapLimit(wallet, nodeTransactionMap, purposeNode);
+        getHistoryToGapLimit(wallet, nodeTransactionMap, purposeNodes);
 
         log.debug("Fetched history for: " + nodeTransactionMap.keySet());
 
         //Set the remaining WalletNode keys in nodeTransactionMap to empty sets to indicate no history (if no script hash history has already been retrieved in a previous call)
-        getAddressNodes(wallet, purposeNode).stream().filter(node -> !nodeTransactionMap.containsKey(node) && ScriptHashHistory.retrieved(getScriptHash(node)) == null).forEach(node -> nodeTransactionMap.put(node, Collections.emptySet()));
+        for(WalletNode purposeNode : purposeNodes) {
+            getAddressNodes(wallet, purposeNode).stream().filter(node -> !nodeTransactionMap.containsKey(node) && ScriptHashHistory.retrieved(getScriptHash(node)) == null).forEach(node -> nodeTransactionMap.put(node, Collections.emptySet()));
+        }
     }
 
-    private void getHistoryToGapLimit(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode purposeNode) throws ServerException {
-        //Because node children are added sequentially in WalletNode.fillToIndex, we can simply look at the number of children to determine the highest filled index
-        int historySize = purposeNode.getChildren().size();
-        //The gap limit size takes the highest used index in the retrieved history and adds the gap limit (plus one to be comparable to the number of children since index is zero based)
-        int gapLimitSize = getGapLimitSize(wallet, nodeTransactionMap, purposeNode);
-        while(historySize < gapLimitSize) {
-            purposeNode.fillToIndex(wallet, gapLimitSize - 1);
-            subscribeWalletNodes(wallet, getAddressNodes(wallet, purposeNode), nodeTransactionMap, historySize);
-            getReferences(wallet, nodeTransactionMap.keySet(), nodeTransactionMap, historySize);
+    private void getHistoryToGapLimit(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, List<WalletNode> purposeNodes) throws ServerException {
+        Map<KeyPurpose, Integer> lookAheads = new HashMap<>();
+        while(true) {
+            Set<WalletNode> addedNodes = new TreeSet<>();
+            for(WalletNode purposeNode : purposeNodes) {
+                //Because node children are added sequentially in WalletNode.fillToIndex, we can simply look at the number of children to determine the highest filled index
+                int historySize = purposeNode.getChildren().size();
+                //The gap limit size takes the highest used index in the retrieved history and adds the gap limit (plus one to be comparable to the number of children since index is zero based)
+                int gapLimitSize = getGapLimitSize(wallet, nodeTransactionMap, purposeNode);
+                if(historySize < gapLimitSize) {
+                    int lookAhead = lookAheads.getOrDefault(purposeNode.getKeyPurpose(), 0);
+                    purposeNode.fillToIndex(wallet, gapLimitSize + lookAhead - 1);
+                    getAddressNodes(wallet, purposeNode).stream().filter(node -> node.getIndex() >= historySize).forEach(addedNodes::add);
+                    lookAheads.put(purposeNode.getKeyPurpose(), electrumServerRpc instanceof BatchedElectrumServerRpc ? nextLookAhead(lookAhead, wallet.getGapLimit()) : 0);
+                }
+            }
+
+            if(addedNodes.isEmpty()) {
+                return;
+            }
+
+            subscribeWalletNodes(wallet, addedNodes, nodeTransactionMap, 0);
+            getReferences(wallet, nodeTransactionMap.keySet().stream().filter(addedNodes::contains).toList(), nodeTransactionMap, 0);
             getReferencedTransactions(wallet, nodeTransactionMap);
-            historySize = purposeNode.getChildren().size();
-            gapLimitSize = getGapLimitSize(wallet, nodeTransactionMap, purposeNode);
         }
+    }
+
+    /**
+     * How far past the gap limit to look in the next round, while each round keeps finding used addresses: a gap limit further, then twice as far each time.
+     * A round costs several answers from the server however few addresses it asks about, so a restored wallet with a long history would otherwise spend its
+     * first sync waiting, 20 addresses at a time. The first round never looks further, so receiving on the last address does not. Only for servers that take
+     * many requests in one message: for the others, every address is a message of its own.
+     */
+    static int nextLookAhead(int lookAhead, int gapLimit) {
+        return Math.min(Math.max(lookAhead * 2, gapLimit), MAX_LOOK_AHEAD);
     }
 
     private Set<WalletNode> getAddressNodes(Wallet wallet, WalletNode purposeNode) {
@@ -544,8 +568,14 @@ public class ElectrumServer {
 
         Map<Sha256Hash, BlockTransaction> transactionMap = new HashMap<>();
         if(!references.isEmpty()) {
-            Map<Integer, BlockHeader> blockHeaderMap = getBlockHeaders(wallet, references);
-            transactionMap = getTransactions(wallet, references, blockHeaderMap);
+            //Neither needs the other's answer to be asked for, which saves a wait on a slow connection
+            FutureTask<Map<Integer, BlockHeader>> blockHeaders = new FutureTask<>(() -> getBlockHeaders(wallet, references));
+            Thread.ofVirtual().start(blockHeaders);
+            try {
+                transactionMap = getTransactions(wallet, references, blockHeaders);
+            } finally {
+                blockHeaders.cancel(true);
+            }
         }
 
         if(!transactionMap.equals(wallet.getTransactions())) {
@@ -591,6 +621,10 @@ public class ElectrumServer {
     }
 
     public Map<Sha256Hash, BlockTransaction> getTransactions(Wallet wallet, Set<BlockTransactionHash> references, Map<Integer, BlockHeader> blockHeaderMap) throws ServerException {
+        return getTransactions(wallet, references, CompletableFuture.completedFuture(blockHeaderMap));
+    }
+
+    private Map<Sha256Hash, BlockTransaction> getTransactions(Wallet wallet, Set<BlockTransactionHash> references, Future<Map<Integer, BlockHeader>> blockHeaders) throws ServerException {
         try {
             Set<BlockTransactionHash> checkReferences = new TreeSet<>(references);
 
@@ -603,6 +637,7 @@ public class ElectrumServer {
             }
 
             Map<String, String> result = electrumServerRpc.getTransactions(getTransport(), wallet, txids);
+            Map<Integer, BlockHeader> blockHeaderMap = getResult(blockHeaders);
 
             String strErrorTx = Sha256Hash.ZERO_HASH.toString();
             Map<Sha256Hash, BlockTransaction> transactionMap = new HashMap<>();
@@ -653,6 +688,8 @@ public class ElectrumServer {
             }
 
             return transactionMap;
+        } catch (ServerException e) {
+            throw e;
         } catch (IllegalStateException e) {
             throw new ServerException(e.getCause());
         } catch (ElectrumServerRpcException e) {
@@ -662,23 +699,41 @@ public class ElectrumServer {
         }
     }
 
-    public void calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap) {
-        for(WalletNode node : nodeTransactionMap.keySet()) {
-            calculateNodeHistory(wallet, nodeTransactionMap, node);
+    private static <T> T getResult(Future<T> future) throws Exception {
+        try {
+            return future.get();
+        } catch(ExecutionException e) {
+            throw e.getCause() instanceof Exception exception ? exception : e;
         }
     }
 
-    public void calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode node) {
+    public void calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap) {
+        //Coins in the order their addresses are worked out, so a label still passes along a chain of mixes in that order
+        List<BlockTransactionHashIndex> changedOutputs = new ArrayList<>();
+        try {
+            for(WalletNode node : nodeTransactionMap.keySet()) {
+                changedOutputs.addAll(calculateNodeHistory(wallet, nodeTransactionMap, node));
+            }
+        } finally {
+            //Once for all the addresses, as both look through every coin of an account. Also when an address failed, as the ones before it are not looked at again
+            copyPostmixLabels(wallet, changedOutputs);
+            copyBadbankLabels(wallet, changedOutputs);
+        }
+    }
+
+    /** Updates a node's coins from its history, and returns them if they changed */
+    private Set<BlockTransactionHashIndex> calculateNodeHistory(Wallet wallet, Map<WalletNode, Set<BlockTransactionHash>> nodeTransactionMap, WalletNode node) {
         Set<BlockTransactionHashIndex> transactionOutputs = ScriptHashHistory.nodeTransactionOutputs(wallet, nodeTransactionMap.get(node), node);
 
         if(!transactionOutputs.equals(node.getTransactionOutputs())) {
             node.updateTransactionOutputs(wallet, transactionOutputs);
-            copyPostmixLabels(wallet, transactionOutputs);
-            copyBadbankLabels(wallet, transactionOutputs);
+            return transactionOutputs;
         }
+
+        return Collections.emptySet();
     }
 
-    public void copyPostmixLabels(Wallet wallet, Set<BlockTransactionHashIndex> newTransactionOutputs) {
+    public void copyPostmixLabels(Wallet wallet, Collection<BlockTransactionHashIndex> newTransactionOutputs) {
         if(wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_POSTMIX && wallet.getMasterWallet() != null && !newTransactionOutputs.isEmpty()) {
             //The wallet's spent, mixed TXOs by spending tx, built once rather than per new output (the first in iteration order, as the old scan found)
             Map<Sha256Hash, BlockTransactionHashIndex> mixedTxosBySpendingTx = new HashMap<>();
@@ -699,7 +754,7 @@ public class ElectrumServer {
         }
     }
 
-    public void copyBadbankLabels(Wallet wallet, Set<BlockTransactionHashIndex> newTransactionOutputs) {
+    public void copyBadbankLabels(Wallet wallet, Collection<BlockTransactionHashIndex> newTransactionOutputs) {
         if(wallet.getStandardAccountType() == StandardAccount.WHIRLPOOL_BADBANK && wallet.getMasterWallet() != null && !newTransactionOutputs.isEmpty()) {
             //The Deposit wallet's spent, labelled TXOs by spending tx, built once rather than per new output (the first in iteration order, as the old scan found)
             Map<Sha256Hash, BlockTransactionHashIndex> labelledTxosBySpendingTx = new HashMap<>();
@@ -741,13 +796,21 @@ public class ElectrumServer {
     public Map<Integer, Double> getFeeEstimates(List<Integer> targetBlocks) throws ServerException {
         Map<Integer, Double> targetBlocksFeeRatesSats = getDefaultFeeEstimates(targetBlocks);
 
-        FeeRatesSource feeRatesSource = Config.get().getFeeRatesSource();
-        feeRatesSource = (feeRatesSource == null ? FeeRatesSource.MEMPOOL_SPACE : feeRatesSource);
         if(Network.get().equals(Network.MAINNET)) {
-            targetBlocksFeeRatesSats.putAll(feeRatesSource.getBlockTargetFeeRates(targetBlocksFeeRatesSats));
+            targetBlocksFeeRatesSats.putAll(getFeeRatesSource().getBlockTargetFeeRates(targetBlocksFeeRatesSats));
         }
 
         return targetBlocksFeeRatesSats;
+    }
+
+    private static FeeRatesSource getFeeRatesSource() {
+        FeeRatesSource feeRatesSource = Config.get().getFeeRatesSource();
+        return feeRatesSource == null ? FeeRatesSource.MEMPOOL_SPACE : feeRatesSource;
+    }
+
+    /** No rate below the least the server relays */
+    private static void raiseToMinimum(Map<Integer, Double> blockTargetFeeRates, Double minimumRelayFeeRate) {
+        blockTargetFeeRates.replaceAll((blocks, feeRate) -> feeRate < minimumRelayFeeRate ? minimumRelayFeeRate : feeRate);
     }
 
     public Map<Integer, Double> getDefaultFeeEstimates(List<Integer> targetBlocks) throws ServerException {
@@ -1076,6 +1139,9 @@ public class ElectrumServer {
                         if(supportsBatching(serverVersion)) {
                             log.debug("Upgrading to batched JSON-RPC");
                             electrumServerRpc = new BatchedElectrumServerRpc(electrumServerRpc.getIdCounterValue());
+                            if(getTransport() instanceof TcpTransport tcpTransport) {
+                                tcpTransport.allowRequestsInFlight();
+                            }
                         }
 
                         BlockHeaderTip tip;
@@ -1088,14 +1154,16 @@ public class ElectrumServer {
 
                         String banner = electrumServer.getServerBanner();
 
-                        Map<Integer, Double> blockTargetFeeRates = electrumServer.getFeeEstimates(AppServices.TARGET_BLOCKS_RANGE);
+                        //Nothing syncs until this returns, so a third party that may never answer (30 s until it is given up on) is asked afterwards
+                        boolean askThirdParty = Network.get() == Network.MAINNET && getFeeRatesSource().isThirdParty();
+                        Map<Integer, Double> blockTargetFeeRates = askThirdParty ? electrumServer.getDefaultFeeEstimates(AppServices.TARGET_BLOCKS_RANGE) :
+                                electrumServer.getFeeEstimates(AppServices.TARGET_BLOCKS_RANGE);
                         Set<MempoolRateSize> mempoolRateSizes = electrumServer.getMempoolRateSizes();
                         feeRatesRetrievedAt = System.currentTimeMillis();
 
                         Double minimumRelayFeeRate = electrumServer.getMinimumRelayFee();
-                        for(Integer blockTarget : blockTargetFeeRates.keySet()) {
-                            blockTargetFeeRates.computeIfPresent(blockTarget, (blocks, feeRate) -> feeRate < minimumRelayFeeRate ? minimumRelayFeeRate : feeRate);
-                        }
+                        thirdPartyFeeRates = askThirdParty ? new ThirdPartyFeeRatesService(new TreeMap<>(blockTargetFeeRates), mempoolRateSizes, minimumRelayFeeRate) : null;
+                        raiseToMinimum(blockTargetFeeRates, minimumRelayFeeRate);
 
                         connectedAt = System.nanoTime();
                         return new ConnectionEvent(serverVersion, banner, tip.height, tip.getBlockHeader(), blockTargetFeeRates, mempoolRateSizes, minimumRelayFeeRate);
@@ -1149,6 +1217,15 @@ public class ElectrumServer {
             } catch (ServerException e) {
                 log.error("Error closing connection", e);
             }
+        }
+
+        private volatile ThirdPartyFeeRatesService thirdPartyFeeRates;
+
+        /** The fee rates still to be asked of a third party for the connection just made, once; null when there are none to ask */
+        public ThirdPartyFeeRatesService takeThirdPartyFeeRates() {
+            ThirdPartyFeeRatesService service = thirdPartyFeeRates;
+            thirdPartyFeeRates = null;
+            return service;
         }
 
         public boolean isConnecting() {
@@ -1324,7 +1401,7 @@ public class ElectrumServer {
                             String scriptHash = getScriptHash(node);
                             if(ScriptHashHistory.retrieved(scriptHash) == null && !node.getTransactionOutputs().isEmpty()) {
                                 log.debug("Clearing transaction history for " + node);
-                                node.getTransactionOutputs().clear();
+                                node.updateTransactionOutputs(wallet, Collections.emptySet());
                             }
                         }
                     }
@@ -1543,6 +1620,36 @@ public class ElectrumServer {
                     ElectrumServer electrumServer = new ElectrumServer();
                     Map<Integer, Double> blockTargetFeeRates = electrumServer.getFeeEstimates(AppServices.TARGET_BLOCKS_RANGE);
                     Set<MempoolRateSize> mempoolRateSizes = electrumServer.getMempoolRateSizes();
+                    return new FeeRatesUpdatedEvent(blockTargetFeeRates, mempoolRateSizes);
+                }
+            };
+        }
+    }
+
+    /** Completes the server's own estimates with the chosen third party's rates. The value is null when it gave none, and the server's stand. */
+    public static class ThirdPartyFeeRatesService extends Service<FeeRatesUpdatedEvent> {
+        private final Map<Integer, Double> serverFeeRates;
+        private final Set<MempoolRateSize> mempoolRateSizes;
+        private final Double minimumRelayFeeRate;
+
+        ThirdPartyFeeRatesService(Map<Integer, Double> serverFeeRates, Set<MempoolRateSize> mempoolRateSizes, Double minimumRelayFeeRate) {
+            this.serverFeeRates = serverFeeRates;
+            this.mempoolRateSizes = mempoolRateSizes;
+            this.minimumRelayFeeRate = minimumRelayFeeRate;
+        }
+
+        @Override
+        protected Task<FeeRatesUpdatedEvent> createTask() {
+            return new Task<>() {
+                protected FeeRatesUpdatedEvent call() {
+                    Map<Integer, Double> thirdPartyFeeRates = getFeeRatesSource().getBlockTargetFeeRates(serverFeeRates);
+                    if(thirdPartyFeeRates.isEmpty()) {
+                        return null;
+                    }
+
+                    Map<Integer, Double> blockTargetFeeRates = new TreeMap<>(serverFeeRates);
+                    blockTargetFeeRates.putAll(thirdPartyFeeRates);
+                    raiseToMinimum(blockTargetFeeRates, minimumRelayFeeRate);
                     return new FeeRatesUpdatedEvent(blockTargetFeeRates, mempoolRateSizes);
                 }
             };

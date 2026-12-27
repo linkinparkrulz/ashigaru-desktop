@@ -3,7 +3,7 @@ name: Eigenwallet update
 # Watches eigenwallet/core for a new release. When one is out, it moves the swap engine to it on a branch of its own
 # (engine/eigenwallet-<version>): the pinned commit, the dependency lock and the README. It checks that Ashigaru's patches
 # still apply and that the lock still resolves, pushes the branch, opens a pull request with upstream's changelog and a
-# review checklist, and starts the engine check and the full swap build on the branch.
+# review checklist, and starts the full swap build, which includes the engine check, on the branch.
 #
 # It never merges, tags or releases: a new engine is released only after a person has read it and run a real swap
 # (docs/EngineUpgrade5x.md). Changes it cannot make (a patch to rebase, the shim, a new Rust release in the workflows,
@@ -116,11 +116,11 @@ jobs:
           { echo "### eigenwallet $LATEST"; echo; echo "$url"; echo; cat "$NOTES"; } >> "$GITHUB_STEP_SUMMARY"
 
       # Only worth the runners when the engine can be fetched and locked
-      - name: Start the engine check and the swap build
+      # The swap build's Linux job runs everything the Swap engine check does (Rust tests, Clippy, audit), so the check is not started as well
+      - name: Start the swap build
         if: ${{ steps.bump.outputs.update == 'true' && steps.branch.outputs.exists == 'false' && steps.bump.outputs.patches == 'ok' && steps.bump.outputs.lock == 'ok' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ steps.branch.outputs.name }}
         run: |
-          gh workflow run swap-engine-pr.yaml --ref "$BRANCH"
           gh workflow run swap-package.yaml --ref "$BRANCH"
