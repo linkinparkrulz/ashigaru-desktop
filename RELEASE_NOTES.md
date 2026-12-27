@@ -1,6 +1,6 @@
 # Ashigaru Desktop 2.1.1
 
-*Not released yet*
+*Released 2026-12-27*
 
 **If you use swaps, update to this version.** It fixes a bug in 2.0.0, 2.0.1 and 2.1.0 that could make
 a swap miss its refund and lose the BTC in it. Coming from 1.5.1, read the 2.0.0 notes below as well,
