@@ -10,11 +10,14 @@ import com.sparrowwallet.drongo.crypto.Key;
 import com.sparrowwallet.drongo.crypto.KeyDeriver;
 import com.sparrowwallet.drongo.policy.Policy;
 import com.sparrowwallet.drongo.policy.PolicyType;
+import com.sparrowwallet.drongo.protocol.Sha256Hash;
 import com.sparrowwallet.drongo.protocol.ScriptType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class WalletTest {
     @Test
@@ -253,5 +256,69 @@ public class WalletTest {
 
         WalletNode receive0 = new WalletNode(wallet, KeyPurpose.RECEIVE, 0);
         Assertions.assertEquals("bc1qarzeu6ncapyvjzdeayjq8vnzp6uvcn4eaeuuqq", receive0.getAddress().toString());
+    }
+
+    @Test
+    public void updatedTransactionKeepsItsLabel() {
+        Wallet wallet = new Wallet();
+        Sha256Hash txid = Sha256Hash.of(new byte[] {1});
+        Sha256Hash otherTxid = Sha256Hash.of(new byte[] {2});
+        wallet.updateTransactions(Map.of(txid, blockTx(txid, 0, "Rent"), otherTxid, blockTx(otherTxid, 0, "Food")));
+
+        BlockTransaction confirmed = blockTx(txid, 100, null);
+        wallet.updateTransactions(Map.of(txid, confirmed));
+
+        Assertions.assertEquals("Rent", confirmed.getLabel());
+        Assertions.assertEquals("Food", wallet.getTransactions().get(otherTxid).getLabel());
+    }
+
+    @Test
+    public void unfetchablePlaceholderLabelIsNotGivenToTheFetchedTransaction() {
+        //A transaction that could not be fetched is stored under its txid as a placeholder with the zero hash
+        Wallet wallet = new Wallet();
+        Sha256Hash txid = Sha256Hash.of(new byte[] {1});
+        wallet.updateTransactions(Map.of(txid, blockTx(Sha256Hash.ZERO_HASH, 0, "Placeholder")));
+
+        BlockTransaction fetched = blockTx(txid, 100, null);
+        wallet.updateTransactions(Map.of(txid, fetched));
+
+        Assertions.assertNull(fetched.getLabel());
+    }
+
+    @Test
+    public void placeholderTakesTheLabelOfAPlaceholderUnderAnotherTxid() {
+        Wallet wallet = new Wallet();
+        wallet.updateTransactions(Map.of(Sha256Hash.of(new byte[] {1}), blockTx(Sha256Hash.ZERO_HASH, 0, "Placeholder")));
+
+        BlockTransaction placeholder = blockTx(Sha256Hash.ZERO_HASH, 0, null);
+        wallet.updateTransactions(Map.of(Sha256Hash.of(new byte[] {2}), placeholder));
+
+        Assertions.assertEquals("Placeholder", placeholder.getLabel());
+    }
+
+    @Test
+    public void updatingTransactionsDoesNotReadEveryExistingTransaction() {
+        Wallet wallet = new Wallet();
+        AtomicInteger reads = new AtomicInteger();
+        for(int i = 0; i < 100; i++) {
+            Sha256Hash txid = Sha256Hash.of(new byte[] {(byte)i});
+            wallet.updateTransactions(Map.of(txid, new BlockTransaction(txid, 100, null, null, null) {
+                @Override
+                public Sha256Hash getHash() {
+                    reads.incrementAndGet();
+                    return super.getHash();
+                }
+            }));
+        }
+
+        reads.set(0);
+        Sha256Hash newTxid = Sha256Hash.of(new byte[] {100});
+        wallet.updateTransactions(Map.of(newTxid, blockTx(newTxid, 101, null)));
+
+        Assertions.assertEquals(0, reads.get());
+    }
+
+    private static BlockTransaction blockTx(Sha256Hash hash, int height, String label) {
+        return new BlockTransaction(hash, height, null, null, null, null, label);
     }
 }
