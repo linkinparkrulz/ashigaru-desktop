@@ -93,6 +93,9 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $DEPS_BUILD_LINUX
 
+      - name: Keep compiled C++ between runs (ccache)
+        run: bash .github/scripts/swap-engine-ccache.sh
+
       # The Monero build of swap-engine.yaml's Linux job: same paths, same key. Pull requests only read it; a push to main saves it.
       - name: Restore the Monero build
         id: monero
@@ -100,10 +103,7 @@ jobs:
         with:
           path: |
             swap-engine/build/eigenwallet/target/debug/monero-depends
-            swap-engine/build/eigenwallet/target/release/build/monero-sys-*
-            swap-engine/build/eigenwallet/target/release/.fingerprint/monero-sys-*
-            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/build/monero-sys-*
-            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/.fingerprint/monero-sys-*
+            swap-engine/build/ccache
           key: swap-engine-x86_64-unknown-linux-gnu-rust-1.92.0-m1-${{ hashFiles('swap-engine/EIGENWALLET_REV', 'swap-engine/patches/**', 'swap-engine/vendor/**', 'swap-engine/ashigaru-swap/Cargo.toml', 'swap-engine/Cargo.lock.overlay', '.github/scripts/swap-engine-build-env.sh') }}
           restore-keys: swap-engine-x86_64-unknown-linux-gnu-rust-1.92.0-
 
@@ -137,10 +137,7 @@ jobs:
         with:
           path: |
             swap-engine/build/eigenwallet/target/debug/monero-depends
-            swap-engine/build/eigenwallet/target/release/build/monero-sys-*
-            swap-engine/build/eigenwallet/target/release/.fingerprint/monero-sys-*
-            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/build/monero-sys-*
-            swap-engine/build/eigenwallet/target/x86_64-unknown-linux-gnu/release/.fingerprint/monero-sys-*
+            swap-engine/build/ccache
           key: ${{ steps.monero.outputs.cache-primary-key }}
 
       - name: Fail on the audit
