@@ -12,6 +12,20 @@
 set -euo pipefail
 rust_target="${1:?usage: swap-engine-build-env.sh <rust target triple>}"
 
+# How many of Monero's C++ files are compiled at once (patches/0011-monero-build-jobs.patch; monero-sys takes 1 on GitHub Actions, so three of
+# the runner's four cores stood idle through the slowest part of the build). One per core, but no more than one per 3 GB of memory: the largest
+# file (wallet2.cpp) needs about that. That is 4 on the Linux and Intel Mac runners and 2 on the Apple silicon one (3 cores, 7 GB).
+if [ "$(uname)" = Darwin ]; then
+  cores=$(sysctl -n hw.ncpu); memory_gb=$(( $(sysctl -n hw.memsize) / 1000000000 ))
+else
+  cores=$(nproc); memory_gb=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1000000 ))
+fi
+jobs=$(( memory_gb / 3 ))
+if [ "$jobs" -gt "$cores" ]; then jobs=$cores; fi
+if [ "$jobs" -lt 1 ]; then jobs=1; fi
+echo "Monero: $jobs files at once ($cores cores, $memory_gb GB)"
+echo "MONERO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"
+
 triple=$(echo "$rust_target" | tr 'a-z-' 'A-Z_')
 echo "CARGO_TARGET_${triple}_RUSTFLAGS=--remap-path-prefix=$HOME=/home/build --remap-path-prefix=$GITHUB_WORKSPACE=/build" >> "$GITHUB_ENV"
 echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
