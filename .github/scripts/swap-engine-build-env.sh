@@ -19,3 +19,10 @@ target=$(echo "$rust_target" | tr '-' '_')
 cmaps="-ffile-prefix-map=$GITHUB_WORKSPACE=/build -ffile-prefix-map=$HOME/.cargo=/cargo"
 echo "CFLAGS_${target}=$cmaps" >> "$GITHUB_ENV"
 echo "CXXFLAGS_${target}=$cmaps" >> "$GITHUB_ENV"
+
+# The release profile of the shipped library: no non-exported or debug symbols, thin LTO, for a smaller library without changing Cargo.lock.
+# Here and not on the build step alone, so the tests are compiled with it too: cargo reuses a compiled crate only when its profile is the same,
+# and with the settings on one step every crate and Monero were compiled twice per platform. The tests also run what ships that way.
+echo "CARGO_PROFILE_RELEASE_STRIP=symbols" >> "$GITHUB_ENV"
+echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
+echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1" >> "$GITHUB_ENV"

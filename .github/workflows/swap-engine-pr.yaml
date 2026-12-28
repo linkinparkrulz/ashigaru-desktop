@@ -109,7 +109,10 @@ jobs:
 
       - name: Test ashigaru-swap
         working-directory: swap-engine/build/eigenwallet
-        run: cargo test -p ashigaru-swap -p simple-request --target "$TARGET" --release --locked
+        # Two commands, as in swap-engine.yaml
+        run: |
+          cargo test -p ashigaru-swap --target "$TARGET" --release --locked
+          cargo test -p simple-request --target "$TARGET" --release --locked
 
       # The tests patch 0004 adds to eigenwallet's swap crate: every Monero witness node must agree, and a silent one leaves the refund deadline
       # watched. Only these: the crate's integration tests need Docker. cargo test succeeds when its filter matches nothing, so a patch that
