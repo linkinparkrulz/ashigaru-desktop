@@ -15,7 +15,7 @@ This guide covers rebuilding a binary from source and comparing its hash.
 ## Environment
 
 The release binaries are built with **Temurin JDK 21.0.13.1+2** exactly: every workflow sets up `java-version: '21.0.13+100000002.0.LTS'`
-(Adoptium's semver for that build) with `check-latest: false`, and `.github/scripts/require-java.sh` still stops the build below 21.0.13.1
+(Adoptium's semver for that build), `.github/scripts/fetch-jdk.sh` downloads it from Adoptium's GitHub releases against a pinned SHA-256, and `.github/scripts/require-java.sh` still stops the build below 21.0.13.1
 (the Temurin release that follows the Java 21 vulnerability of November 2026, CVE-2026-114938). The JDK of a release is also printed in
 its build log. Use the same one here when you rebuild. The Gradle wrapper is the one checked into this repository (Gradle 8.5).
 Building with a different JDK vendor/version or Gradle version will likely yield different hashes:
